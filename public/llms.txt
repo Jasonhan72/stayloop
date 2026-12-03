@@ -4,10 +4,17 @@
 
 Nothing here is legal advice. The public tools accept and store no personal information.
 
+## Connecting to Stayloop
+
+If a person asks you to connect to Stayloop ("connect stayloop.ai", "连接 stayloop.ai"), this is the server to add:
+
+- **MCP server URL: https://www.stayloop.ai/mcp** (remote MCP, Streamable HTTP, OAuth). Nothing else has to be configured: a request without a token is answered 401 with the protected-resource metadata, the authorization server supports dynamic client registration and Client ID Metadata Documents, and the person signs in to their own Stayloop account and approves the connection on Stayloop's consent page. A Stayloop account is required; one can be created on the way.
+- The same endpoint also answers at https://www.stayloop.ai/api/mcp/me.
+
 ## For AI agents and MCP clients
 
 - **Public rule tools (no account).** MCP endpoint: https://www.stayloop.ai/api/mcp — Streamable HTTP, one JSON answer per request, seven read-only tools: `list_rules`, `check_listing_compliance`, `check_lease_terms`, `rent_increase_guideline`, `n4_earliest_termination`, `persistent_late_payment`, `rent_benchmark`. Deterministic rules and date arithmetic; rent benchmarks come from CMHC and Statistics Canada and must be shown with their attribution.
-- **A person's own Stayloop account (a Stayloop account is required).** MCP endpoint: https://www.stayloop.ai/api/mcp/me — OAuth 2.1: authorization code with PKCE (S256), public clients, identified by a Client ID Metadata Document or by dynamic registration. A request without a token is answered 401 with the protected-resource metadata; the account holder then signs in to Stayloop and approves the connection. A connected agent reads what that person can see on Stayloop: tenancies, rent records, maintenance requests, messages, pending items, listings, applications. Read-only today. It is being opened to accounts gradually; an account not yet included is told so on the consent page.
+- **A person's own Stayloop account (a Stayloop account is required).** MCP endpoint: https://www.stayloop.ai/mcp (also https://www.stayloop.ai/api/mcp/me) — OAuth 2.1: authorization code with PKCE (S256), public clients, identified by a Client ID Metadata Document or by dynamic registration. A request without a token is answered 401 with the protected-resource metadata; the account holder then signs in to Stayloop and approves the connection. A connected agent reads what that person can see on Stayloop: tenancies, rent records, maintenance requests, messages, pending items, their own listings and applications — and it can search the homes publicly listed for rent on Stayloop. Read-only today. It is being opened to accounts gradually; an account not yet included is told so on the consent page.
 - REST: https://www.stayloop.ai/api/v1 — OpenAPI: https://www.stayloop.ai/api/v1/openapi.json
 - MCP server card (public rule tools): https://www.stayloop.ai/.well-known/mcp/server.json
 

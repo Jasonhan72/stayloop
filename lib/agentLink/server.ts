@@ -15,7 +15,7 @@ import { createClient, type SupabaseClient, type User } from '@supabase/supabase
 import { hasAcceptedCurrentTerms } from '@/lib/legal/terms'
 import { fetchPublicHttps, readTextCapped } from '@/lib/net/publicUrl'
 import { LINK_LIMITS, linkAvailableFor, loadLinkConfig } from './config'
-import { isCimdClientId, knownAgent, redirectAllowed, redirectBack, redirectHost, resourceOf, sanitizeClientMeta, SCOPE, type AuthorizeParams, type ClientMeta } from './oauth'
+import { isCimdClientId, isOurResource, knownAgent, redirectAllowed, redirectBack, redirectHost, resourceOf, sanitizeClientMeta, SCOPE, type AuthorizeParams, type ClientMeta } from './oauth'
 import { newToken, pkceChallenge, sha256Hex, tokenKindOf, TOKEN_TTL_MS, validVerifier } from './tokens'
 
 export function adminClient(): SupabaseClient | null {
@@ -127,7 +127,7 @@ export async function approveAuthorization(admin: SupabaseClient, p: AuthorizePa
   const knownAs = knownAgent(p.redirect_uri)
   const { error } = await admin.from('oauth_tokens').insert({
     token_hash: await sha256Hex(code), kind: 'code', user_id: user.id, client_ref: c.client.id,
-    grant_data: { redirect_uri: p.redirect_uri, code_challenge: p.code_challenge, resource: resourceOf(origin), client_name: knownAs ?? c.client.client_name, client_host: redirectHost(p.redirect_uri), verified: !!knownAs },
+    grant_data: { redirect_uri: p.redirect_uri, code_challenge: p.code_challenge, resource: p.resource ?? resourceOf(origin), client_name: knownAs ?? c.client.client_name, client_host: redirectHost(p.redirect_uri), verified: !!knownAs },
     expires_at: new Date(Date.now() + TOKEN_TTL_MS.code).toISOString(),
   })
   if (error) return { ok: false, error: 'server_error' }
@@ -168,8 +168,6 @@ async function issuePair(admin: SupabaseClient, link: { id: string; user_id: str
   return { access_token: access, token_type: 'Bearer', expires_in: Math.floor(TOKEN_TTL_MS.access / 1000), refresh_token: refresh, scope: SCOPE }
 }
 
-const sameResource = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '')
-
 /** authorization_code → tokens, and the connection comes into being. */
 export async function exchangeCode(admin: SupabaseClient, form: { code?: string | null; client_id?: string | null; redirect_uri?: string | null; code_verifier?: string | null; resource?: string | null }, origin: string): Promise<{ ok: true; tokens: TokenResponse } | TokenError> {
   if (tokenKindOf(form.code) !== 'code') return tokenErr('invalid_grant', 'The authorization code is not valid.')
@@ -194,7 +192,7 @@ export async function exchangeCode(admin: SupabaseClient, form: { code?: string 
   if (!client || client.client_id !== form.client_id) return tokenErr('invalid_grant', 'The code was issued to another client.')
   if (form.redirect_uri !== g.redirect_uri) return tokenErr('invalid_grant', 'redirect_uri does not match the authorization request.')
   if ((await pkceChallenge(form.code_verifier as string)) !== g.code_challenge) return tokenErr('invalid_grant', 'The PKCE verifier does not match.')
-  if (form.resource && !sameResource(form.resource, resourceOf(origin))) return tokenErr('invalid_target', 'resource must be this MCP server.')
+  if (form.resource && !isOurResource(form.resource, origin)) return tokenErr('invalid_target', 'resource must be this MCP server.')
 
   // make room: the same client connecting again replaces its earlier connection; past the limit the least recently used goes
   const { data: activeRows } = await admin.from('agent_links').select('id, client_ref, last_used_at, created_at').eq('user_id', row.user_id).is('revoked_at', null)
@@ -228,7 +226,7 @@ export async function exchangeCode(admin: SupabaseClient, form: { code?: string 
 /** refresh_token → a new pair; the one presented stops working. */
 export async function refreshTokens(admin: SupabaseClient, form: { refresh_token?: string | null; client_id?: string | null; resource?: string | null }, origin: string): Promise<{ ok: true; tokens: TokenResponse } | TokenError> {
   if (tokenKindOf(form.refresh_token) !== 'refresh') return tokenErr('invalid_grant', 'The refresh token is not valid.')
-  if (form.resource && !sameResource(form.resource, resourceOf(origin))) return tokenErr('invalid_target', 'resource must be this MCP server.')
+  if (form.resource && !isOurResource(form.resource, origin)) return tokenErr('invalid_target', 'resource must be this MCP server.')
   const hash = await sha256Hex(form.refresh_token as string)
   const now = Date.now()
   const nowIso = new Date(now).toISOString()

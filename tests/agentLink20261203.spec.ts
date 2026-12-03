@@ -12,7 +12,8 @@ import { join } from 'node:path'
 import type { SupabaseClient, User } from '@supabase/supabase-js'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { linkAvailableFor, LINK_LIMITS, parseLinkConfig, resetLinkConfigCache } from '../lib/agentLink/config'
-import { authorizationServerMetadata, isCimdClientId, knownAgent, originFor, parseAuthorizeParams, protectedResourceMetadata, redirectAllowed, redirectBack, redirectUriProblem, sanitizeClientMeta, wwwAuthenticate } from '../lib/agentLink/oauth'
+import { authorizationServerMetadata, isCimdClientId, isOurResource, knownAgent, MCP_SHORT_PATH, mcpPathOf, originFor, parseAuthorizeParams, protectedResourceMetadata, redirectAllowed, redirectBack, redirectUriProblem, sanitizeClientMeta, wwwAuthenticate } from '../lib/agentLink/oauth'
+import { listingOut, PUBLIC_LISTING_PAGE, searchTokens } from '../lib/agentLink/publicListings'
 import { getThread, listApplications, listMaintenance, listPending, listTenancies, rentStatus, resolveRole, untrusted, whoami } from '../lib/agentLink/read'
 import { accountGate, approveAuthorization, describeAuthorization, disconnectLink, exchangeCode, listLinks, refreshTokens, registerClient, verifyAccess, type LinkSession } from '../lib/agentLink/server'
 import { bearerOf, newToken, pkceChallenge, sha256Hex, tokenKindOf, validChallenge, validVerifier } from '../lib/agentLink/tokens'
@@ -396,7 +397,7 @@ describe('what a tool hands over', () => {
 
 describe('the tool table', () => {
   it('only reads, and takes choices and ids — nothing an agent could write a sentence into', () => {
-    expect(PERSONAL_TOOLS.length).toBe(10)
+    expect(PERSONAL_TOOLS.length).toBe(11)
     for (const t of PERSONAL_TOOLS) {
       expect(t.annotations, t.name).toMatchObject({ readOnlyHint: true, destructiveHint: false })
       expect(t.title, t.name).toBeTruthy()
@@ -468,5 +469,92 @@ describe('where the rules are anchored in the source', () => {
     expect(t).toContain('underCostLimits(')
     for (const f of ['app/api/oauth/token/route.ts', 'app/api/oauth/register/route.ts', 'app/api/oauth/consent/route.ts', 'app/api/mcp/me/route.ts', 'lib/agentLink/server.ts']) expect(src(f), f).not.toMatch(/console\.(log|info|warn|error)/)
     expect(src('app/api/oauth/register/route.ts')).toContain('underMailLimits(') // fail-closed: no limiter, no registration
+  })
+})
+
+// ── 2026-12-03, after the first real connection (a Muse): the short address, the listing search ──
+
+describe('the short address stayloop.ai/mcp is the same endpoint', () => {
+  it('each address has its own metadata and challenge; a token request may name either, and nothing else', () => {
+    expect(protectedResourceMetadata(ORIGIN, MCP_SHORT_PATH).resource).toBe(`${ORIGIN}/mcp`)
+    expect(protectedResourceMetadata(ORIGIN, MCP_SHORT_PATH).authorization_servers).toEqual([ORIGIN])
+    expect(wwwAuthenticate(ORIGIN, undefined, MCP_SHORT_PATH)).toContain(`resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`)
+    expect(mcpPathOf({ url: 'https://www.stayloop.ai/mcp' })).toBe('/mcp')
+    expect(mcpPathOf({ url: 'https://www.stayloop.ai/mcp/' })).toBe('/mcp')
+    expect(mcpPathOf({ url: 'https://www.stayloop.ai/api/mcp/me' })).toBe('/api/mcp/me')
+    expect(isOurResource(`${ORIGIN}/mcp`, ORIGIN)).toBe(true)
+    expect(isOurResource(`${ORIGIN}/api/mcp/me/`, ORIGIN)).toBe(true)
+    expect(isOurResource(`${ORIGIN}/api/mcp`, ORIGIN)).toBe(false) // the public endpoint is not this resource
+    expect(isOurResource('https://evil.example/mcp', ORIGIN)).toBe(false)
+    const q = new URLSearchParams({ response_type: 'code', client_id: 'slk_x', redirect_uri: REDIRECT, code_challenge: CHALLENGE, code_challenge_method: 'S256', resource: `${ORIGIN}/mcp` })
+    expect(parseAuthorizeParams(q, ORIGIN).ok).toBe(true)
+  })
+  it('a code minted for the short address is exchanged the same way', async () => {
+    const c = await connected()
+    const r = await approveAuthorization(c.client, { ...c.params, resource: `${ORIGIN}/mcp` }, person(), ORIGIN)
+    if (!r.ok) throw new Error('setup')
+    const code = new URL(r.redirect).searchParams.get('code') as string
+    expect(await c.exchange(code, { resource: `${ORIGIN}/mcp` })).toMatchObject({ ok: true })
+    expect(await c.exchange(await c.mint(), { resource: `${ORIGIN}/api/mcp` })).toMatchObject({ ok: false, error: 'invalid_target' })
+  })
+  it('the route is the same handler, and the challenge follows the path that was used', () => {
+    expect(src('app/mcp/route.ts')).toContain("export { GET, POST, OPTIONS, DELETE, PUT, PATCH } from '../api/mcp/me/route'")
+    expect(src('app/api/mcp/me/route.ts')).toContain('mcpPathOf(req)')
+    expect(src('public/llms.txt')).toContain('MCP server URL: https://www.stayloop.ai/mcp')
+  })
+  it('the callback a real Muse connected from is recognised', () => {
+    expect(knownAgent('https://agent.meta.ai/api/hatch/oauth/callback')).toBe('Muse')
+    expect(knownAgent('https://meta.ai/api/hatch/oauth/callback')).toBeNull()
+    expect(knownAgent('https://agent.meta.ai.evil.test/cb')).toBeNull()
+  })
+})
+
+describe('searching the public listings', () => {
+  it('the search words are cleaned the way the search box on /listings cleans them', () => {
+    expect(searchTokens('North York')).toEqual(['north', 'york'])
+    expect(searchTokens('Toronto')).toEqual([])
+    expect(searchTokens('多伦多 北约克')).toEqual(['北约克'])
+    // whatever is typed, none of PostgREST's grammar survives into the filter
+    expect(searchTokens('a,b*c).or(id.gt.0')).toEqual(['bcoridgt0'])
+    expect(searchTokens('x%y "z\'w\\ (1)').join('')).not.toMatch(/[%,()*."'\\]/)
+    expect(searchTokens('x'.repeat(80))[0]).toHaveLength(40)
+    expect(searchTokens(null)).toEqual([])
+    expect(searchTokens('one two three four five six seven eight')).toHaveLength(6)
+  })
+  it('a listing goes out as its public card: no photo, no coordinates, no description; a withheld address stays home', () => {
+    const row = { id: 'l1', slug: 'unit-605', address: '28 Avondale Ave', unit: '605', city: 'Toronto', province: 'ON', neighborhood: 'North York', monthly_rent: 2600, bedrooms: 1, bathrooms: 1, sqft: 600, has_den: true, property_type: 'condo', available_date: '2027-01-01', pets_allowed: 'restricted', brokerage: null, created_at: '2026-11-01T00:00:00Z', display_address: true, is_test: false, images: ['a.jpg'], lat: 43.7, lng: -79.4, description: 'Call 416-555-0100', broker_phone: '416-555-0100', landlord_id: 'L' }
+    const out = listingOut(row)
+    expect(out).toMatchObject({ address: '28 Avondale Ave', unit: '605', address_withheld: false, neighbourhood: 'North York', monthly_rent: 2600, link: 'https://www.stayloop.ai/listings/unit-605' })
+    expect(JSON.stringify(out)).not.toMatch(/a\.jpg|43\.7|-79\.4|416-555|landlord_id|description|broker_phone/)
+    expect(out).not.toHaveProperty('test_listing')
+    const hidden = listingOut({ ...row, display_address: false })
+    expect(hidden).toMatchObject({ address: null, unit: null, address_withheld: true })
+    expect(JSON.stringify(hidden)).not.toContain('Avondale')
+    expect(listingOut({ ...row, is_test: true })).toMatchObject({ test_listing: true })
+    expect(listingOut({ ...row, address: '[TEST] 77 Sitetest Rd' })).toMatchObject({ test_listing: true })
+  })
+  it('it applies every rule of the public search endpoint, and never an MLS row', () => {
+    const mine = src('lib/agentLink/publicListings.ts')
+    const site = src('app/api/listings/search/route.ts')
+    for (const rule of [".eq('is_active', true)", ".eq('display_internet', true)", '.or(LISTING_VISIBILITY_OR)', "'feed_updated_at.is.null,feed_updated_at.gt.'", 'hasUsablePhotos(l.images)']) {
+      expect(site, rule).toContain(rule)
+      expect(mine, rule).toContain(rule)
+    }
+    expect(mine).toContain(".neq('source', 'realtor')")
+    expect(mine).toMatch(/const safeLike = \(t: string\) => t\.replace\(\/\[%,\(\)\*\."'\\\\\]\/g, ''\)\.slice\(0, 40\)/)
+    expect(site).toMatch(/const safeLike = \(t: string\) => t\.replace\(\/\[%,\(\)\*\."'\\\\\]\/g, ''\)\.slice\(0, 40\)/)
+    // card columns only: nothing the public card does not carry
+    const cols = /const COLUMNS = '([^']+)'/.exec(mine)?.[1].split(',') ?? []
+    const card = /export const CARD_COLUMNS = '([^']+)'/.exec(site)?.[1].split(',') ?? []
+    expect(cols.length).toBeGreaterThan(10)
+    expect(cols.filter((c) => !card.includes(c))).toEqual([])
+    for (const never of ['description', 'broker_phone', 'landlord_id', 'lat', 'lng', 'title']) expect(cols).not.toContain(never)
+    expect(PUBLIC_LISTING_PAGE.max).toBeLessThanOrEqual(20)
+  })
+  it('it is the one read outside agent_link_run, and it reads only the catalogue', () => {
+    expect(src('lib/agentLink/read.ts')).not.toMatch(/\.from\(/)
+    const mine = src('lib/agentLink/publicListings.ts')
+    expect(mine.match(/\.from\('([a-z_]+)'\)/g)).toEqual([".from('listings')"])
+    expect(mine).not.toMatch(/user_id|userId|s\.userId/)
   })
 })

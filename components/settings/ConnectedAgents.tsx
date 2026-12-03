@@ -22,7 +22,8 @@ export const TOOL_LABELS: Record<string, { zh: string; en: string }> = {
   list_threads: { zh: '消息列表', en: 'Conversations' },
   get_thread: { zh: '一段对话的内容', en: 'One conversation' },
   list_pending: { zh: '等你处理的事', en: 'What is waiting on you' },
-  list_listings: { zh: '房源', en: 'Listings' },
+  search_listings: { zh: '搜公开房源', en: 'Public listing search' },
+  list_listings: { zh: '你自己的房源', en: 'Your own listings' },
   list_applications: { zh: '申请进度', en: 'Applications' },
   whats_new: { zh: '有什么新情况', en: 'What changed' },
 }

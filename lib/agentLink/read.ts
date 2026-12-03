@@ -85,7 +85,7 @@ export async function whoami(admin: SupabaseClient, s: LinkSession): Promise<Obj
     roles,
     roles_with_tools: roles.filter((r) => r === 'tenant' || r === 'landlord'),
     connection: { agent: s.clientName, returns_to: s.clientHost, recognised: s.verified },
-    can: ['read what the account holder can see on Stayloop (tenancies, rent records, maintenance, messages, pending items, listings, applications)'],
+    can: ['read what the account holder can see on Stayloop (tenancies, rent records, maintenance, messages, pending items, their own listings, applications)', 'search the homes publicly listed for rent on Stayloop'],
     cannot: ['sign anything', 'change the account, its password or its subscription', 'read applicants’ documents or screening reports', 'reach Stayloop’s admin pages'],
     manage_connection: page('/settings#connected-agents'),
     boundary: READ_BOUNDARY,

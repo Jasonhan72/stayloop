@@ -14,7 +14,7 @@ import { createClient } from '@supabase/supabase-js'
 import type { BenchmarkClient } from '@/lib/api/v1Core'
 import { jsonResponse, v1Headers } from '@/lib/api/v1Http'
 import { LINK_LIMITS } from '@/lib/agentLink/config'
-import { originFor, wwwAuthenticate } from '@/lib/agentLink/oauth'
+import { mcpPathOf, originFor, wwwAuthenticate } from '@/lib/agentLink/oauth'
 import { adminClient, verifyAccess } from '@/lib/agentLink/server'
 import { bearerOf } from '@/lib/agentLink/tokens'
 import { personalSurface } from '@/lib/agentLink/tools'
@@ -31,7 +31,8 @@ function headers(req: Request, extra: Record<string, string> = {}): Record<strin
 }
 
 function unauthorized(req: Request, presented: boolean): Response {
-  const challenge = wwwAuthenticate(originFor(req), presented ? 'invalid_token' : undefined)
+  // the challenge names the metadata of the address the agent actually used (/api/mcp/me or the short /mcp)
+  const challenge = wwwAuthenticate(originFor(req), presented ? 'invalid_token' : undefined, mcpPathOf(req))
   return jsonResponse({ error: 'unauthorized', message: 'Connect with a Stayloop account: this endpoint needs an access token. See the resource_metadata in WWW-Authenticate.' }, 401, headers(req, { 'WWW-Authenticate': challenge }))
 }
 

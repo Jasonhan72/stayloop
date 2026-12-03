@@ -11,6 +11,15 @@ import { validChallenge } from './tokens'
 export const PROD_ORIGIN = 'https://www.stayloop.ai'
 export const SCOPE = 'stayloop'
 export const MCP_PATH = '/api/mcp/me'
+/** The same endpoint at an address a person can say and an agent would guess: stayloop.ai/mcp. */
+export const MCP_SHORT_PATH = '/mcp'
+export const MCP_PATHS = [MCP_PATH, MCP_SHORT_PATH] as const
+export type McpPath = (typeof MCP_PATHS)[number]
+
+/** Which of the two addresses a request came in on. */
+export function mcpPathOf(req: { url: string }): McpPath {
+  try { return new URL(req.url).pathname.replace(/\/+$/, '') === MCP_SHORT_PATH ? MCP_SHORT_PATH : MCP_PATH } catch { return MCP_PATH }
+}
 export const AUTHORIZE_PATH = '/oauth/authorize'
 
 /**
@@ -26,13 +35,19 @@ export function originFor(req: Request | { url: string }): string {
   return PROD_ORIGIN
 }
 
-export const resourceOf = (origin: string) => `${origin}${MCP_PATH}`
-export const resourceMetadataUrl = (origin: string) => `${origin}/.well-known/oauth-protected-resource${MCP_PATH}`
+export const resourceOf = (origin: string, path: McpPath = MCP_PATH) => `${origin}${path}`
+export const resourceMetadataUrl = (origin: string, path: McpPath = MCP_PATH) => `${origin}/.well-known/oauth-protected-resource${path}`
+
+const sameResource = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '')
+/** Is this `resource` one of the two addresses of our endpoint? A token is good for this endpoint and nothing else. */
+export function isOurResource(resource: string, origin: string): boolean {
+  return MCP_PATHS.some((p) => sameResource(resource, resourceOf(origin, p)))
+}
 
 /** RFC 9728. `resource` must equal the MCP URL exactly (Claude and ChatGPT both compare it). */
-export function protectedResourceMetadata(origin: string) {
+export function protectedResourceMetadata(origin: string, path: McpPath = MCP_PATH) {
   return {
-    resource: resourceOf(origin),
+    resource: resourceOf(origin, path),
     authorization_servers: [origin],
     scopes_supported: [SCOPE],
     bearer_methods_supported: ['header'],
@@ -61,8 +76,8 @@ export function authorizationServerMetadata(origin: string) {
 }
 
 /** The 401 challenge: where the metadata is, and (for a token we did not accept) why. */
-export function wwwAuthenticate(origin: string, error?: 'invalid_token'): string {
-  const parts = [`resource_metadata="${resourceMetadataUrl(origin)}"`, `scope="${SCOPE}"`]
+export function wwwAuthenticate(origin: string, error?: 'invalid_token', path: McpPath = MCP_PATH): string {
+  const parts = [`resource_metadata="${resourceMetadataUrl(origin, path)}"`, `scope="${SCOPE}"`]
   if (error) parts.unshift(`error="${error}"`)
   return `Bearer ${parts.join(', ')}`
 }
@@ -115,6 +130,8 @@ export function redirectAllowed(registered: readonly string[], presented: string
 export const KNOWN_AGENT_HOSTS: Readonly<Record<string, string>> = {
   'claude.ai': 'Claude',
   'chatgpt.com': 'ChatGPT',
+  // Meta's Muse — the callback a real Muse connected from on 2026-12-03 (dynamic registration, client_uri https://agent.meta.ai/)
+  'agent.meta.ai': 'Muse',
 }
 
 export function redirectHost(redirectUri: string): string {
@@ -176,8 +193,6 @@ export type AuthorizeParams = {
 
 export type AuthorizeProblem = { ok: false; error: string; description: string }
 
-const sameResource = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '')
-
 /**
  * Read and check an authorization request. Nothing here may be reported by redirecting — an
  * unknown client or redirect URI is shown on our page, never sent back to the URI in question.
@@ -197,7 +212,7 @@ export function parseAuthorizeParams(q: { get(name: string): string | null }, or
   const scope = q.get('scope')
   if (scope != null && scope.length > 300) return bad('invalid_request', 'scope is too long.')
   const resource = q.get('resource')
-  if (resource != null && !sameResource(resource, resourceOf(origin))) return bad('invalid_target', 'resource must be this MCP server.')
+  if (resource != null && !isOurResource(resource, origin)) return bad('invalid_target', 'resource must be this MCP server.')
   return { ok: true, params: { client_id, redirect_uri, code_challenge, state, scope, resource } }
 }
 
