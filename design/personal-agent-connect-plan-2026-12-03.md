@@ -24,33 +24,44 @@
 
 ## 3. 对方那边怎么接（查到的）
 
-| 产品 | 用户怎么加一个外面的服务 | 认哪种凭证 | 这条信息有多可靠 |
-|---|---|---|---|
-| **Muse**（Meta，2026-09 上线） | 在对话里让 Muse 建一个「Custom Connector」，给它地址；密钥在它单独的安全输入框里填 | 请求头里的密钥；OAuth | Meta 自己的帮助页我没读到正文（页面只返回了标题）。来自两家第三方的实测：不带凭证的地址确认能接；OAuth 有一家走通；「带密钥」Muse 主动给了这个选项，但没人报告完整走通 |
-| **Grok Bot**（xAI 的个人 agent） | 在对话里说要加一个「custom server」，给地址，确认 | 请求头里的密钥；OAuth（弹一张授权卡） | 只有一篇第三方文章，xAI 的官方文档没写 Grok Bot |
-| **grok.com 的自定义连接器** | grok.com/connectors → Custom → 填地址 →「完成它要求的登录」 | 官方只写了这一句，没写能不能填密钥 | 官方文档 |
-| **Grok Build**（终端里的） | 命令行或配置文件加一项 | 请求头、OAuth | 官方文档 |
-| **OpenClaw**（你机器上那个） | 配置里加一项，传输方式要写明 `streamable-http` | 请求头里的密钥 | 官方文档 |
-| **Claude**（网页、桌面、手机、Cowork） | 连接器 → 添加 → 自定义 → 填地址；所有档位都能加，免费档限一个 | **OAuth**，或不带凭证。填密钥的那一栏还在内测，只对少数机构开放，而且是整个连接器共用一个密钥、不分人——个人账号用不上 | 官方文档 |
-| **Claude Code**（终端里的） | 命令行加一项 | 请求头、OAuth | 官方文档 |
-| **ChatGPT** | chatgpt.com/plugins →「+」→ Add custom MCP server；只有网页版。Business / Enterprise / Edu 读写都行，Pro 只能读；Free、Go、Plus 文档没提 | **OAuth**，或不带凭证。官方写明不能填自定义的密钥 | 官方文档 |
+**Muse 这一类的个人 agent**（自己有一台云上的电脑，你不在的时候接着干活，要紧的事回来问你），现在查到六个：
 
-**你后来问的 Claude 和 OpenAI**：两家的文档里都没有一个叫「个人 agent」的产品（OpenAI 那边只有给企业的 Workspace Agents；Claude 的文档没写定时或后台运行时能不能调连接器）。它们接外面服务的办法就是上表的「自定义连接器」。要紧的是这一条：**两家对个人账号都只认 OAuth**。
+| 个人 agent | 状态和能用的人 | 它怎么接外面的服务 | 认哪种凭证 | 依据 |
+|---|---|---|---|---|
+| **Muse**（Meta，2026-09-08） | 已上线 | 在对话里让它建一个「Custom Connector」，给地址；密钥在单独的安全输入框里填 | 请求头里的密钥；OAuth | Meta 的帮助页我没读到正文。两家第三方实测：不带凭证的地址能接；OAuth 有一家走通；带密钥这条 Muse 主动给了选项，但没人报告完整走通 |
+| **dots**（OpenAI，2026-09-29） | Pro 和 Business Premium（Pro 不含欧洲和英国）；企业版内测 | 通过 ChatGPT 的 plugins / apps（号称四千多个），用户在 ChatGPT 现有的应用设置里选它能用哪些；另有自己的浏览器 | ChatGPT 的自定义 MCP 只认 OAuth，或不带凭证 | OpenAI 的说法是新闻转述的，它自己的发布稿我没读。**自己加的 MCP 服务 dots 用不用得上，读到的页面都没写** |
+| **Claude Duet**（Anthropic，2026-10-21） | 研究预览，要排队；Pro / Max / Ultra，只在美国、印度、印尼、巴西、日本——**加拿大还没有** | 用「你在 Claude 里已经连好的连接器」；另有自己的浏览器 | Claude 的自定义连接器对个人账号只认 OAuth，或不带凭证 | Anthropic 的帮助页和产品页。**自定义连接器在 Duet 里行不行，没写** |
+| **Gemini Spark**（Google，2026-05） | AI Ultra 订阅；自定义应用只限美国、个人账号、英文 | Gemini 设置 → Connected Apps →「Add a custom app」→ 填 MCP 地址 | OAuth（靠「动态注册」认对方；服务不支持的话让用户手填凭据） | Google 的帮助页。那一页没点名 Spark，是新闻把两者连起来的 |
+| **Grok Bot**（xAI） | 已上线 | 在对话里说要加一个「custom server」，给地址，确认 | 请求头里的密钥；OAuth（弹一张授权卡） | 只有一篇第三方文章，xAI 的官方文档没写 Grok Bot |
+| **OpenClaw**（自己架的，你机器上那个） | 开源 | 配置里加一项，传输方式要写明 `streamable-http` | 请求头里的密钥 | 官方文档 |
+
+你问的两处，我上一版都说错了：OpenAI 的叫 **dots**（复数）；**Claude 也有**，叫 Claude Duet，10 月才出，还在排队预览，加拿大没开。我上一版查的是 Claude 和 ChatGPT 本身的连接器——那是它们的聊天产品，不是你说的这一类。
+
+那一轮没有白查：**dots 和 Duet 没有另起一套，用的就是母产品的连接器**，所以 ChatGPT 和 Claude 的连接器规则就是它们的规则——
+
+| 母产品 | 自定义连接器怎么加 | 认哪种凭证 |
+|---|---|---|
+| ChatGPT（dots 用它的） | chatgpt.com/plugins →「+」→ Add custom MCP server；只有网页版。Business / Enterprise / Edu 读写都行，Pro 只能读；Free、Go、Plus 文档没提 | **OAuth**，或不带凭证；官方写明不能填自定义的密钥 |
+| Claude（Duet 用它的） | 连接器 → 添加 → 自定义 → 填地址；所有档位都能加，免费档限一个 | **OAuth**，或不带凭证；填密钥那一栏还在内测、只对少数机构开放，而且整个连接器共用一个、不分人 |
+
+（顺带查到、不属于这一类的：grok.com 网页上的自定义连接器，官方只写了「完成它要求的登录」；Grok Build 和 Claude Code 是终端里的工具，密钥和 OAuth 都行。）
 
 共同点：全都是远程 MCP，和我们已有的端点是同一种东西，不用为每一家各写一套。区别只在**凭证**：
 
-- **连接码**（放在请求头里的一段密钥）：OpenClaw、Grok Build、Claude Code 确定能填；Grok Bot 和 Muse 据第三方说能填。做起来快。
-- **OAuth**（在对方那边点「连接」→ 跳到 Stayloop 登录 → 点同意）：**上表每一家都认**，Claude、ChatGPT、grok.com 只认它，各家的连接器目录也要它。
+- **连接码**（放在请求头里的一段密钥）：OpenClaw 确定能填；Grok Bot 和 Muse 据第三方说能填。做起来快。
+- **OAuth**（在对方那边点「连接」→ 跳到 Stayloop 登录 → 点同意）：dots、Duet、Gemini Spark 只能走它；Muse 有一家实测走通；Grok Bot 据说也行；各家的连接器目录也要它。
 
 所以两种都要做，OAuth 不是可有可无的第二步。
 
-**OAuth 这边三家要求的是同一套东西**（MCP 规范 2026-07-28 版、Claude 的开发文档、OpenAI 的开发文档我逐条对过）：
+对我们的用户（主要在安省）来说，眼下真用得上的是 Muse、dots（要 Pro）、Grok Bot、OpenClaw；Duet 和 Gemini 的自定义应用在加拿大还没开。
+
+**OAuth 这边几家要求的是同一套东西**（MCP 规范 2026-07-28 版、Claude 和 OpenAI 的开发文档我逐条对过，Google 只有一页帮助）：
 
 - 没带令牌的请求回 401，并在回应头里指到一份「这个服务归谁授权」的说明；这份说明和授权服务自己的说明放在两个约定的地址上。
 - PKCE（S256）必须有，说明文件里要写明支持，否则 Claude 和 ChatGPT 都直接不连。
-- 对方是谁，优先用「Client ID Metadata Document」认（Claude、ChatGPT 各有一个固定的网址代表自己）；老的「动态注册」留着兼容。
+- 对方是谁，有两种认法，都得支持：Claude 和 ChatGPT 优先用「Client ID Metadata Document」（各有一个固定的网址代表自己）；**Gemini 靠「动态注册」**。规范把动态注册标成了过时，但 Gemini 要它，所以它不是可有可无的兼容项。
 - 令牌只认发给我们这个地址的；刷新令牌每用一次换一张。
-- 回调地址是固定的：Claude 是 `https://claude.ai/api/mcp/auth_callback`，ChatGPT 是 `https://chatgpt.com/connector_platform_oauth_redirect`。
+- 回调地址是固定的：Claude 是 `https://claude.ai/api/mcp/auth_callback`，ChatGPT 是 `https://chatgpt.com/connector_platform_oauth_redirect`；Gemini 的没查到，接的时候以它实际发来的为准。
 - Claude 要求授权相关的几个接口 10 秒内答复，并且从固定的一段 IP 来访问——我们在 Cloudflare 上的规则不能把它挡掉。
 
 ## 4. 用起来是什么样
@@ -61,7 +72,7 @@
 4. 贴过去，agent 那边就多了 Stayloop 的工具。你问它「我这个月的租金记了吗」「报修到哪一步了」，它来 Stayloop 取，再用它自己的话答你。
 5. 这一页列着每条连接：名字、哪天建的、最近一次来取是什么时候、最近取了哪几样。每条一个「断开」，点了立刻失效。
 
-**OAuth 做好以后**，Claude、ChatGPT、grok.com 这几家是反过来的：在对方那边填 Stayloop 的地址、点「连接」→ 跳到 Stayloop 登录 → 一张同意页（同样列出它能看到什么、看不到什么）→ 点同意 → 回到对方那边。不用复制任何东西。这样连上的也出现在同一张列表里，一样能断开。
+**OAuth 做好以后**，dots、Duet、Gemini Spark 这几家（走的是 ChatGPT、Claude、Gemini 的连接器）是反过来的：在对方那边填 Stayloop 的地址、点「连接」→ 跳到 Stayloop 登录 → 一张同意页（同样列出它能看到什么、看不到什么）→ 点同意 → 回到对方那边。不用复制任何东西。这样连上的也出现在同一张列表里，一样能断开。
 
 ## 5. 接进来的 agent 能看到什么、能做什么
 
@@ -127,7 +138,7 @@ Supabase 的登录服务现在可以当 OAuth 2.1 服务用（公测、免费）
 | 个人工具 | 新文件，和现有的工具表同一个写法：参数用公布的 JSON Schema 校验；每个工具都带标题和「只读」标记（Claude 和 OpenAI 的目录审核都查这两样；ChatGPT 把没标只读的一律当成写操作）；每个工具写明它返回哪几个字段，守卫测试逐个字段核对 |
 | 接口 | 连接的列表 / 新建 / 改名 / 续期 / 断开。只认真正的登录会话，**连接凭证自己不能管理连接** |
 | 界面 | 设置下一页；「身份」标签一张卡；设置页一行 |
-| 文字 | 隐私页一段；`/stayloop-api` 页一节「把你的个人 agent 接进来」；助理提示词一行（有人问「能不能接 Muse / Claude / ChatGPT」时怎么答、指到哪一页） |
+| 文字 | 隐私页一段；`/stayloop-api` 页一节「把你的个人 agent 接进来」；助理提示词一行（有人问「能不能接 Muse / dots / Grok Bot」时怎么答、指到哪一页） |
 | 测试 | 连接码的解析与哈希；错的、到期的、断开的各被拒；字段白名单；权限矩阵加两张表；租客号的连接读不到房东号的任何东西；路由审计加探针；一个端到端脚本（建连接 → 握手 → 列工具 → 调一个 → 断开 → 再调被拒） |
 
 **第二步（OAuth），在第一步的表和工具上加**
@@ -137,7 +148,7 @@ Supabase 的登录服务现在可以当 OAuth 2.1 服务用（公测、免费）
 | 两份说明文件 | 约定地址上的「受保护资源」说明和「授权服务」说明；401 的回应头指过去 |
 | 授权页 | 没登录先登录 → 同意页（对方是谁、回调到哪个域名、能看到什么）→ 同意或拒绝。对方身份文件由服务端去读，核对回调地址逐字一致 |
 | 换令牌的接口 | 授权码 + PKCE 换令牌；刷新令牌每次换新；短时效的访问令牌；全部只存哈希 |
-| 兼容 | 老客户端用的动态注册（带限流）|
+| 动态注册 | Gemini 的自定义应用靠它认对方，老一些的客户端也用它；带限流 |
 | 测试 | 按规范走一遍完整流程的脚本；回调地址不一致、PKCE 不对、授权码用第二次、换过的刷新令牌再用，各被拒；然后用真的 Claude 连一次 |
 
 不需要新的付费服务。读取只查数据库，不调模型，没有按次的成本。
@@ -146,12 +157,12 @@ Supabase 的登录服务现在可以当 OAuth 2.1 服务用（公测、免费）
 
 **第一期：只读，分两次上线，连着做。**
 
-- **第一步：连接码。** 数据表、个人工具、字段白名单、连接页都在这一步——整条路先通，能用脚本和 OpenClaw / Claude Code 实测。大小和助理邮箱第一期差不多。接得上的：OpenClaw、Grok Build、Claude Code；Grok Bot 和 Muse 要实测。
-- **第二步：OAuth。** 接得上 Claude、ChatGPT、grok.com，Muse 和 Grok Bot 也多一条路。大小和第一步差不多。
+- **第一步：连接码。** 数据表、个人工具、字段白名单、连接页都在这一步——整条路先通，能用脚本和 OpenClaw 实测。大小和助理邮箱第一期差不多。接得上的：OpenClaw；Grok Bot 和 Muse 要实测。
+- **第二步：OAuth。** dots（经 ChatGPT 的连接器）、Duet（经 Claude 的连接器）、Gemini Spark 要靠这一步；Muse 和 Grok Bot 也多一条路。大小和第一步差不多。
 
-两步都做完，你提到的和后来问的这几家才算都能接。
+两步都做完，这一类的六个才算都有路可走。
 
-**第二期：提交到各家的连接器目录。** 这就是「待外部」里那条「MCP 目录提交」，三家各有一个入口：Claude（要付费账号；自动扫描后先列为「社区」）、OpenAI（要先做开发者身份验证，给审核员一个不带两步验证的演示账号）、Meta（功能、安全、法务三项审核）。都要隐私政策的网址和说明文档。
+**第二期：提交到各家的连接器目录。** 这就是「待外部」里那条「MCP 目录提交」。上了目录，用户在自己的 agent 里点一下就能连，不用自己填地址——dots 和 Duet 用不用得上「自己加的」连接器文档没写，但目录里的它们是用的，所以对这两家目录可能是唯一稳妥的路。Google 有一个给开发者的 Connected Apps 平台，上架办法这次没查到。另外三家各有一个入口：Claude（要付费账号；自动扫描后先列为「社区」）、OpenAI（要先做开发者身份验证，给审核员一个不带两步验证的演示账号）、Meta（功能、安全、法务三项审核）。都要隐私政策的网址和说明文档。
 
 **第三期：能提出动作。** 一样一样做，先租客报修。每一样都是「提出 → Stayloop 里出卡 → 你点头」。
 
@@ -163,21 +174,23 @@ Supabase 的登录服务现在可以当 OAuth 2.1 服务用（公测、免费）
 2. **第一期给它看哪些。** 我的建议：第 5 节那张单子——租约、租金状态、报修状态、等你处理的数量、要紧的日子；不给别人写的字、不给对方的姓名和联系方式、不给文件。姓名这一条以后要放开很容易，先收着。
 3. **第一期能不能动手。** 我的建议：不能，只读加指路的链接。动手放第三期，而且永远是「它提出、你在 Stayloop 里点头」；批准、发消息、记租金这三样永远不给。
 4. **哪些身份有。** 我的建议：先给租客和房东。经纪手里是客户的资料，服务商手里是工单上别人的地址和电话，这两个身份的数据第一期不出去。
-5. **连接方式的先后。** 两种都要做——Claude 和 ChatGPT 对个人账号只认 OAuth。我的建议：先连接码（一次上线，把数据和工具这一层做实、测通），紧接着 OAuth（再一次上线）。OAuth 自己写，不用 Supabase 那套（第 7 节）。你要是更看重 Claude 和 ChatGPT，也可以反过来先做 OAuth，只是第一次上线会大一倍。
+5. **连接方式的先后。** 两种都要做——dots、Duet、Gemini Spark 只认 OAuth。我的建议：先连接码（一次上线，把数据和工具这一层做实、测通），紧接着 OAuth（再一次上线）。OAuth 自己写，不用 Supabase 那套（第 7 节）。你要是更看重 dots 这几家，也可以反过来先做 OAuth，只是第一次上线会大一倍。
 6. **让不让外部 agent 向你的 Stayloop AI 助理提问**（它问一句，我们的助理答一句，带着知识库和护栏）。这是最像「agent 对 agent」的一样，但每问一次是我们出的模型钱，而且外面进来的话要当成别人的话来防。我的建议：第一期不做；确定性的问题那七个工具已经能答，等看到真有人这样用再加，带每天的上限。
 7. **先对谁开放、页面上叫什么。** 我的建议：先只对管理员和测试号，你用自己的 Muse 试几天再放开。名字用你的说法「连接个人 agent」，列表里叫「已连接的 agent」；站上的 AI 助理仍然只叫「AI 助理」（命名守卫不许出现「个人 AI Agent」这个词，这两个说法不冲突）。
 
 ## 11. 要你动手的事
 
 - 第一步上线后：在你自己的 Muse（或 Grok Bot）里加一次。把连接码贴给另一家服务这一步只能你来——我这边用脚本和一个标准的 MCP 客户端把整条路走通，但替不了真的 Muse。
-- 第二步上线后：在你自己的 Claude 里加一次自定义连接器（这是改你账号的设置，也要你来点；ChatGPT 要 Pro 或企业档才有这个入口）。
+- 第二步上线后：在你自己的 Claude 或 ChatGPT 里加一次自定义连接器（这是改你账号的设置，也要你来点；ChatGPT 要 Pro 或企业档才有这个入口）。你要是有 dots，再看一眼它用不用得上这个连接器——这一点文档没写，只能实测。
 - 第二期：向各家目录提交要开账号、做身份验证、接受对方的条款，这是你的事；材料我备好。
 
 ## 12. 风险和没把握的地方
 
 - **Muse 到底认不认「地址 + 密钥头」，要用真的 Muse 试。** Meta 自己的说明我没读到；第三方的说法是它的自定义连接「就是围绕密钥和请求头做的」，但没有人报告完整走通过。不认的话，Muse 就等第二步的 OAuth（那条路有一家实测走通）。
 - **grok.com 网页上的自定义连接器认什么凭证，官方没写。** Grok Bot 认请求头只有第三方文章为证。
-- **ChatGPT 这条路窄。** 只有网页版；Pro 只能用只读工具（我们第一期正好全是只读）；Free、Go、Plus 文档没提，多半用不了。Claude 所有档位都能加，免费档限一个。
+- **自己加的连接器，dots 和 Duet 用不用得上，官方都没写。** dots 的说法是用 ChatGPT 的 plugins，Duet 的说法是用「你在 Claude 里连好的连接器」，都没点明包不包括自定义的。用不上的话，这两家就只能等我们上了它们的目录（第二期）。
+- **加拿大现在用得上的少。** Duet 没在加拿大开，Gemini 的自定义应用只限美国。眼下对安省用户真有用的是 Muse、dots（要 Pro）、Grok Bot、OpenClaw。
+- **ChatGPT 这条路窄。** 自定义连接器只有网页版；Pro 只能用只读工具（我们第一期正好全是只读）；Free、Go、Plus 文档没提，多半用不了。Claude 所有档位都能加，免费档限一个。
 - **OAuth 是这件事里最容易出安全问题的一块。** 回调地址核对、PKCE、授权码只能用一次、刷新令牌换新、令牌只认发给我们这个地址——每一条都有对应的「应该被拒」的测试，和数据库迁移用探针试跑是一个做法。上线前我会另请一个不带成见的审查过一遍这部分代码。
 - **Claude 从固定的一段 IP 来访问，授权接口要 10 秒内答复。** 上线前核对 Cloudflare 上的规则没有挡它；我们机房到数据库的往返很短，时限不是问题。
 - **数据会离开加拿大。** agent 一取，内容就到了它服务商的服务器上（Meta、xAI 都在美国）。这是用户自己的选择，但要在新建连接那一步说清楚，隐私页写明。
@@ -216,5 +229,8 @@ Supabase 的登录服务现在可以当 OAuth 2.1 服务用（公测、免费）
 - OpenClaw 的远程 MCP 配置：<https://docs.openclaw.ai/cli/mcp/transports>
 - Claude 自定义连接器、授权要求、目录审核（官方）：<https://claude.com/docs/connectors/custom/remote-mcp>、<https://claude.com/docs/connectors/building/authentication>、<https://claude.com/docs/connectors/building/review-criteria>、<https://claude.com/docs/connectors/building/submission>
 - ChatGPT 接自定义 MCP 服务、授权要求、上架审核（官方）：<https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt>、<https://developers.openai.com/api/docs/guides/developer-mode>、<https://developers.openai.com/plugins/build/auth>、<https://developers.openai.com/plugins/deploy/app-review>
+- OpenAI dots（新闻转述，OpenAI 自己的发布稿没读）：<https://thenextweb.com/news/openai-dots-always-on-ai-agents-cloud-computers-devday>、<https://techcrunch.com/2026/10/26/how-openai-turned-its-coding-tools-into-dots-an-always-on-personal-assistant/>、<https://venturebeat.com/ai/openai-launches-dots-always-on-ai-agent-coworkers-and-chatgpt-space-where-they-can-collaborate-with-human-teams>
+- Claude Duet（Anthropic 的帮助页和产品页，加一篇报道）：<https://support.claude.com/en/articles/17631495-get-started-with-claude-duet>、<https://claude.com/product/claude-duet>、<https://9to5mac.com/2026/10/21/anthropic-takes-on-chatgpt-dots-and-meta-muse-with-claude-duet/>
+- Gemini 的自定义 Connected Apps（Google 帮助页，加一篇报道）：<https://support.google.com/gemini/answer/17209137?hl=en>、<https://9to5google.com/2026/06/30/gemini-spark-apps-more/>
 - MCP 授权规范 2026-07-28：<https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization.md>
 - Supabase 的 OAuth 2.1 服务与令牌说明：<https://supabase.com/docs/guides/auth/oauth-server>、<https://supabase.com/docs/guides/auth/oauth-server/token-security>
