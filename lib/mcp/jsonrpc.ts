@@ -13,7 +13,7 @@
 // Everything here is pure (no Request / Response); app/api/mcp/route.ts does
 // HTTP, this file does protocol, lib/mcp/tools.ts does the tools.
 import { API_VERSION } from '@/lib/api/v1Http'
-import { callTool, MCP_BOUNDARY, MCP_TOOLS, UnknownToolError, type McpToolContext } from './tools'
+import { callTool, MCP_BOUNDARY, MCP_TOOLS, UnknownToolError, type McpTool, type McpToolContext, type McpToolResult } from './tools'
 
 /** Newest first. `initialize` returns the client's version when it is listed, else the newest. */
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2026-07-28', '2025-06-18', '2025-03-26'] as const
@@ -88,7 +88,19 @@ function validId(v: unknown): v is JsonRpcId {
  * responses a client might send us, which we have no use for) — the HTTP
  * layer answers those with 202 and an empty body.
  */
-export async function handleMcpMessage(msg: unknown, ctx: McpToolContext): Promise<JsonRpcResponse | null> {
+/**
+ * What one endpoint serves. The public endpoint (/api/mcp) is the default: the seven rule tools.
+ * The personal endpoint (/api/mcp/me, lib/agentLink/tools.ts) passes its own — the same protocol
+ * handling, a different server name, instructions, tool list and dispatcher.
+ */
+export type McpSurface = {
+  info: { name: string; title: string; version: string }
+  instructions: string
+  tools: McpTool[]
+  call: (name: string, args: unknown) => Promise<McpToolResult>
+}
+
+export async function handleMcpMessage(msg: unknown, ctx: McpToolContext, surface?: McpSurface): Promise<JsonRpcResponse | null> {
   if (!isPlainObject(msg)) return rpcError(null, JSONRPC.INVALID_REQUEST, 'Invalid Request: expected a JSON-RPC object')
   // A response (result/error without method) from the client: nothing to do.
   if (!('method' in msg) && ('result' in msg || 'error' in msg)) return null
@@ -108,20 +120,20 @@ export async function handleMcpMessage(msg: unknown, ctx: McpToolContext): Promi
       return rpcResult(id, {
         protocolVersion: negotiateProtocolVersion(params.protocolVersion),
         capabilities: { tools: {} },
-        serverInfo: SERVER_INFO,
-        instructions: SERVER_INSTRUCTIONS,
+        serverInfo: surface?.info ?? SERVER_INFO,
+        instructions: surface?.instructions ?? SERVER_INSTRUCTIONS,
       })
     case 'ping':
       return rpcResult(id, {})
     case 'tools/list':
-      return rpcResult(id, { tools: MCP_TOOLS })
+      return rpcResult(id, { tools: surface?.tools ?? MCP_TOOLS })
     case 'tools/call': {
       const name = params.name
       if (typeof name !== 'string' || !name) return rpcError(id, JSONRPC.INVALID_PARAMS, 'Invalid params: name is required')
       const args = params.arguments
       if (args !== undefined && !isPlainObject(args)) return rpcError(id, JSONRPC.INVALID_PARAMS, 'Invalid params: arguments must be an object')
       try {
-        return rpcResult(id, await callTool(name, args, ctx))
+        return rpcResult(id, surface ? await surface.call(name, args) : await callTool(name, args, ctx))
       } catch (err) {
         if (err instanceof UnknownToolError) return rpcError(id, JSONRPC.INVALID_PARAMS, `Unknown tool: ${err.tool}`)
         return rpcError(id, JSONRPC.INTERNAL_ERROR, 'Internal error')
@@ -133,12 +145,12 @@ export async function handleMcpMessage(msg: unknown, ctx: McpToolContext): Promi
 }
 
 /** Handle a whole body (single message or batch) in order. `responses` is empty when every message was a notification. */
-export async function handleMcpBody(text: string, ctx: McpToolContext): Promise<{ status: number; body: JsonRpcResponse | JsonRpcResponse[] | null }> {
+export async function handleMcpBody(text: string, ctx: McpToolContext, surface?: McpSurface): Promise<{ status: number; body: JsonRpcResponse | JsonRpcResponse[] | null }> {
   const parsed = parseMcpBody(text)
   if (!parsed.ok) return { status: 400, body: parsed.response }
   const responses: JsonRpcResponse[] = []
   for (const m of parsed.messages) {
-    const r = await handleMcpMessage(m, ctx)
+    const r = await handleMcpMessage(m, ctx, surface)
     if (r) responses.push(r)
   }
   if (!responses.length) return { status: 202, body: null }

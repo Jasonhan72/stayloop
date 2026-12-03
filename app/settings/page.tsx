@@ -21,6 +21,7 @@ import DisplayNameCard from '@/components/settings/DisplayNameCard'
 import LandlordPhoneCard from '@/components/settings/LandlordPhoneCard'
 import PushSettingsCard from '@/components/mobile/PushSettingsCard'
 import MyDelegations from '@/components/delegations/MyDelegations'
+import ConnectedAgents from '@/components/settings/ConnectedAgents'
 
 const ROLE_COLORS: Record<string, string> = {
   tenant: ROLE_THEME.tenant.accent,
@@ -198,6 +199,8 @@ export default function SettingsPage() {
             {auth.user && <PushSettingsCard live />}
             {/* 节点 5: delegations given (as landlord / tenant) and received (as agent). */}
             {auth.user && <MyDelegations zh={zh} />}
+            {/* 已连接的 agent (2026-12-03): personal agents connected to this account; hidden until there is one. */}
+            {auth.user && <ConnectedAgents zh={zh} />}
 
             {/* Quick actions */}
             <div className="space-y-2">

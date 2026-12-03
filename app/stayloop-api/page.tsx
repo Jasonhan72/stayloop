@@ -165,6 +165,33 @@ export default function StayloopApiPage() {
         </ul>
         <p className="mt-6 text-[13px] text-body-3">{zh ? '数据来源目录见 ' : 'Data sources: '}<Link href="/partners" className="underline">/partners</Link>{zh ? '；规则全文见 ' : '; rules: '}<Link href="/rules" className="underline">/rules</Link>{zh ? '；使用规则见 ' : '; usage rules: '}<Link href="/terms" className="underline">/terms</Link>.</p>
       </section>
+      <section id="connect" className="border-t border-line-divider" style={{ background: '#F3F8FC' }} data-testid="connect-agent">
+        <div className="mx-auto max-w-[1100px] px-5 py-12 sm:px-7">
+          <h2 className="text-[22px] font-extrabold tracking-tight">{zh ? '把你的个人 agent 接进来' : 'Connect your personal agent'}</h2>
+          <p className="mt-3 max-w-[760px] text-[14.5px] leading-relaxed text-body-2">
+            {zh
+              ? '你自己的个人 agent（Muse 这一类，能连远程 MCP 服务的都可以）可以用你的 Stayloop 账号连进来，替你看租约、租金记录、报修和消息。必须有 Stayloop 账号；连接在 agent 那边发起，Stayloop 里不用先做任何设置。'
+              : 'Your own personal agent — any that can use a remote MCP server — can connect with your Stayloop account and read your tenancies, rent records, maintenance and messages for you. A Stayloop account is required; the connection starts from the agent, and nothing has to be set up on Stayloop first.'}
+          </p>
+          <ol className="mt-4 max-w-[760px] list-decimal space-y-1.5 pl-5 text-[14.5px] leading-relaxed text-body-2">
+            <li>{zh ? '在你的 agent 里新增一个连接（各家叫法不同：自定义连接器、自定义应用、MCP 服务），地址填：' : 'In your agent, add a connection (called a custom connector, a custom app or an MCP server, depending on the product) with this address:'} <code className="break-all rounded bg-white px-1.5 py-0.5 font-mono text-[13px]" data-testid="connect-url">https://www.stayloop.ai/api/mcp/me</code></li>
+            <li>{zh ? '它会把你带到 Stayloop：登录（没有账号可以当场注册），在同意页上看清是谁要连、它能看什么，点「同意并连接」。' : 'It sends you to Stayloop: sign in (or create an account on the way), read who is asking and what it will be able to see on the consent page, and press “Agree and connect”.'}</li>
+            <li>{zh ? '回到你的 agent，问它「我这个月的租金记了吗」「报修到哪一步了」。' : 'Back in your agent, ask it things like “has this month’s rent been recorded?” or “where is my maintenance request?”.'}</li>
+          </ol>
+          <ul className="mt-4 max-w-[760px] list-disc space-y-1.5 pl-5 text-[14.5px] leading-relaxed text-body-2">
+            <li>{zh ? '它能看到的，不超过你自己在 Stayloop 里看得到的；别人写的字会单独标明是别人写的内容。' : 'It can read no more than you can see on Stayloop yourself; text other people wrote is marked as such.'}</li>
+            <li>{zh ? '现在只读：它不能替你发消息、记租金或做任何事；它也不能签字、不能改你的账号、看不到申请人交来的材料和筛查报告。' : 'Read-only today: it cannot send a message, record rent or do anything for you; it also cannot sign, change your account, or see applicants’ documents and screening reports.'}</li>
+            <li>{zh ? '你可以随时在「设置」里看到连着的 agent 并断开。' : 'You can see connected agents, and disconnect one, under Settings at any time.'}</li>
+            <li>{zh ? '这项功能正在逐步开放：还没轮到的账号会在同意页上看到说明。' : 'This is being opened gradually: an account not yet included is told so on the consent page.'}</li>
+          </ul>
+          <p className="mt-4 max-w-[760px] text-[13px] leading-relaxed text-body-3">
+            {zh
+              ? '给开发者：这个地址是带授权的远程 MCP（Streamable HTTP）。没带令牌会收到 401 和受保护资源的说明；授权是 OAuth 2.1 的授权码加 PKCE（S256），公开客户端，支持 Client ID Metadata Document 和动态注册。不需要账号的规则工具仍在 '
+              : 'For developers: this address is a remote MCP server (Streamable HTTP) behind authorization. A request without a token gets 401 and the protected-resource metadata; authorization is the OAuth 2.1 code flow with PKCE (S256), public clients, by Client ID Metadata Document or dynamic registration. The rule tools that need no account are still at '}
+            <code className="break-all font-mono">https://www.stayloop.ai/api/mcp</code>{zh ? '。' : '.'}
+          </p>
+        </div>
+      </section>
       <Footer />
     </div>
   )

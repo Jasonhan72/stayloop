@@ -1,0 +1,210 @@
+// 个人 agent 的连接 · the OAuth rules (pure — no database, no network).
+//
+// Stayloop is both the resource (`/api/mcp/me`) and the authorization server for it. Everything
+// here follows the MCP authorization spec (2026-07-28) and what Claude's and ChatGPT's connector
+// docs ask of a server: RFC 9728 protected-resource metadata, RFC 8414 server metadata, the
+// authorization-code grant with PKCE S256 only, public clients only (no client secrets), clients
+// identified by a Client ID Metadata Document or by dynamic registration, exact redirect-URI
+// matching, and tokens bound to this one resource.
+import { validChallenge } from './tokens'
+
+export const PROD_ORIGIN = 'https://www.stayloop.ai'
+export const SCOPE = 'stayloop'
+export const MCP_PATH = '/api/mcp/me'
+export const AUTHORIZE_PATH = '/oauth/authorize'
+
+/**
+ * The one origin the metadata, the issuer and the token audience are written with. Production
+ * answers on three hosts (www, the apex and screening.) — an issuer that followed the request
+ * would not match itself across them — so it is always www; a local preview uses its own origin.
+ */
+export function originFor(req: Request | { url: string }): string {
+  try {
+    const u = new URL(req.url)
+    if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') return u.origin
+  } catch { /* fall through */ }
+  return PROD_ORIGIN
+}
+
+export const resourceOf = (origin: string) => `${origin}${MCP_PATH}`
+export const resourceMetadataUrl = (origin: string) => `${origin}/.well-known/oauth-protected-resource${MCP_PATH}`
+
+/** RFC 9728. `resource` must equal the MCP URL exactly (Claude and ChatGPT both compare it). */
+export function protectedResourceMetadata(origin: string) {
+  return {
+    resource: resourceOf(origin),
+    authorization_servers: [origin],
+    scopes_supported: [SCOPE],
+    bearer_methods_supported: ['header'],
+    resource_name: 'Stayloop',
+    resource_documentation: `${origin}/stayloop-api#connect`,
+  }
+}
+
+/** RFC 8414. S256 only; `none` = public clients; both ways of naming a client are advertised. */
+export function authorizationServerMetadata(origin: string) {
+  return {
+    issuer: origin,
+    authorization_endpoint: `${origin}${AUTHORIZE_PATH}`,
+    token_endpoint: `${origin}/api/oauth/token`,
+    registration_endpoint: `${origin}/api/oauth/register`,
+    response_types_supported: ['code'],
+    response_modes_supported: ['query'],
+    grant_types_supported: ['authorization_code', 'refresh_token'],
+    code_challenge_methods_supported: ['S256'],
+    token_endpoint_auth_methods_supported: ['none'],
+    scopes_supported: [SCOPE, 'offline_access'],
+    client_id_metadata_document_supported: true,
+    authorization_response_iss_parameter_supported: true,
+    service_documentation: `${origin}/stayloop-api#connect`,
+  }
+}
+
+/** The 401 challenge: where the metadata is, and (for a token we did not accept) why. */
+export function wwwAuthenticate(origin: string, error?: 'invalid_token'): string {
+  const parts = [`resource_metadata="${resourceMetadataUrl(origin)}"`, `scope="${SCOPE}"`]
+  if (error) parts.unshift(`error="${error}"`)
+  return `Bearer ${parts.join(', ')}`
+}
+
+// ── redirect URIs ────────────────────────────────────────────────────────────────────────────────
+
+const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+function parsed(raw: string): URL | null {
+  try { return new URL(raw) } catch { return null }
+}
+
+export function isLoopbackUri(raw: string): boolean {
+  const u = parsed(raw)
+  return !!u && u.protocol === 'http:' && LOOPBACK.has(u.hostname)
+}
+
+/** Why a redirect URI cannot be registered, or null. https anywhere; http on the loopback only (RFC 8252). */
+export function redirectUriProblem(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw || raw.length > 500) return 'must be a string of at most 500 characters'
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000- \u007f\\]/.test(raw)) return 'must not contain spaces, control characters or backslashes'
+  const u = parsed(raw)
+  if (!u) return 'must be an absolute URL'
+  if (u.hash) return 'must not carry a fragment'
+  if (u.username || u.password) return 'must not carry credentials'
+  if (u.protocol === 'https:') return null
+  if (u.protocol === 'http:' && LOOPBACK.has(u.hostname)) return null
+  return 'must be https, or http on localhost'
+}
+
+/**
+ * Is the presented redirect URI one the client registered? Exact string match — no prefixes, no
+ * wildcards. One allowance, from RFC 8252 §7.3: a loopback URI may differ in its port (a native
+ * client listens on whatever port is free).
+ */
+export function redirectAllowed(registered: readonly string[], presented: string): boolean {
+  if (registered.includes(presented)) return true
+  if (!isLoopbackUri(presented)) return false
+  const p = parsed(presented)
+  if (!p) return false
+  return registered.some((r) => {
+    if (!isLoopbackUri(r)) return false
+    const u = parsed(r)
+    return !!u && u.hostname === p.hostname && u.pathname === p.pathname && u.search === p.search
+  })
+}
+
+/** Agents whose callback host we recognise: the consent page says so. Everything else is shown as unverified. */
+export const KNOWN_AGENT_HOSTS: Readonly<Record<string, string>> = {
+  'claude.ai': 'Claude',
+  'chatgpt.com': 'ChatGPT',
+}
+
+export function redirectHost(redirectUri: string): string {
+  return parsed(redirectUri)?.host ?? ''
+}
+
+export function knownAgent(redirectUri: string): string | null {
+  const u = parsed(redirectUri)
+  if (!u || u.protocol !== 'https:') return null
+  return KNOWN_AGENT_HOSTS[u.hostname] ?? null
+}
+
+// ── a client's description of itself (dynamic registration body, or its identity document) ───────
+
+export type ClientMeta = { client_name: string; redirect_uris: string[]; client_uri: string | null }
+
+const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim()
+
+/** Validate what a client says about itself. Public clients only: a client that wants a secret is refused. */
+export function sanitizeClientMeta(raw: unknown): { ok: true; meta: ClientMeta } | { ok: false; error: string } {
+  const v = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null) as Record<string, unknown> | null
+  if (!v) return { ok: false, error: 'the body must be a JSON object' }
+  const uris = v.redirect_uris
+  if (!Array.isArray(uris) || uris.length < 1 || uris.length > 10) return { ok: false, error: 'redirect_uris must list 1 to 10 URIs' }
+  for (const u of uris) {
+    const why = redirectUriProblem(u)
+    if (why) return { ok: false, error: `redirect_uris: ${why}` }
+  }
+  const method = v.token_endpoint_auth_method
+  if (method != null && method !== 'none') return { ok: false, error: 'token_endpoint_auth_method must be "none" (public clients only)' }
+  if (Array.isArray(v.grant_types) && !v.grant_types.includes('authorization_code')) return { ok: false, error: 'grant_types must include authorization_code' }
+  if (Array.isArray(v.response_types) && !v.response_types.includes('code')) return { ok: false, error: 'response_types must include code' }
+  let name = typeof v.client_name === 'string' ? clean(v.client_name).slice(0, 120) : ''
+  if (!name) name = redirectHost(uris[0] as string) || 'MCP client'
+  let clientUri: string | null = null
+  if (typeof v.client_uri === 'string' && v.client_uri.length <= 500) {
+    const u = parsed(v.client_uri)
+    if (u && u.protocol === 'https:') clientUri = u.toString()
+  }
+  return { ok: true, meta: { client_name: name, redirect_uris: uris as string[], client_uri: clientUri } }
+}
+
+/** A client_id that is an https URL with a path names a Client ID Metadata Document. */
+export function isCimdClientId(clientId: string): boolean {
+  const u = parsed(clientId)
+  return !!u && u.protocol === 'https:' && u.pathname.length > 1 && !u.hash && !u.username && !u.password && clientId.length <= 500
+}
+
+// ── the authorization request ────────────────────────────────────────────────────────────────────
+
+export type AuthorizeParams = {
+  client_id: string
+  redirect_uri: string
+  code_challenge: string
+  state: string | null
+  scope: string | null
+  resource: string | null
+}
+
+export type AuthorizeProblem = { ok: false; error: string; description: string }
+
+const sameResource = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '')
+
+/**
+ * Read and check an authorization request. Nothing here may be reported by redirecting — an
+ * unknown client or redirect URI is shown on our page, never sent back to the URI in question.
+ */
+export function parseAuthorizeParams(q: { get(name: string): string | null }, origin: string): { ok: true; params: AuthorizeParams } | AuthorizeProblem {
+  const bad = (error: string, description: string): AuthorizeProblem => ({ ok: false, error, description })
+  if (q.get('response_type') !== 'code') return bad('unsupported_response_type', 'response_type must be "code".')
+  const client_id = q.get('client_id') ?? ''
+  if (!client_id || client_id.length > 500) return bad('invalid_request', 'client_id is required.')
+  const redirect_uri = q.get('redirect_uri') ?? ''
+  if (redirectUriProblem(redirect_uri)) return bad('invalid_request', 'redirect_uri is missing or not acceptable.')
+  if ((q.get('code_challenge_method') ?? '') !== 'S256') return bad('invalid_request', 'code_challenge_method must be "S256".')
+  const code_challenge = q.get('code_challenge') ?? ''
+  if (!validChallenge(code_challenge)) return bad('invalid_request', 'code_challenge is missing or malformed.')
+  const state = q.get('state')
+  if (state != null && state.length > 2000) return bad('invalid_request', 'state is too long.')
+  const scope = q.get('scope')
+  if (scope != null && scope.length > 300) return bad('invalid_request', 'scope is too long.')
+  const resource = q.get('resource')
+  if (resource != null && !sameResource(resource, resourceOf(origin))) return bad('invalid_target', 'resource must be this MCP server.')
+  return { ok: true, params: { client_id, redirect_uri, code_challenge, state, scope, resource } }
+}
+
+/** The redirect back to the client. `iss` goes on every response (RFC 9207). */
+export function redirectBack(redirectUri: string, origin: string, fields: Record<string, string | null>): string {
+  const u = new URL(redirectUri)
+  for (const [k, v] of Object.entries(fields)) if (v != null) u.searchParams.set(k, v)
+  u.searchParams.set('iss', origin)
+  return u.toString()
+}
