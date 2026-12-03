@@ -262,7 +262,7 @@ language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
-declare n_tokens int; n_calls int; n_links int; n_clients int;
+declare n_tokens int; n_calls int; n_links int; n_gone int; n_clients int;
 begin
   delete from public.oauth_tokens where expires_at < now() - interval '1 day';
   get diagnostics n_tokens = row_count;
@@ -273,13 +273,16 @@ begin
    where revoked_at is null and coalesce(last_used_at, created_at) < now() - interval '90 days';
   get diagnostics n_links = row_count;
   delete from public.oauth_tokens t using public.agent_links l where t.link_id = l.id and l.revoked_at is not null;
+  -- a connection that was cut off a month ago leaves nothing behind
+  delete from public.agent_links where revoked_at < now() - interval '30 days';
+  get diagnostics n_gone = row_count;
   -- a registration that never led to a connection
   delete from public.oauth_clients c
    where c.created_at < now() - interval '7 days'
      and not exists (select 1 from public.agent_links l where l.client_ref = c.id)
      and not exists (select 1 from public.oauth_tokens t where t.client_ref = c.id);
   get diagnostics n_clients = row_count;
-  return jsonb_build_object('tokens', n_tokens, 'calls', n_calls, 'links', n_links, 'clients', n_clients);
+  return jsonb_build_object('tokens', n_tokens, 'calls', n_calls, 'links_idled', n_links, 'links_removed', n_gone, 'clients', n_clients);
 end $$;
 revoke execute on function public.agent_link_sweep() from public, anon, authenticated;
 
