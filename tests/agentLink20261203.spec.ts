@@ -35,7 +35,7 @@ function fakeAdmin(seed: Record<string, Row[]> = {}, rpc: (call: string, args: R
     const run = () => {
       const rows = db[table] ?? (db[table] = [])
       if (op === 'insert') {
-        const list = (Array.isArray(payload) ? payload : [payload]).map((p) => ({ id: `id-${++n}`, created_at: new Date(Date.now() + n).toISOString(), ...(p as Row) }))
+        const list: Row[] = (Array.isArray(payload) ? payload : [payload]).map((p) => ({ id: `id-${++n}`, created_at: new Date(Date.now() + n).toISOString(), ...(p as Row) }))
         const u = unique[table]
         if (u && list.some((p) => rows.some((r) => r[u] === p[u]))) return { data: null, error: { message: 'duplicate' } }
         rows.push(...list)
