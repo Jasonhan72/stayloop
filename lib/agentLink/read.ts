@@ -18,7 +18,7 @@ import type { LinkSession } from './server'
 export type LinkRole = 'tenant' | 'landlord'
 export const LINK_ROLES: readonly LinkRole[] = ['tenant', 'landlord']
 
-export type LinkErrorCode = 'invalid_input' | 'cross_role_forbidden' | 'not_found' | 'not_available' | 'insufficient_scope' | 'rate_limited'
+export type LinkErrorCode = 'invalid_input' | 'cross_role_forbidden' | 'not_found' | 'not_available' | 'insufficient_scope' | 'rate_limited' | 'confirmation_gone' | 'not_done'
 export class LinkToolError extends Error {
   code: LinkErrorCode
   constructor(code: LinkErrorCode, message: string) {
@@ -72,7 +72,8 @@ export function resolveRole(requested: unknown, hats: Hats): LinkRole {
   return hats.landlord ? 'landlord' : 'tenant'
 }
 
-async function whoRaw(admin: SupabaseClient, s: LinkSession): Promise<{ hats: Hats; name: string | null; email: string | null }> {
+/** Raw: for code in this folder, never an answer to the agent as it stands. */
+export async function whoRaw(admin: SupabaseClient, s: LinkSession): Promise<{ hats: Hats; name: string | null; email: string | null }> {
   const r = await run(admin, s, 'whoami')
   return { hats: hatsOf(r.hats), name: str(r.name), email: str(r.email) }
 }
@@ -85,8 +86,9 @@ export async function whoami(admin: SupabaseClient, s: LinkSession): Promise<Obj
     roles,
     roles_with_tools: roles.filter((r) => r === 'tenant' || r === 'landlord'),
     connection: { agent: s.clientName, returns_to: s.clientHost, recognised: s.verified },
-    can: ['read what the account holder can see on Stayloop (tenancies, rent records, maintenance, messages, pending items, their own listings, applications)', 'search the homes publicly listed for rent on Stayloop', 'put questions to the account holder’s own Stayloop AI Agent, which answers and drafts only (ask_assistant)'],
-    cannot: ['sign anything', 'change the account, its password or its subscription', 'read applicants’ documents or screening reports', 'reach Stayloop’s admin pages'],
+    can: ['read what the account holder can see on Stayloop (tenancies, rent records, maintenance, messages, pending items, their own listings, applications)', 'search the homes publicly listed for rent on Stayloop', 'put questions to the account holder’s own Stayloop AI Agent, which answers and drafts only (ask_assistant)',
+      ...(s.scopes.includes('stayloop.act') ? ['do four things for the account holder, each only after they confirm a sheet Stayloop writes: send a message in one of their conversations, file a repair request, record a rent payment, send a rent-due reminder (send_message, report_repair, record_rent_payment, send_rent_reminder → confirm_action)'] : [])],
+    cannot: [...(s.scopes.includes('stayloop.act') ? [] : ['do anything on Stayloop for the account holder (this connection was approved before that was offered; connecting again adds it)']), 'sign anything', 'change the account, its password or its subscription', 'read applicants’ documents or screening reports', 'reach Stayloop’s admin pages'],
     manage_connection: page('/settings#connected-agents'),
     boundary: READ_BOUNDARY,
   }
@@ -94,11 +96,12 @@ export async function whoami(admin: SupabaseClient, s: LinkSession): Promise<Obj
 
 // ── tenancies and rent ───────────────────────────────────────────────────────────────────────────
 
-type Household = { id: string; address: string | null; unit: string | null; city: string | null; current_lease_id: string | null; next_lease_id: string | null; start_date: string | null; end_date: string | null; rent_due_day: number | null; monthly_rent: number | string | null; status: string | null; my_role: string }
-type Lease = { id: string; start_date: string | null; end_date: string | null; tenant_name: string | null; status: string | null }
-type Payment = LedgerRow & { lease_id: string | null; confirmed?: boolean; has_evidence?: boolean }
+export type Household = { id: string; address: string | null; unit: string | null; city: string | null; current_lease_id: string | null; next_lease_id: string | null; start_date: string | null; end_date: string | null; rent_due_day: number | null; monthly_rent: number | string | null; status: string | null; my_role: string }
+export type Lease = { id: string; start_date: string | null; end_date: string | null; tenant_name: string | null; status: string | null }
+export type Payment = LedgerRow & { lease_id: string | null; confirmed?: boolean; has_evidence?: boolean }
 
-async function tenanciesRaw(admin: SupabaseClient, s: LinkSession, role: LinkRole): Promise<{ households: Household[]; leases: Map<string, Lease>; payments: Payment[] }> {
+/** Raw: the account's tenancies in a role, with lease ids — for code in this folder (act.ts), never an answer to the agent as it stands. */
+export async function tenanciesRaw(admin: SupabaseClient, s: LinkSession, role: LinkRole): Promise<{ households: Household[]; leases: Map<string, Lease>; payments: Payment[] }> {
   const r = await run(admin, s, 'tenancies')
   const mine = new Set(memberRolesFor(role))
   const households = (arr(r.households) as unknown as Household[]).filter((h) => mine.has(h.my_role))

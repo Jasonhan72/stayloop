@@ -170,18 +170,19 @@ export default function StayloopApiPage() {
           <h2 className="text-[22px] font-extrabold tracking-tight">{zh ? '把你的个人 agent 接进来' : 'Connect your personal agent'}</h2>
           <p className="mt-3 max-w-[760px] text-[14.5px] leading-relaxed text-body-2">
             {zh
-              ? '你自己的个人 agent（Muse 这一类，能连远程 MCP 服务的都可以）可以用你的 Stayloop 账号连进来，替你看租约、租金记录、报修和消息。必须有 Stayloop 账号；连接在 agent 那边发起，Stayloop 里不用先做任何设置。'
-              : 'Your own personal agent — any that can use a remote MCP server — can connect with your Stayloop account and read your tenancies, rent records, maintenance and messages for you. A Stayloop account is required; the connection starts from the agent, and nothing has to be set up on Stayloop first.'}
+              ? '你自己的个人 agent（Muse 这一类，能连远程 MCP 服务的都可以）可以用你的 Stayloop 账号连进来，替你看租约、租金记录、报修和消息，也能在你确认之后替你办几件事。必须有 Stayloop 账号；连接在 agent 那边发起，Stayloop 里不用先做任何设置。'
+              : 'Your own personal agent — any that can use a remote MCP server — can connect with your Stayloop account, read your tenancies, rent records, maintenance and messages for you, and do a few things for you once you confirm. A Stayloop account is required; the connection starts from the agent, and nothing has to be set up on Stayloop first.'}
           </p>
           <ol className="mt-4 max-w-[760px] list-decimal space-y-1.5 pl-5 text-[14.5px] leading-relaxed text-body-2">
             <li>{zh ? '对你的 agent 说一句「帮我连接 stayloop.ai」。它要地址的话，给它：' : 'Tell your agent “connect me to stayloop.ai”. If it asks for an address, give it:'} <code className="break-all rounded bg-white px-1.5 py-0.5 font-mono text-[13px]" data-testid="connect-url">https://www.stayloop.ai/mcp</code></li>
-            <li>{zh ? '它会把你带到 Stayloop：登录（没有账号可以当场注册），在同意页上看清是谁要连、它能看什么，点「同意并连接」。' : 'It sends you to Stayloop: sign in (or create an account on the way), read who is asking and what it will be able to see on the consent page, and press “Agree and connect”.'}</li>
-            <li>{zh ? '回到你的 agent，问它「我这个月的租金记了吗」「报修到哪一步了」。' : 'Back in your agent, ask it things like “has this month’s rent been recorded?” or “where is my maintenance request?”.'}</li>
+            <li>{zh ? '它会把你带到 Stayloop：登录（没有账号可以当场注册），在同意页上看清是谁要连、它能看什么、能做什么，点「同意并连接」。' : 'It sends you to Stayloop: sign in (or create an account on the way), read who is asking and what it will be able to see and do on the consent page, and press “Agree and connect”.'}</li>
+            <li>{zh ? '回到你的 agent，问它「我这个月的租金记了吗」「报修到哪一步了」，或者让它「给租客发个租金提醒」。' : 'Back in your agent, ask it things like “has this month’s rent been recorded?” or “where is my maintenance request?” — or tell it to “send my tenant a rent reminder”.'}</li>
           </ol>
           <ul className="mt-4 max-w-[760px] list-disc space-y-1.5 pl-5 text-[14.5px] leading-relaxed text-body-2">
             <li>{zh ? '它能看到的，不超过你自己在 Stayloop 里看得到的；别人写的字会单独标明是别人写的内容。' : 'It can read no more than you can see on Stayloop yourself; text other people wrote is marked as such.'}</li>
             <li>{zh ? '它可以向你的 AI 助理提问：规矩怎么定的、一件事怎么办、帮你把话先起草好。AI 助理只回答和起草；每一问一答你都能在「设置」里看到。' : 'It can put questions to your AI Agent: what the rules say, how something is done, a first draft of a message. The AI Agent only answers and drafts; you can read every exchange under Settings.'}</li>
-            <li>{zh ? '现在只读：它不能替你发消息、记租金或做任何事；它也不能签字、不能改你的账号、看不到申请人交来的材料和筛查报告。' : 'Read-only today: it cannot send a message, record rent or do anything for you; it also cannot sign, change your account, or see applicants’ documents and screening reports.'}</li>
+            <li data-testid="connect-act">{zh ? '它能替你做四件事：发消息、报修、记租金、发租金提醒。每一件它都先拿到一份 Stayloop 写的确认单给你看，你在它那边确认之后才办，办的就是确认单上那一份；办完 Stayloop 会通知你，记录里写明是经它确认的。' : 'It can do four things for you: send a message, file a repair request, record a rent payment, send a rent reminder. For each it first gets a confirmation sheet written by Stayloop and shows it to you; it happens only after you confirm there, exactly as the sheet said. Stayloop tells you afterwards, and its record says it was confirmed through the agent.'}</li>
+            <li>{zh ? '别的事它现在做不了；它也不能签字、不能改你的账号、看不到申请人交来的材料和筛查报告。' : 'It cannot do anything else today; it also cannot sign, change your account, or see applicants’ documents and screening reports.'}</li>
             <li>{zh ? '你可以随时在「设置」里看到连着的 agent 并断开。' : 'You can see connected agents, and disconnect one, under Settings at any time.'}</li>
             <li>{zh ? '这项功能正在逐步开放：还没轮到的账号会在同意页上看到说明。' : 'This is being opened gradually: an account not yet included is told so on the consent page.'}</li>
           </ul>

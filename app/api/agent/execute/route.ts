@@ -48,6 +48,8 @@ import { messageCenterHref } from '@/lib/threads/shared'
 import { replyAddress } from '@/lib/threads/emailReply'
 import { matterOfRef } from '@/lib/matters/server'
 import { SUCCESSOR_STATUSES, latestIntentFor, renewalSkipReason, type LeaseSlot, type RenewalIntent } from '@/lib/agent/renewalStages'
+import { linkedExecOf } from '@/lib/agentLink/linkedExec'
+import { auditVia, cardLink, executeRecordRent, executeThreadMessage, type ExecKit } from '@/lib/agentLink/linkExecutors'
 
 
 type ActionRow = {
@@ -250,7 +252,8 @@ async function finalizeExecution(
     rental_matter_id: rentalMatterId,
     // thread_id = the conversation the card was proposed in (null for cron /
     // to-do-page cards) — the panel's 「最近替你办完」 reopens that conversation.
-    metadata: { ...auditMetadata, thread_id: (action.metadata as Record<string, unknown> | null)?.thread_id ?? null },
+    // via_agent_link: the card was confirmed in the account holder's personal agent, not in Stayloop (lib/agentLink/act.ts).
+    metadata: { ...auditMetadata, thread_id: (action.metadata as Record<string, unknown> | null)?.thread_id ?? null, ...auditVia(action.metadata) },
   })
   if (auditErr) console.error('[agent/execute] audit insert failed:', auditErr.message)
 
@@ -762,7 +765,7 @@ ${CONTACT_RELAY_NOTE.en}`
   // The tenant gave this address themselves, so the preview may show it.
   if (preview) return PREVIEW({ subject, body, to: contact.email })
   if (!(await claimExecution(admin, action.id))) return afterLostClaim(admin, action.id)
-  const { html, text } = renderAgentMessageEmail({ subject, body })
+  const { html, text } = renderAgentMessageEmail({ subject, body, confirmedOutside: !!cardLink(action.metadata) })
   const result = await sendEmail({ to: contact.email, subject, html, text, fromName: label ? `${label} 经 Stayloop` : '租客 经 Stayloop' })
   if (!result.ok) {
     await releaseClaim(admin, action.id, result.error)
@@ -862,7 +865,7 @@ The ticket is on your shared tenancy hub; both sides see its progress.${emergenc
     await releaseClaim(admin, action.id, tErr?.message || 'ticket insert failed')
     return NextResponse.json({ executed: false, reason: tErr?.message || 'ticket insert failed' }, { status: 500 })
   }
-  const { html, text } = renderAgentMessageEmail({ subject, body })
+  const { html, text } = renderAgentMessageEmail({ subject, body, confirmedOutside: !!cardLink(action.metadata) })
   const hhThread = await ensureThread(admin, 'tenancy', ll.household_id, { householdId: ll.household_id, createdBy: userId })
   const llToken = hhThread ? await replyTokenFor(admin, hhThread.id, ll.email, { kind: 'landlord', userId: ll.auth_id, label: null }) : null
   const result = await sendEmail({ to: ll.email, subject, html, text, replyTo: llToken ? replyAddress(llToken) : undefined, fromName: '租客 经 Stayloop' })
@@ -1203,6 +1206,7 @@ async function executeRentReminder(
     unitLabel: m.unit_label,
     monthlyRent: Number(m.monthly_rent) || 0,
     dueDate: m.due_date,
+    confirmedOutside: !!cardLink(action.metadata),
   })
   if (preview) return PREVIEW({ subject, body: text, to: m.tenant_email })
   if (!(await claimExecution(admin, action.id))) return afterLostClaim(admin, action.id)
@@ -1569,20 +1573,35 @@ async function executeSendLease(admin: Admin, userId: string, action: ActionRow,
 }
 
 export async function POST(req: Request) {
-  const rawAuth = req.headers.get('authorization') || ''
-  const authHeader = rawAuth.replace(/[^\x20-\x7E]/g, '').trim()
-  if (!authHeader) return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
-  const sbAuth = createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    { global: { headers: { Authorization: authHeader } }, auth: { persistSession: false, autoRefreshToken: false } },
-  )
-  const { data: ud, error: ue } = await sbAuth.auth.getUser()
-  if (ue || !ud?.user) return NextResponse.json({ error: 'Invalid session' }, { status: 401 })
-  if (ud.user.is_anonymous) {
-    return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
+  // 个人 agent 的连接 · 第三期「做」: an action the account holder confirmed in their personal agent
+  // arrives as a Request marked in this process (lib/agentLink/linkedExec.ts) — object identity,
+  // nothing a network request can carry — naming the account it acts for. Everyone else needs
+  // their own session, exactly as before.
+  const linked = linkedExecOf(req)
+  let userId: string
+  let callerEmail: string | null
+  if (linked) {
+    userId = linked.userId
+    callerEmail = linked.email
+  } else {
+    const rawAuth = req.headers.get('authorization') || ''
+    const authHeader = rawAuth.replace(/[^\x20-\x7E]/g, '').trim()
+    if (!authHeader) return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
+    const sbAuth = createClient(
+      process.env.NEXT_PUBLIC_SUPABASE_URL!,
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+      { global: { headers: { Authorization: authHeader } }, auth: { persistSession: false, autoRefreshToken: false } },
+    )
+    const { data: ud, error: ue } = await sbAuth.auth.getUser()
+    if (ue || !ud?.user) return NextResponse.json({ error: 'Invalid session' }, { status: 401 })
+    if (ud.user.is_anonymous) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 })
+    }
+    userId = ud.user.id
+    callerEmail = ud.user.email ?? null
   }
-  const userId = ud.user.id
+  // A dry run: a card that exists in no table, run through its executor in preview mode.
+  const dry = linked?.dryRun ?? null
 
   let body: { action_id?: string; option?: 'A' | 'B'; preview?: boolean }
   try {
@@ -1590,7 +1609,7 @@ export async function POST(req: Request) {
   } catch {
     return NextResponse.json({ error: 'invalid JSON body' }, { status: 400 })
   }
-  if (!body.action_id) return NextResponse.json({ error: 'action_id required' }, { status: 400 })
+  if (!dry && !body.action_id) return NextResponse.json({ error: 'action_id required' }, { status: 400 })
 
   const admin = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -1599,15 +1618,20 @@ export async function POST(req: Request) {
   )
 
   // '*': decided_at / expires_at / execution_result / created_at drive the staleness checks below.
-  const { data: action } = await admin
-    .from('agent_pending_actions')
-    .select('*')
-    .eq('id', body.action_id)
-    .maybeSingle<ActionRow>()
+  const action: ActionRow | null = dry
+    ? ({ ...(dry as unknown as ActionRow), user_id: userId, status: 'pending', executed_at: null, decided_at: null, expires_at: null, execution_result: null })
+    : (await admin
+      .from('agent_pending_actions')
+      .select('*')
+      .eq('id', body.action_id as string)
+      .maybeSingle<ActionRow>()).data
   if (!action) return NextResponse.json({ error: 'action not found' }, { status: 404 })
   if (action.user_id !== userId) return NextResponse.json({ error: 'not your action' }, { status: 403 })
-  const preview = body.preview === true
-  const res = await runAction(admin, userId, ud.user.email ?? null, action, body.option, preview)
+  // A card a connected agent's confirmation made runs once, in the request that confirmed it — never from a page.
+  // (Nothing is written to the row here: that request may be running it this very moment.)
+  if (!linked && cardLink(action.metadata)) return NextResponse.json({ executed: false, preview: null, reason: 'agent_link_card' }, { status: 409 })
+  const preview = body.preview === true || !!dry
+  const res = await runAction(admin, userId, callerEmail, action, body.option, preview)
   if (!preview) {
     // A refusal that leaves the card valid keeps it approved and unexecuted; the
     // row says why, so the to-do list can offer an honest retry (finding #1).
@@ -1634,6 +1658,18 @@ export async function POST(req: Request) {
   delete extra.already
   delete extra.error
   return NextResponse.json({ ...extra, preview: null, reason: j.reason || j.error || 'preview_unavailable', ...(j.expired ? { expired: true } : {}) }, { status: res.status })
+}
+
+/** This file's claim / release / finalize plumbing, handed to executors that live outside it. */
+function execKit(admin: Admin, userId: string, action: ActionRow): ExecKit {
+  return {
+    claim: () => claimExecution(admin, action.id),
+    release: (error) => releaseClaim(admin, action.id, error),
+    lostClaim: () => afterLostClaim(admin, action.id),
+    expire: (result) => expireCard(admin, action.id, result),
+    finalize: (auditAction, executionResult, auditMetadata) => finalizeExecution(admin, userId, action, auditAction, executionResult, auditMetadata),
+    preview: PREVIEW,
+  }
 }
 
 async function runAction(admin: Admin, userId: string, callerEmail: string | null, action: ActionRow, option: 'A' | 'B' | undefined, preview: boolean): Promise<NextResponse> {
@@ -1667,7 +1703,7 @@ async function runAction(admin: Admin, userId: string, callerEmail: string | nul
   // that ultimately traces back to rows the caller can write (their own
   // lease's tenant_email, an application on their own listing). The
   // counterparty checks narrow WHO; this caps HOW MANY (review 2026-09-19).
-  if (!preview && ['send_renewal_letter', 'dispatch_work_order', 'approve_quote', 'accept_completion', 'send_message', 'rent_reminder', 'showing_request', 'listing_inquiry', 'send_lease', 'send_decision', 'maintenance_request'].includes(action.action_type)) {
+  if (!preview && ['send_renewal_letter', 'dispatch_work_order', 'approve_quote', 'accept_completion', 'send_message', 'rent_reminder', 'showing_request', 'listing_inquiry', 'send_lease', 'send_decision', 'maintenance_request', 'thread_message'].includes(action.action_type)) {
     if (!(await underHourlyLimit(`mail:agent-execute:${userId}`, 20, false))) {
       return NextResponse.json({ executed: false, reason: 'hourly send limit reached' }, { status: 429, headers: { 'Retry-After': '3600' } })
     }
@@ -1712,6 +1748,11 @@ async function runAction(admin: Admin, userId: string, callerEmail: string | nul
       return executeSendDecision(admin, userId, action, callerEmail, preview)
     case 'send_lease':
       return executeSendLease(admin, userId, action, preview)
+    // The two below run only for a card a connected personal agent's confirmation made (lib/agentLink/linkExecutors.ts).
+    case 'thread_message':
+      return executeThreadMessage(admin, userId, callerEmail, action, preview, execKit(admin, userId, action))
+    case 'record_rent':
+      return executeRecordRent(admin, userId, action, preview, execKit(admin, userId, action))
     default:
       if (preview) return NextResponse.json({ preview: null, reason: 'no_executor_for_type' })
       return expireCard(admin, action.id, { reason: 'no_executor_for_type' })

@@ -13,10 +13,16 @@ export const SCOPE = 'stayloop'
 /** Talking to the account's own AI Agent (第二期「问」). A connection made before it existed does not have it. */
 export const SCOPE_ASK = 'stayloop.ask'
 /**
+ * Acting for the account (第三期「做」): the action tools and confirm_action. Each action is two calls —
+ * a confirmation sheet, then the account holder's yes in the agent's own conversation. A connection
+ * made before it existed does not have it.
+ */
+export const SCOPE_ACT = 'stayloop.act'
+/**
  * What agreeing on the consent page grants today — everything the page lists. A connection keeps
  * the scopes it was approved with: a capability added later needs the person to agree again.
  */
-export const GRANT_SCOPES = [SCOPE, SCOPE_ASK] as const
+export const GRANT_SCOPES = [SCOPE, SCOPE_ASK, SCOPE_ACT] as const
 export const MCP_PATH = '/api/mcp/me'
 /** The same endpoint at an address a person can say and an agent would guess: stayloop.ai/mcp. */
 export const MCP_SHORT_PATH = '/mcp'

@@ -32,7 +32,16 @@ export type ApprovalOutcome = 'waiting' | 'ran' | 'failed' | 'declined' | 'refus
 
 const reasonOf = (r: Pick<ApprovalRow, 'execution_result'>): string => String(r.execution_result?.reason ?? r.execution_result?.error ?? '').trim()
 
-export function approvalOutcome(r: Pick<ApprovalRow, 'status' | 'executed_at' | 'execution_result'>): ApprovalOutcome {
+/** The connected personal agent a card was confirmed through (个人 agent 的连接 · 第三期), or null: the person approved it here. */
+export function confirmedThrough(r: { metadata?: Record<string, unknown> | null }): string | null {
+  const l = r.metadata?.agent_link as { link_id?: unknown; name?: unknown } | null | undefined
+  if (!l || typeof l !== 'object' || typeof l.link_id !== 'string') return null
+  return typeof l.name === 'string' && l.name.trim() ? l.name.trim().slice(0, 60) : 'agent'
+}
+
+export function approvalOutcome(r: Pick<ApprovalRow, 'status' | 'executed_at' | 'execution_result'> & { metadata?: Record<string, unknown> | null }): ApprovalOutcome {
+  // Confirmed in a personal agent: it ran in that same moment or it did not run at all — it never waits on the person here.
+  if (confirmedThrough(r)) return r.status === 'approved' && r.executed_at && r.execution_result?.ok !== false ? 'ran' : 'failed'
   if (r.status === 'pending') return 'waiting'
   if (r.status === 'approved') {
     if (!r.executed_at) return 'waiting'
@@ -43,9 +52,14 @@ export function approvalOutcome(r: Pick<ApprovalRow, 'status' | 'executed_at' | 
 }
 
 /** One line: what became of the card. Reasons are the same wording the chat uses (chatCopy). */
-export function approvalOutcomeLabel(r: Pick<ApprovalRow, 'status' | 'executed_at' | 'execution_result'>, zh: boolean): string {
+export function approvalOutcomeLabel(r: Pick<ApprovalRow, 'status' | 'executed_at' | 'execution_result'> & { metadata?: Record<string, unknown> | null }, zh: boolean): string {
   const o = approvalOutcome(r)
   const why = reasonOf(r)
+  const via = confirmedThrough(r)
+  if (via) {
+    if (o === 'ran') return zh ? `经 ${via} 确认，已执行` : `Confirmed in ${via}, done`
+    return zh ? `经 ${via} 确认，没有办成：${executionReasonText(why || 'agent_link_interrupted', true)}` : `Confirmed in ${via}, but it did not go through: ${executionReasonText(why || 'agent_link_interrupted', false)}`
+  }
   if (o === 'waiting') return r.status === 'approved' ? (zh ? '已批准，尚未执行' : 'Approved, not run yet') : (zh ? '等你点头' : 'Waiting on you')
   if (o === 'ran') return zh ? '已批准，已执行' : 'Approved and done'
   if (o === 'failed') return zh ? `已批准，没有执行成：${executionReasonText(why, true)}` : `Approved, but it did not run: ${executionReasonText(why, false)}`
@@ -73,9 +87,9 @@ export function approvalHistory<T extends ApprovalRow>(rows: readonly T[], keep 
 }
 
 export type ApprovalFamily = 'message' | 'repair' | 'lease' | 'other'
-const MESSAGE = new Set(['send_message', 'rent_reminder', 'rent_overdue', 'send_decision', 'listing_inquiry', 'showing_request', 'share_passport_summary', 'takedown_reminder'])
+const MESSAGE = new Set(['send_message', 'thread_message', 'rent_reminder', 'rent_overdue', 'send_decision', 'listing_inquiry', 'showing_request', 'share_passport_summary', 'takedown_reminder'])
 const REPAIR = new Set(['maintenance_request', 'dispatch_work_order', 'approve_quote', 'accept_completion', 'work_order_overdue'])
-const LEASE = new Set(['send_lease', 'send_renewal_letter', 'approve_applicant'])
+const LEASE = new Set(['record_rent', 'send_lease', 'send_renewal_letter', 'approve_applicant'])
 /** Which small icon the row carries. */
 export function approvalFamily(actionType: string): ApprovalFamily {
   if (MESSAGE.has(actionType)) return 'message'

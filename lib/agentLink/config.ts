@@ -26,6 +26,17 @@ export const LINK_LIMITS = {
   askSiteWidePerHour: 300,
   askMaxChars: 2000,
   askHistoryTurns: 4,
+  /**
+   * Acting for the account (第三期): confirmed actions per connection in any 24 hours, confirmation
+   * sheets open at once, sheets prepared per connection in 24 hours, how long a sheet stays open,
+   * confirmed actions site-wide per hour, and after-the-fact notice emails per account per hour.
+   */
+  actPerLinkPerDay: 50,
+  actOpenSheetsPerLink: 5,
+  actPreparedPerLinkPerDay: 200,
+  actSheetTtlMs: 10 * 60_000,
+  actSiteWidePerHour: 600,
+  actNoticeMailsPerHour: 30,
   /** Largest request body the MCP endpoint reads. */
   maxBodyBytes: 256 * 1024,
 } as const

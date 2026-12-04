@@ -204,6 +204,11 @@ export function auditActionLabel(action: string, lang: Lang, metadata?: Record<s
   const hat = typeof m.hat === 'string' ? m.hat : ''
   const hatZh = ({ tenant: '租客', landlord: '房东', agent: '经纪', provider: '服务商' } as Record<string, string>)[hat] ?? ''
   const hatEn = ({ tenant: 'tenant', landlord: 'landlord', agent: 'agent', provider: 'provider' } as Record<string, string>)[hat] ?? 'new'
+  // 个人 agent 的连接 · 第三期: what a connected personal agent did after the person confirmed it there.
+  const viaRaw = m.via_agent_link as { name?: unknown } | null | undefined
+  const via = viaRaw && typeof viaRaw === 'object' ? (typeof viaRaw.name === 'string' && viaRaw.name.trim() ? viaRaw.name.trim().slice(0, 60) : 'agent') : ''
+  const rentDue = typeof m.due_date === 'string' ? m.due_date : ''
+  const rentLate = m.status === 'late'
   const map: Record<string, { zh: string; en: string }> = {
     turn: { zh: '和你对话了一轮', en: 'A conversation turn' },
     agent_turn: { zh: '和你对话了一轮', en: 'A conversation turn' },
@@ -224,7 +229,11 @@ export function auditActionLabel(action: string, lang: Lang, metadata?: Record<s
     reflection: { zh: '更新了对你的了解', en: 'Updated what it knows about you' },
     // Actions seen in production on 2026-09-25 that used to fall through as
     // "pending action approved" / "work order dispatched" in the log.
-    pending_action_approved: { zh: '你批准了一张待批卡', en: 'You approved a card' },
+    pending_action_approved: via
+      ? { zh: `你在 ${via} 里确认了一件事`, en: `You confirmed an action in ${via}` }
+      : { zh: '你批准了一张待批卡', en: 'You approved a card' },
+    executed_thread_message: { zh: `发出消息${to ? ` · ${to}` : ''}`, en: `Message sent${to ? ` · ${to}` : ''}` },
+    executed_record_rent: { zh: `记了一期租金${rentDue ? ` · ${rentDue} 到期的一期` : ''}${rentLate ? '（记为迟付）' : ''}`, en: `Rent payment recorded${rentDue ? ` · the period due ${rentDue}` : ''}${rentLate ? ' (as late)' : ''}` },
     pending_action_rejected: { zh: '你拒绝了一张待批卡', en: 'You rejected a card' },
     approval_undone: { zh: '你在 60 秒内撤销了一次批准', en: 'You undid an approval within 60 s' },
     executed_maintenance_request: ticketEmailed
@@ -324,6 +333,8 @@ export function auditActionLabel(action: string, lang: Lang, metadata?: Record<s
     trust_api_key_updated: { zh: '管理员更新了一把 Stayloop API 密钥', en: 'Admin updated a Stayloop API key' },
   }
   const hit = map[action] ?? map[action.replace(/^(tenant|landlord|agent)_/, '')]
+  // done after the person confirmed it in their personal agent: the line says so, every time
+  if (hit && via && /^executed_/.test(action)) return lang === 'zh' ? `经 ${via} 确认 · ${hit.zh}` : `Confirmed in ${via} · ${hit.en}`
   if (hit) return hit[lang]
   return action.replace(/_/g, ' ')
 }

@@ -22,7 +22,7 @@ import { underHourlyLimit } from '@/lib/rateLimit'
 import { stripNul } from '@/lib/screening/jsonSafe'
 import { LINK_LIMITS } from './config'
 import { markLinkedTurn, type LinkedTurn } from './linkedTurn'
-import { SCOPE_ASK } from './oauth'
+import { SCOPE_ACT, SCOPE_ASK } from './oauth'
 import { LinkToolError, listPending, READ_BOUNDARY, rentStatus, resolveRole, whoami, type LinkRole } from './read'
 import type { LinkSession } from './server'
 
@@ -131,7 +131,7 @@ export async function askAssistant(admin: SupabaseClient, s: LinkSession, args: 
   const lang = /[㐀-鿿]/.test(message) ? 'zh' : 'en'
   const out = await (deps.turn ?? runTurnInProcess)(
     { role, agentName: '', message, memories: [], workflow: {}, history, lang },
-    { userId: s.userId, linkId: s.linkId, agentName: s.clientName, facts },
+    { userId: s.userId, linkId: s.linkId, agentName: s.clientName, facts, canAct: s.scopes.includes(SCOPE_ACT) },
   )
   if (!out.ok || !out.reply) throw new LinkToolError('not_available', 'The AI Agent could not answer just now. Nothing was recorded; try again.')
   const reply = stripNul(out.reply).slice(0, 20000)

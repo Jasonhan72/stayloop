@@ -187,7 +187,15 @@ export async function readApprovedUnexecuted(client: SupabaseClient, role: Agent
     }
     rows = plain.data as Record<string, unknown>[] | null
   }
-  return (rows ?? []).map(rowToDecided)
+  // A card a connected personal agent's confirmation made is run by that confirmation, at once. If one is
+  // ever seen here it is mid-run or its run was cut short — either way it is not the page's to run.
+  return (rows ?? []).filter((r) => !isAgentLinkCard(r.metadata)).map(rowToDecided)
+}
+
+/** The card was made by a confirmation in a connected personal agent (metadata.agent_link, written by agent_link_act). */
+export function isAgentLinkCard(metadata: unknown): boolean {
+  const l = metadata && typeof metadata === 'object' ? (metadata as Record<string, unknown>).agent_link : null
+  return !!l && typeof l === 'object' && typeof (l as Record<string, unknown>).link_id === 'string'
 }
 
 export async function decidePendingAction(

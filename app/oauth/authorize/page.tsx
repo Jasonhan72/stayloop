@@ -5,7 +5,7 @@
 //
 // Not signed in → the login page, and back here afterwards with the request intact (a new account
 // can be made on the way). Signed in → one consent card: who is asking, where the answer goes,
-// which account, what it will be able to read, what it cannot do. 「同意」 mints a code and sends the
+// which account, what it will be able to read, ask and do, and what it cannot do. 「同意」 mints a code and sends the
 // browser back to the agent; 「不同意」 sends it back with access_denied.
 //
 // The request (this page's own query string) is checked by the server on every call
@@ -137,9 +137,13 @@ function ConsentCard({ view, zh, busy, onDecide }: { view: View; zh: boolean; bu
   const can = zh
     ? ['在管的租约和每一期租金的记录', '报修单和它们走到哪一步', '站内消息，包括对方写给你的话', '等你处理的事、你的房源、你的申请走到哪一步']
     : ['Your tenancies and the record of each rent period', 'Maintenance requests and where they stand', 'Your messages on Stayloop, including what other people wrote to you', 'What is waiting on you, your listings, how far your applications have got']
+  // 第三期「做」第一批 (2026-12-03): exactly the four actions the endpoint serves — keep in step with ACT_KINDS.
+  const acts = zh
+    ? ['在你的对话里给对方发一条消息', '报修（你是租客的时候）', '把一期租金记为已付', '给租客发一封「租金快到期了」的提醒（你是房东的时候）']
+    : ['Send a message in one of your conversations', 'File a repair request (when you are the tenant)', 'Record a rent period as paid', 'Send your tenant a “rent is due soon” reminder (when you are the landlord)']
   const cannot = zh
-    ? ['替你做任何事——发消息、记租金这些现在都不行；这项能力开放的时候会再问你一次', '签字，或者改你的账号、密码和订阅', '看申请人交来的材料和筛查报告']
-    : ['Do anything for you — it cannot send a message or record rent today; you will be asked again when that opens', 'Sign anything, or change your account, password or subscription', 'See applicants’ documents or screening reports']
+    ? ['签字，或者替你同意任何授权', '改你的账号、密码、邮箱和订阅，或者管理这些连接', '看申请人交来的材料和筛查报告', '上面四件以外的事——发布房源、给申请人发决定、派单这些现在都不行；以后开放的时候会再问你一次']
+    : ['Sign anything, or give any consent for you', 'Change your account, password, email or subscription, or manage these connections', 'See applicants’ documents or screening reports', 'Anything beyond the four things above — publishing a listing, sending an applicant a decision, dispatching a repair: not today, and you will be asked again when more opens']
   return (
     <Card testid="consent-card">
       <h1 className="sl-type-head text-[22px] font-bold leading-snug tracking-tight text-[#1B1B3C]">{zh ? `让 ${name} 连接你的 Stayloop 账号？` : `Let ${name} connect to your Stayloop account?`}</h1>
@@ -178,6 +182,16 @@ function ConsentCard({ view, zh, busy, onDecide }: { view: View; zh: boolean; bu
         {zh
           ? '比如规矩怎么定的、一件事在 Stayloop 里怎么办、帮你把给对方的话先起草好。AI 助理只回答和起草，不替它做任何事，也不把它的话当成你的同意。它们说的每一句都记下来，你在「设置」里随时能看。'
           : 'For example what the rules say, how something is done on Stayloop, or a first draft of a message. The AI Agent only answers and drafts: it does nothing for the agent and never takes what the agent says as your consent. Every exchange is recorded, and you can read it under Settings at any time.'}
+      </p>
+
+      <h2 className="mt-5 text-[14px] font-bold text-[#1B1B3C]">{zh ? '它能替你做四件事，每件都要你先确认' : 'It can do four things for you, each only after you confirm'}</h2>
+      <ul className="mt-2 grid grid-cols-1 gap-1.5 text-[13px] leading-relaxed text-[#3D4B5F]" data-testid="consent-act-list">
+        {acts.map((t) => <li key={t} className="flex gap-2"><span aria-hidden className="flex-none text-[#047857]">✓</span><span>{t}</span></li>)}
+      </ul>
+      <p className="mt-2 text-[13px] leading-relaxed text-[#3D4B5F]" data-testid="consent-act">
+        {zh
+          ? `每一件，${name} 都要先从 Stayloop 拿到一份确认单——做什么、给谁、全文——拿给你看；你在它那边说确认以后才会办，办的就是确认单上那一份。确认是在 ${name} 那边做的，Stayloop 不会再问你一遍：它以你的名义办的事，算你办的。每办完一件，Stayloop 都会通知你，记录里写明是经 ${name} 确认的；记上的租金改不了。一条连接一天最多办 50 件。`
+          : `For each one, ${name} first gets a confirmation sheet from Stayloop — what, to whom, the full text — and shows it to you; it happens only after you say yes there, and what happens is exactly what the sheet said. You confirm in ${name}, and Stayloop does not ask you again: what it does in your name counts as done by you. Stayloop tells you after every one, and its record says it was confirmed through ${name}; a recorded rent payment cannot be changed. A connection can do at most 50 things a day.`}
       </p>
 
       <h2 className="mt-5 text-[14px] font-bold text-[#1B1B3C]">{zh ? '它不能' : 'It cannot'}</h2>

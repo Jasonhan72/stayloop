@@ -161,6 +161,11 @@ ${i.dashboardUrl}
 export interface AgentMessageEmailInput {
   subject: string
   body: string // plain text — caller strips HTML; escaped here
+  /**
+   * The sender confirmed it in their own personal agent, connected to Stayloop (个人 agent 的连接),
+   * not on a card of Stayloop's AI Agent — the footer must not say it was approved on Stayloop.
+   */
+  confirmedOutside?: boolean
 }
 
 // Generic "your counterparty's agent sent you a message" email. Body is plain
@@ -171,8 +176,12 @@ export function renderAgentMessageEmail(i: AgentMessageEmailInput): {
   html: string
   text: string
 } {
-  const disclosureZh = '此邮件由发送方在 Stayloop 上批准后，由其 AI 代理发送。直接回复本邮件即可联系对方。'
-  const disclosureEn = 'Sent by the sender’s AI Agent on Stayloop, after their explicit approval. Reply to this email to reach them directly.'
+  const disclosureZh = i.confirmedOutside
+    ? '此邮件经发送方本人确认后，由 Stayloop 发出。直接回复本邮件即可联系对方。'
+    : '此邮件由发送方在 Stayloop 上批准后，由其 AI 代理发送。直接回复本邮件即可联系对方。'
+  const disclosureEn = i.confirmedOutside
+    ? 'Sent through Stayloop after the sender confirmed it themselves. Reply to this email to reach them directly.'
+    : 'Sent by the sender’s AI Agent on Stayloop, after their explicit approval. Reply to this email to reach them directly.'
 
   const text = `${i.body}
 
@@ -222,6 +231,8 @@ export interface RentReminderEmailInput {
   unitLabel?: string | null
   monthlyRent: number
   dueDate: string // YYYY-MM-DD
+  /** Confirmed by the landlord in their own personal agent, not on a card of Stayloop's AI Agent. */
+  confirmedOutside?: boolean
 }
 
 // Friendly bilingual rent reminder — landlord approved it on the agent page,
@@ -235,6 +246,8 @@ export function renderRentReminderEmail(i: RentReminderEmailInput): {
   const unit = i.unitLabel || 'your unit'
   const amount = `$${(i.monthlyRent || 0).toLocaleString()}`
   const subject = `租金提醒 · ${unit} · ${i.dueDate} — Rent reminder`
+  const signEn = i.confirmedOutside ? 'Sent through Stayloop, after the landlord confirmed it themselves.' : "Sent by the landlord's AI Agent on Stayloop, after landlord approval."
+  const signZh = i.confirmedOutside ? '此邮件经房东本人确认后由 Stayloop 发出。' : '此邮件由房东在 Stayloop 上批准后由其 AI 助理发送。'
 
   const text = `Hi ${tenant},
 
@@ -245,8 +258,8 @@ A friendly reminder that your rent for ${unit} is due soon:
 
 If you've already arranged payment, please ignore this note. Questions? Just reply to this email.
 
-— Sent by the landlord's AI Agent on Stayloop, after landlord approval.
-你好 ${tenant}，友情提醒：${unit} 的租金 ${amount} 将于 ${i.dueDate} 到期。如已安排付款请忽略本邮件；有任何问题直接回复即可。此邮件由房东在 Stayloop 上批准后由其 AI 助理发送。`
+— ${signEn}
+你好 ${tenant}，友情提醒：${unit} 的租金 ${amount} 将于 ${i.dueDate} 到期。如已安排付款请忽略本邮件；有任何问题直接回复即可。${signZh}`
 
   const html = `<!DOCTYPE html>
 <html>
@@ -275,7 +288,7 @@ If you've already arranged payment, please ignore this note. Questions? Just rep
                 <p style="margin:20px 0 0 0;">If you've already arranged payment, please ignore this note. Questions? Just reply to this email.<br>如已安排付款请忽略本邮件；有任何问题直接回复即可。</p>
 
                 <p style="margin:24px 0 0 0;font-size:12px;color:#94a3b8;">
-                  Sent by the landlord's AI Agent on Stayloop, after landlord approval. · 此邮件由房东在 Stayloop 上批准后由其 AI 助理发送。
+                  ${escapeHtml(signEn)} · ${escapeHtml(signZh)}
                 </p>
               </td>
             </tr>

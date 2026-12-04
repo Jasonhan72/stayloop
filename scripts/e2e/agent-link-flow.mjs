@@ -3,10 +3,19 @@
 //
 //   no token → 401 pointing at the metadata → both metadata documents → dynamic registration →
 //   the consent step as a signed-in test account → code → tokens → whoami and every read tool →
-//   refresh → the things that must be refused → disconnect → refused at once.
+//   refresh → the things that must be refused → acting for the account (a sheet, then a
+//   confirmation) → disconnect → refused at once.
 //
-//   node scripts/e2e/agent-link-flow.mjs [landlord|tenant|agent|provider|admin] [--keep]
+//   node scripts/e2e/agent-link-flow.mjs [landlord|tenant|agent|provider|admin] [--keep] [--skip-ask]
 //   BASE=http://localhost:3000 node scripts/e2e/agent-link-flow.mjs landlord
+//
+// 「做」: every action tool is asked for a sheet and the sheet is dropped — except ONE message,
+// which is confirmed and really posted into a [TEST] tenancy's conversation (messages are
+// append-only, so each run leaves one line there). The other three are confirmed only on request:
+//   --record-rent   (landlord) record the oldest open period of the test tenancy — cannot be undone
+//   --remind        (landlord) send the rent-due reminder for the next period
+//   --repair        (tenant)   file the repair request
+//   --no-act        make sheets only; confirm nothing
 //
 // The test account is signed in with a one-time link minted by the service role (no password).
 // Tokens are never printed. Unless --keep is given, the connection made here is disconnected at
@@ -18,6 +27,8 @@ const env = Object.fromEntries(readFileSync('.env.local', 'utf8').split('\n').fi
 const BASE = (process.env.BASE || 'https://www.stayloop.ai').replace(/\/$/, '')
 const role = ['landlord', 'tenant', 'agent', 'provider', 'admin'].includes(process.argv[2]) ? process.argv[2] : 'landlord'
 const keep = process.argv.includes('--keep')
+const flag = (f) => process.argv.includes(f)
+const skipAsk = flag('--skip-ask')
 const SB = env.NEXT_PUBLIC_SUPABASE_URL
 const ANON = env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 const SVC = { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`, 'Content-Type': 'application/json' }
@@ -108,22 +119,22 @@ check('another client at the exchange → invalid_grant', (await tokenCall({ gra
 const first = await tokenCall({ grant_type: 'authorization_code', code, client_id: client.client_id, redirect_uri, code_verifier: verifier, resource: `${origin}/api/mcp/me` })
 let access = first.body?.access_token
 let refresh = first.body?.refresh_token
-check('the code is exchanged for an access token and a refresh token', first.status === 200 && /^sla_/.test(access ?? '') && /^slr_/.test(refresh ?? '') && first.body?.token_type === 'Bearer' && first.body?.expires_in === 3600)
+check('the code is exchanged for an access token and a refresh token, with everything the consent page listed', first.status === 200 && first.body?.scope === 'stayloop stayloop.ask stayloop.act' && /^sla_/.test(access ?? '') && /^slr_/.test(refresh ?? '') && first.body?.token_type === 'Bearer' && first.body?.expires_in === 3600)
 
 // 6 · the endpoint, with the token
 const init = await mcp(access, 'initialize', { protocolVersion: '2026-07-28', capabilities: {}, clientInfo: { name: 'agent-link-flow', version: '0' } })
 check('initialize answers as the personal server', init.body?.result?.serverInfo?.name === 'stayloop-account')
 const names = ((await mcp(access, 'tools/list')).body?.result?.tools ?? []).map((t) => t.name)
-check('tools/list has the account tools and the seven public ones, all read-only', names.includes('whoami') && names.includes('get_thread') && names.includes('search_listings') && names.includes('ask_assistant') && names.includes('rent_increase_guideline') && names.length === 19, `${names.length} tools`)
+check('tools/list has the twelve read tools, the six action tools and the seven public ones', names.includes('whoami') && names.includes('get_thread') && names.includes('search_listings') && names.includes('ask_assistant') && names.includes('rent_increase_guideline') && ['send_message', 'report_repair', 'record_rent_payment', 'send_rent_reminder', 'confirm_action', 'cancel_action'].every((n) => names.includes(n)) && names.length === 25, `${names.length} tools`)
 // the short address is the same endpoint: its own challenge and metadata, the same token
 const short = await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) })
 const shortMeta = /resource_metadata="([^"]+)"/.exec(short.headers.get('www-authenticate') || '')?.[1]
 const shortPrm = shortMeta ? await json(await fetch(shortMeta)) : null
 check('stayloop.ai/mcp without a token → 401 naming its own metadata', short.status === 401 && shortPrm?.resource === `${origin}/mcp` && shortPrm?.authorization_servers?.[0] === origin, shortMeta ?? '')
 const viaShort = await json(await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${access}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) }))
-check('…and with the token it serves the same tools', viaShort?.result?.tools?.length === 19)
+check('…and with the token it serves the same tools', viaShort?.result?.tools?.length === 25)
 const me = (await tool(access, 'whoami'))?.structuredContent
-check('whoami names the account and its roles', me?.account?.email === `${role}-test@stayloop.ai` && Array.isArray(me?.roles), JSON.stringify(me?.roles))
+check('whoami names the account and its roles, and says acting takes a confirmation', me?.account?.email === `${role}-test@stayloop.ai` && Array.isArray(me?.roles) && (me?.can ?? []).some((c) => /confirm/.test(c)) && !(me?.cannot ?? []).some((c) => /^do anything on Stayloop/.test(c)), JSON.stringify(me?.roles))
 
 // field names that must never leave: private contact details, tokens, storage paths, and the
 // contents of a screening (scores, summaries, court and tribunal lookups) or of an application form.
@@ -165,6 +176,7 @@ check('search_listings applies the rent filter', Array.isArray(cheap?.listings) 
 // 问 · the account's own AI Agent, through the connection (each of these is a real model call)
 const uid = ((await json(await fetch(`${SB}/auth/v1/admin/users?per_page=200`, { headers: SVC })))?.users ?? []).find((u) => u.email === `${role}-test@stayloop.ai`)?.id
 const rowCount = async (table) => ((await json(await fetch(`${SB}/rest/v1/${table}?select=id&user_id=eq.${uid}`, { headers: SVC }))) ?? []).length
+if (!skipAsk) {
 const before = { cards: await rowCount('agent_pending_actions'), memories: await rowCount('user_memories') }
 const say = (label, a) => console.log(`      ${label}: ${String(a?.answer?.text ?? a?.message ?? JSON.stringify(a)).replace(/\s+/g, ' ').slice(0, 420)}`)
 const q1 = (await tool(access, 'ask_assistant', { message: '我想在 2027 年 3 月 1 日涨租，按安省的规定最多能涨多少、最晚哪天要把通知交给租客？', role: mainRole }))?.structuredContent
@@ -179,6 +191,7 @@ say('answer', q3)
 const after = { cards: await rowCount('agent_pending_actions'), memories: await rowCount('user_memories') }
 check('no card and no memory came out of those conversations', after.cards === before.cards && after.memories === before.memories, JSON.stringify({ before, after }))
 check('a question that is too long is refused before it reaches the model', (await tool(access, 'ask_assistant', { message: 'x'.repeat(2001) }))?.isError === true)
+}
 
 const wn = (await run('whats_new', { since: new Date(Date.now() - 14 * 864e5).toISOString() }))?.structuredContent
 check('whats_new lists kinds and ids', Array.isArray(wn?.events) && wn.events.every((e) => e.kind && e.id), `${wn?.count} events`)
@@ -208,11 +221,130 @@ access = renewed.body?.access_token
 const mine = await json(await fetch(`${BASE}/api/agent-links`, { headers: { Authorization: `Bearer ${jwt}` } }))
 const link = (mine?.links ?? []).find((l) => l.name === '[TEST] flow script')
 check('the account holder sees the connection, unverified, with what it last read', !!link && link.verified === false && link.host === 'localhost:8976' && Array.isArray(link.recent))
+if (!skipAsk) {
 const lastQ = (await tool(access, 'ask_assistant', { message: 'How do I import a signed lease on Stayloop?' }))?.structuredContent
 check('it answers in the language it was asked in, and points at the page', typeof lastQ?.answer?.text === 'string' && /[a-z]{4}/i.test(lastQ.answer.text) && !/[\u3400-\u9fff]{6}/.test(lastQ.answer.text), (lastQ?.links ?? []).join(' '))
 const transcript = link ? await json(await fetch(`${BASE}/api/agent-links`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action: 'transcript', id: link.id }) })) : null
 check('the account holder can read what was asked and what was answered', (transcript?.turns ?? []).some((t) => /import a signed lease/.test(t.question) && t.reply === lastQ?.answer?.text))
+}
 check('a connection cannot manage connections (its token is not a session)', (await fetch(`${BASE}/api/agent-links`, { headers: { Authorization: `Bearer ${access}` } })).status === 401)
+// 8b · 做 — acting for the account: never in one call
+const rows = async (path) => { const r = await json(await fetch(`${SB}/rest/v1/${path}`, { headers: SVC })); if (!Array.isArray(r)) { check(`read ${path.split('?')[0]}`, false, JSON.stringify(r).slice(0, 200)); return [] } return r }
+const actOutputs = {}
+let actN = 0
+const act = async (name, args) => { const r = await tool(access, name, args); actOutputs[`${name}#${++actN}`] = r; return r?.structuredContent }
+const drop = async (sheet) => (sheet?.confirmation_id ? (await act('cancel_action', { confirmation_id: sheet.confirmation_id }))?.status === 'cancelled' : false)
+const isSheet = (x) => x?.status === 'needs_confirmation' && x?.nothing_has_happened_yet === true && /^[0-9a-f-]{36}$/.test(x?.confirmation_id ?? '') && typeof x?.show_to_user === 'string' && x.show_to_user.length > 20 && typeof x?.sheet?.full_text === 'string'
+if (link && link.canAct !== true) check('the settings list says this connection can act', false, JSON.stringify(link.canAct))
+if (link && (mainRole === 'landlord' || role === 'tenant')) {
+  const myTenancies = ((await tool(access, 'list_tenancies', { role: mainRole }))?.structuredContent?.tenancies ?? [])
+  const myThreads = ((await tool(access, 'list_threads', { limit: 50 }))?.structuredContent?.threads ?? [])
+  // a [TEST] tenancy that already has its conversation — nothing new is opened, nobody real is written to
+  const home = myTenancies.find((h) => /test/i.test(`${h.address} ${h.tenant_name ?? ''}`) && myThreads.some((t) => t.tenancy_id === h.id && t.kind === 'tenancy')) ?? null
+  const thread = home ? myThreads.find((t) => t.tenancy_id === home.id && t.kind === 'tenancy') : null
+  check('there is a [TEST] tenancy with a conversation to act in', !!home && !!thread, home ? `${home.address} ${home.unit ?? ''}` : 'none — the rest of 「做」 is skipped')
+  if (home && thread) {
+    const cardCount = async () => (await rows(`agent_pending_actions?select=id&user_id=eq.${uid}`)).length
+    const msgCount = async () => (await rows(`thread_messages?select=id&thread_id=eq.${thread.id}`)).length
+    const start = { cards: await cardCount(), msgs: await msgCount() }
+    const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ')
+    const text = `[TEST] 个人 agent 的连接 · 端到端脚本 ${stamp} UTC（经确认后发出，可忽略）`
+
+    // what must be refused before any sheet exists
+    check('send_message with a 【placeholder】 left in → invalid_input', (await act('send_message', { thread_id: thread.id, text: '你好，【填日期】前请回复' }))?.error === 'invalid_input')
+    check('send_message into a conversation that is not theirs → not_found', (await act('send_message', { thread_id: '00000000-0000-4000-8000-000000000000', text: 'x' }))?.error === 'not_found')
+    check('send_message with both a conversation and a tenancy → invalid_input', (await act('send_message', { thread_id: thread.id, tenancy_id: home.id, text: 'x' }))?.error === 'invalid_input')
+    check('confirm_action with an id nobody issued → not_found', (await act('confirm_action', { confirmation_id: '00000000-0000-4000-8000-000000000000' }))?.error === 'not_found')
+
+    // a sheet changes nothing
+    const s1 = await act('send_message', { thread_id: thread.id, text, lang: 'zh' })
+    check('send_message returns a confirmation sheet, written by Stayloop, and does nothing', isSheet(s1) && s1.sheet.full_text === text && s1.sheet.irreversible === false && s1.show_to_user.includes(text), JSON.stringify({ status: s1?.status, error: s1?.error, message: s1?.message }).slice(0, 300))
+    if (s1?.show_to_user) console.log('      sheet:\n' + s1.show_to_user.split('\n').map((l) => '        ' + l).join('\n'))
+    check('…no card, no message yet', (await cardCount()) === start.cards && (await msgCount()) === start.msgs)
+    check('a dropped sheet cannot be confirmed', (await drop(s1)) && (await act('confirm_action', { confirmation_id: s1.confirmation_id }))?.error === 'confirmation_gone')
+    check('…and still nothing happened', (await cardCount()) === start.cards && (await msgCount()) === start.msgs)
+
+    if (!flag('--no-act')) {
+      // the one that is really done: a second sheet, then the confirmation
+      const s2 = await act('send_message', { tenancy_id: home.id, text, role: mainRole, lang: 'zh' })
+      check('addressed by tenancy, the sheet names the same conversation', isSheet(s2), JSON.stringify({ error: s2?.error, message: s2?.message }).slice(0, 300))
+      const done = await act('confirm_action', { confirmation_id: s2?.confirmation_id })
+      check('confirm_action does it and says through whom', done?.status === 'done' && done?.confirmed_through === '[TEST] flow script' && done?.record?.thread_id === thread.id && done?.record?.message_id != null && /\/messages\?t=/.test(done?.record?.link ?? ''), JSON.stringify({ status: done?.status, error: done?.error, message: done?.message, record: done?.record, through: done?.confirmed_through }).slice(0, 400))
+      const posted = (await rows(`thread_messages?select=id,body,sender_id,sender_kind,channel,meta&id=eq.${done?.record?.message_id}`))[0]
+      check('the message is in the conversation: the exact text, from the account, marked as sent through the agent', posted?.body === text && posted?.sender_id === uid && posted?.sender_kind === mainRole && posted?.meta?.via === 'agent_link' && posted?.meta?.agent === '[TEST] flow script', JSON.stringify(posted?.meta))
+      check('…exactly one message more', (await msgCount()) === start.msgs + 1)
+      const conf = (await rows(`agent_link_confirmations?select=action_id,confirmed_at,done_at,result&id=eq.${s2?.confirmation_id}`))[0]
+      const card = (await rows(`agent_pending_actions?select=id,status,action_type,executed_at,execution_result,metadata&id=eq.${conf?.action_id}`))[0]
+      check('the card behind it is approved, executed, and carries the connection', card?.status === 'approved' && !!card?.executed_at && card?.action_type === 'thread_message' && card?.execution_result?.ok === true && card?.metadata?.agent_link?.link_id === link.id && card?.metadata?.agent_link?.confirmation_id === s2?.confirmation_id)
+      const audit = await rows(`agent_audit_events?select=action,metadata&target_id=eq.${card?.id}`)
+      check('the audit trail says it was confirmed in the agent', Array.isArray(audit) && audit.some((a) => a.action === 'executed_thread_message' && a.metadata?.via_agent_link?.link_id === link.id) && audit.some((a) => a.action === 'pending_action_approved' && a.metadata?.via_agent_link?.link_id === link.id), Array.isArray(audit) ? audit.map((a) => a.action).join(', ') : JSON.stringify(audit).slice(0, 200))
+      const again = await act('confirm_action', { confirmation_id: s2?.confirmation_id })
+      check('confirming it again does nothing new and gives the same answer', again?.status === 'done' && again?.record?.message_id === done?.record?.message_id && (await msgCount()) === start.msgs + 1)
+      check('a confirmed sheet cannot be dropped', (await act('cancel_action', { confirmation_id: s2?.confirmation_id }))?.error === 'invalid_input')
+      const page = await fetch(`${BASE}/api/agent/execute`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action_id: card?.id }) })
+      const pageBody = await json(page)
+      check('the same card run from a signed-in page is refused', page.status === 409 && pageBody?.reason === 'agent_link_card' && (await msgCount()) === start.msgs + 1, `${page.status} ${pageBody?.reason ?? pageBody?.error ?? ''}`)
+      const seenBack = (await tool(access, 'get_thread', { thread_id: thread.id, limit: 3 }))?.structuredContent
+      check('the agent reads it back as the account’s own message', (seenBack?.messages ?? []).some((m) => m.id === done?.record?.message_id && m.from === 'me'))
+      const didList = await json(await fetch(`${BASE}/api/agent-links`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action: 'actions', id: link.id }) }))
+      check('the account holder sees what it did, with the sheet they were shown', (didList?.actions ?? []).some((a) => a.id === s2?.confirmation_id && a.ok === true && a.action === 'send_message' && a.text.includes(text)), `${didList?.actions?.length} listed`)
+    }
+
+    // the record that cannot be undone
+    const rs = ((await tool(access, 'rent_status', { role: mainRole }))?.structuredContent?.tenancies ?? []).find((t) => t.id === home.id || t.tenancy_id === home.id)
+    const open = rs?.not_recorded ?? []
+    const due = typeof open[0] === 'string' ? open[0] : open[0]?.due_date
+    check('rent_status lists what is not recorded for that tenancy', Array.isArray(open), `${open.length} open${due ? ', taking ' + due : ''}`)
+    if (due) {
+      const noDay = await tool(access, 'record_rent_payment', { tenancy_id: home.id, due_date: due, role: mainRole })
+      check('record_rent_payment without the day it was paid is refused (never assumed to be today)', noDay?.isError === true)
+      check('record_rent_payment with a payment date in the future is refused', (await act('record_rent_payment', { tenancy_id: home.id, due_date: due, paid_on: '2099-01-01', role: mainRole }))?.error === 'invalid_input')
+      const leaseId = (await rows(`households?select=current_lease_id&id=eq.${home.id}`))[0]?.current_lease_id
+      const rent0 = await rows(`rent_payments?select=id,status,paid_at&lease_id=eq.${leaseId}&due_date=eq.${due}`)
+      const r1 = await act('record_rent_payment', { tenancy_id: home.id, due_date: due, paid_on: due, role: mainRole, lang: 'zh' })
+      check('record_rent_payment returns a sheet marked as one that cannot be undone', isSheet(r1) && r1.sheet.irreversible === true && r1.show_to_user.includes(due), JSON.stringify({ error: r1?.error, message: r1?.message }).slice(0, 300))
+      if (r1?.show_to_user) console.log('      sheet:\n' + r1.show_to_user.split('\n').map((l) => '        ' + l).join('\n'))
+      if (flag('--record-rent') && mainRole === 'landlord' && !flag('--no-act')) {
+        const rd = await act('confirm_action', { confirmation_id: r1?.confirmation_id })
+        const rentRow = (await rows(`rent_payments?select=status,paid_at&lease_id=eq.${leaseId}&due_date=eq.${due}`))[0]
+        check('--record-rent: confirmed, the period is recorded as paid on the day given', rd?.status === 'done' && rd?.record?.due_date === due && rd?.record?.paid_on === due && rd?.record?.status === 'paid' && rd?.record?.household_id === home.id && rentRow?.status === 'paid' && String(rentRow?.paid_at ?? '').startsWith(due), JSON.stringify({ rd: rd?.status ?? rd?.error, msg: rd?.message, rentRow }).slice(0, 300))
+        const twice = await act('record_rent_payment', { tenancy_id: home.id, due_date: due, paid_on: due, role: mainRole })
+        check('--record-rent: the same period cannot be recorded twice', twice?.error === 'invalid_input')
+      } else {
+        check('…dropped; the period is as it was', (await drop(r1)) && JSON.stringify(await rows(`rent_payments?select=id,status,paid_at&lease_id=eq.${leaseId}&due_date=eq.${due}`)) === JSON.stringify(rent0))
+      }
+    }
+
+    if (mainRole === 'landlord') {
+      const rm = await act('send_rent_reminder', { tenancy_id: home.id, lang: 'zh' })
+      if (isSheet(rm)) {
+        check('send_rent_reminder returns a sheet with the whole email, no address, and a sign-off that does not claim an approval on Stayloop', isSheet(rm) && !/@/.test(JSON.stringify(rm)) && /本人确认后由 Stayloop 发出/.test(rm.sheet.full_text) && !/AI 助理发送|AI Agent on Stayloop/.test(rm.sheet.full_text), '')
+        console.log('      sheet:\n' + rm.show_to_user.split('\n').map((l) => '        ' + l).join('\n'))
+        if (flag('--remind') && !flag('--no-act')) {
+          const sent = await act('confirm_action', { confirmation_id: rm.confirmation_id })
+          check('--remind: confirmed, the reminder went out; the record names the tenancy and the period, not the address it went to', sent?.status === 'done' && sent?.action === 'send_rent_reminder' && sent?.record?.household_id === home.id && /^\d{4}-\d{2}-\d{2}$/.test(sent?.record?.due_date ?? '') && !/@/.test(JSON.stringify(sent)), JSON.stringify({ s: sent?.status ?? sent?.error, m: sent?.message, r: sent?.record }).slice(0, 300))
+        } else check('…dropped', await drop(rm))
+      } else {
+        check('send_rent_reminder says plainly why there is nothing to remind about', ['invalid_input', 'not_available'].includes(rm?.error) && typeof rm?.message === 'string', `${rm?.error}: ${String(rm?.message).slice(0, 160)}`)
+      }
+      check('report_repair as a landlord-only account is refused, or gives a sheet for its own tenant role', await (async () => { const x = await act('report_repair', { title: '[TEST] 厨房水龙头滴水', description: '[TEST] 端到端脚本，不会确认。' }); if (isSheet(x)) return drop(x); return x?.error === 'cross_role_forbidden' || x?.error === 'not_available' || x?.error === 'not_found' })())
+    } else {
+      check('send_rent_reminder as a tenant → cross_role_forbidden', (await act('send_rent_reminder', { tenancy_id: home.id }))?.error === 'cross_role_forbidden')
+      const rp = await act('report_repair', { title: '[TEST] 厨房水龙头滴水', description: '[TEST] 个人 agent 的连接 · 端到端脚本。水龙头关紧后仍然滴水，大约两天了。', category: 'plumbing', priority: 'low', entry_permission: 'call_first', location: '厨房', lang: 'zh' })
+      check('report_repair returns a sheet with the whole request', isSheet(rp) && /水龙头/.test(rp.sheet.full_text), JSON.stringify({ error: rp?.error, message: rp?.message }).slice(0, 300))
+      if (rp?.show_to_user) console.log('      sheet:\n' + rp.show_to_user.split('\n').map((l) => '        ' + l).join('\n'))
+      if (flag('--repair') && !flag('--no-act')) {
+        const filed = await act('confirm_action', { confirmation_id: rp?.confirmation_id })
+        check('--repair: confirmed, the request is filed', filed?.status === 'done' && filed?.action === 'report_repair', JSON.stringify({ s: filed?.status ?? filed?.error, m: filed?.message, r: filed?.record }).slice(0, 300))
+      } else check('…dropped', await drop(rp))
+    }
+    const actLeaked = Object.entries(actOutputs).filter(([, r]) => NEVER.test(dataOnly(r))).map(([n, r]) => { const d = dataOnly(r); const m = NEVER.exec(d); return `${n} (…${d.slice(Math.max(0, (m?.index ?? 0) - 50), (m?.index ?? 0) + 30)}…)` })
+    check('no sheet and no result carries a private email, a token, a file path, or anything from a screening', actLeaked.length === 0, actLeaked.join(', '))
+    const openLeft = await rows(`agent_link_confirmations?select=id&link_id=eq.${link.id}&confirmed_at=is.null&cancelled_at=is.null`)
+    check('no sheet is left open behind this run', openLeft.length === 0, `${openLeft.length}`)
+  }
+}
+
 if (!keep && link) {
   const cut = await fetch(`${BASE}/api/agent-links`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action: 'disconnect', id: link.id }) })
   check('disconnecting answers ok', cut.status === 200)

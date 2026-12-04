@@ -15,7 +15,7 @@ import { createClient, type SupabaseClient, type User } from '@supabase/supabase
 import { hasAcceptedCurrentTerms } from '@/lib/legal/terms'
 import { fetchPublicHttps, readTextCapped } from '@/lib/net/publicUrl'
 import { LINK_LIMITS, linkAvailableFor, loadLinkConfig } from './config'
-import { isCimdClientId, isOurResource, knownAgent, redirectAllowed, redirectBack, redirectHost, resourceOf, sanitizeClientMeta, GRANT_SCOPES, SCOPE, type AuthorizeParams, type ClientMeta } from './oauth'
+import { isCimdClientId, isOurResource, knownAgent, redirectAllowed, redirectBack, redirectHost, resourceOf, sanitizeClientMeta, GRANT_SCOPES, SCOPE, SCOPE_ACT, type AuthorizeParams, type ClientMeta } from './oauth'
 import { newToken, pkceChallenge, sha256Hex, tokenKindOf, TOKEN_TTL_MS, validVerifier } from './tokens'
 
 export function adminClient(): SupabaseClient | null {
@@ -289,12 +289,12 @@ export async function logCall(admin: SupabaseClient, s: LinkSession, tool: strin
 
 // ── what the account's owner sees and can do (「已连接的 agent」) ───────────────────────────────────
 
-export type LinkView = { id: string; name: string; host: string; verified: boolean; createdAt: string; lastUsedAt: string | null; recent: { tool: string; role: string | null; ok: boolean; at: string }[] }
+export type LinkView = { id: string; name: string; host: string; verified: boolean; /** approved with the action tools (第三期) */ canAct: boolean; createdAt: string; lastUsedAt: string | null; recent: { tool: string; role: string | null; ok: boolean; at: string }[] }
 
 export async function listLinks(admin: SupabaseClient, userId: string): Promise<LinkView[]> {
-  const { data: rows } = await admin.from('agent_links').select('id, client_name, client_host, verified, created_at, last_used_at')
+  const { data: rows } = await admin.from('agent_links').select('id, client_name, client_host, verified, scopes, created_at, last_used_at')
     .eq('user_id', userId).is('revoked_at', null).order('created_at', { ascending: false })
-  const links = (rows as { id: string; client_name: string; client_host: string; verified: boolean; created_at: string; last_used_at: string | null }[] | null) ?? []
+  const links = (rows as { id: string; client_name: string; client_host: string; verified: boolean; scopes: string[] | null; created_at: string; last_used_at: string | null }[] | null) ?? []
   if (!links.length) return []
   const { data: calls } = await admin.from('agent_link_calls').select('link_id, tool, role, ok, at')
     .in('link_id', links.map((l) => l.id)).order('at', { ascending: false }).limit(200)
@@ -304,7 +304,7 @@ export async function listLinks(admin: SupabaseClient, userId: string): Promise<
     if (list.length < 10) list.push({ tool: c.tool, role: c.role, ok: c.ok, at: c.at })
     byLink.set(c.link_id, list)
   }
-  return links.map((l) => ({ id: l.id, name: l.client_name, host: l.client_host, verified: l.verified, createdAt: l.created_at, lastUsedAt: l.last_used_at, recent: byLink.get(l.id) ?? [] }))
+  return links.map((l) => ({ id: l.id, name: l.client_name, host: l.client_host, verified: l.verified, canAct: (l.scopes ?? []).includes(SCOPE_ACT), createdAt: l.created_at, lastUsedAt: l.last_used_at, recent: byLink.get(l.id) ?? [] }))
 }
 
 /** Disconnect one of the account's own connections: it stops working with the next request. */

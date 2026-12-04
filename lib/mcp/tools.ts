@@ -32,8 +32,10 @@ export type McpToolContext = {
 
 export type McpToolAnnotations = {
   title: string
-  readOnlyHint: true
-  destructiveHint: false
+  // Every tool of the public endpoint is read-only (the `annotate` helper below writes true / false).
+  // The personal endpoint's action tools (lib/agentLink/tools.ts ACTION_TOOLS) are the only ones that are not.
+  readOnlyHint: boolean
+  destructiveHint: boolean
   /** true for every lookup; false for the one tool whose answer is written anew each time (the personal endpoint's ask_assistant) */
   idempotentHint: boolean
   openWorldHint: false

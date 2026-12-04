@@ -2,17 +2,20 @@
 
 // 「已连接的 agent」 — the account holder's view of the personal agents connected to this account
 // (design/personal-agent-connect-plan-2026-12-03.md). Nothing is set up here: a connection is made
-// from the agent's side (/oauth/authorize). This card only shows what is connected and what each
-// one last asked for, and cuts one off. An account that never connected an agent does not see it.
+// from the agent's side (/oauth/authorize). This card only shows what is connected, what each one
+// last asked for, what it asked the AI Agent and what it did after a confirmation — and cuts one off.
+// Nothing is confirmed or approved here: a connected agent's actions are confirmed in the agent. An account that never connected an agent does not see it.
 //
 // Disconnecting is two steps on the page (no native confirm), and takes effect with the
 // connection's next request.
 import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
+import { executionReasonText } from '@/lib/agent/chatCopy'
 
 type Recent = { tool: string; role: string | null; ok: boolean; at: string }
 type Turn = { id: number; conversationId: string; role: string; question: string; reply: string; at: string }
-type LinkView = { id: string; name: string; host: string; verified: boolean; createdAt: string; lastUsedAt: string | null; recent: Recent[] }
+type Act = { id: string; action: string; role: string; title: string; text: string; at: string; ok: boolean; reason: string | null }
+type LinkView = { id: string; name: string; host: string; verified: boolean; canAct?: boolean; createdAt: string; lastUsedAt: string | null; recent: Recent[] }
 
 /** What each tool reads, in the account holder's words. */
 export const TOOL_LABELS: Record<string, { zh: string; en: string }> = {
@@ -28,6 +31,12 @@ export const TOOL_LABELS: Record<string, { zh: string; en: string }> = {
   list_applications: { zh: '申请进度', en: 'Applications' },
   whats_new: { zh: '有什么新情况', en: 'What changed' },
   ask_assistant: { zh: '问了 AI 助理', en: 'Asked your AI Agent' },
+  send_message: { zh: '准备确认单 · 发消息', en: 'Prepared a sheet · message' },
+  report_repair: { zh: '准备确认单 · 报修', en: 'Prepared a sheet · repair request' },
+  record_rent_payment: { zh: '准备确认单 · 记租金', en: 'Prepared a sheet · rent payment' },
+  send_rent_reminder: { zh: '准备确认单 · 租金提醒', en: 'Prepared a sheet · rent reminder' },
+  confirm_action: { zh: '带着你的确认来执行', en: 'Came back with your confirmation' },
+  cancel_action: { zh: '放弃了一份确认单', en: 'Dropped a sheet' },
 }
 
 async function authHeaders(): Promise<Record<string, string>> {
@@ -49,6 +58,8 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState(false)
   const [talk, setTalk] = useState<{ id: string; turns: Turn[] | null } | null>(null)
+  const [acts, setActs] = useState<{ id: string; rows: Act[] | null } | null>(null)
+  const [actOpen, setActOpen] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -81,13 +92,23 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
     } catch { setTalk({ id, turns: [] }) }
   }
 
+  const showActs = async (id: string) => {
+    if (acts?.id === id) { setActs(null); return }
+    setActs({ id, rows: null }); setActOpen(null)
+    try {
+      const res = await fetch('/api/agent-links', { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ action: 'actions', id }) })
+      const body = (await res.json()) as { actions?: Act[] }
+      setActs({ id, rows: Array.isArray(body.actions) ? body.actions : [] })
+    } catch { setActs({ id, rows: [] }) }
+  }
+
   if (!links || links.length === 0) return null
 
   return (
     <div id="connected-agents" className="sl-card p-5" data-testid="connected-agents">
       <div className="font-mono text-[10.5px] font-bold uppercase tracking-eyebrowLg text-body-3">{zh ? '已连接的 agent' : 'CONNECTED AGENTS'}</div>
       <p className="mt-2 text-[13px] leading-relaxed text-body-2">
-        {zh ? '这些是你自己连到这个账号的个人 agent。它们能看到你在 Stayloop 里看得到的内容，也能向你的 AI 助理提问；断开以后立刻失效。' : 'Personal agents you connected to this account. Each can read what you can see on Stayloop and ask your AI Agent questions; a disconnected one stops working at once.'}
+        {zh ? '这些是你自己连到这个账号的个人 agent。它们能看到你在 Stayloop 里看得到的内容，能向你的 AI 助理提问，还能在你确认之后替你发消息、报修、记租金、发租金提醒——确认是在 agent 那边做的，这里不用再点什么。断开以后立刻失效。' : 'Personal agents you connected to this account. Each can read what you can see on Stayloop, ask your AI Agent questions, and — after you confirm — send a message, file a repair request, record a rent payment or send a rent reminder for you. You confirm in the agent; there is nothing to approve here. A disconnected one stops working at once.'}
       </p>
       <ul className="mt-4 grid grid-cols-1 gap-3">
         {links.map((l) => (
@@ -102,6 +123,11 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
                 <div className="mt-1 text-[12.5px] text-body-2">
                   {zh ? `连接于 ${when(l.createdAt, zh)} · 最近一次 ${when(l.lastUsedAt, zh)}` : `Connected ${when(l.createdAt, zh)} · last used ${when(l.lastUsedAt, zh)}`}
                 </div>
+                {l.canAct === false && (
+                  <div data-testid="agent-link-readonly" className="mt-1 text-[12px] leading-relaxed text-body-3">
+                    {zh ? '这条连接是「替你做事」开放之前连的，只能看和问。要让它替你做事，在 agent 那边把 Stayloop 重新连一次。' : 'Connected before acting for you was offered, so it can only read and ask. To let it act, connect Stayloop again from the agent.'}
+                  </div>
+                )}
               </div>
               <div className="flex flex-none flex-wrap gap-2">
                 <button type="button" onClick={() => setOpen(open === l.id ? null : l.id)} aria-expanded={open === l.id} data-testid="agent-link-toggle"
@@ -111,6 +137,10 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
                 <button type="button" onClick={() => void showTalk(l.id)} aria-expanded={talk?.id === l.id} data-testid="agent-link-talk-toggle"
                   className="rounded-full border border-line-divider px-3 py-1.5 text-[12.5px] font-semibold">
                   {zh ? '它和 AI 助理的对话' : 'Its talk with your AI Agent'}
+                </button>
+                <button type="button" onClick={() => void showActs(l.id)} aria-expanded={acts?.id === l.id} data-testid="agent-link-acts-toggle"
+                  className="rounded-full border border-line-divider px-3 py-1.5 text-[12.5px] font-semibold">
+                  {zh ? '它替你做的事' : 'What it did for you'}
                 </button>
                 {confirming !== l.id && (
                   <button type="button" onClick={() => setConfirming(l.id)} data-testid="agent-link-disconnect"
@@ -132,6 +162,35 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
                   className="flex-none rounded-full border border-line-divider bg-white px-3 py-1.5 text-[12.5px] font-semibold">
                   {zh ? '取消' : 'Cancel'}
                 </button>
+              </div>
+            )}
+
+            {acts?.id === l.id && (
+              <div data-testid="agent-link-acts" className="mt-3 border-t border-line-divider pt-3">
+                {acts.rows === null
+                  ? <p className="text-[12.5px] text-body-3">{zh ? '正在读取…' : 'Loading…'}</p>
+                  : acts.rows.length === 0
+                    ? <p className="text-[12.5px] text-body-3">{zh ? '它还没有替你做过任何事。' : 'It has not done anything for you yet.'}</p>
+                    : (
+                      <ul className="grid grid-cols-1 gap-2">
+                        {acts.rows.map((a) => (
+                          <li key={a.id} data-testid="agent-link-act" data-ok={a.ok ? '1' : '0'} className="rounded-lg bg-[#F6F8FB] p-3 text-[12.5px] leading-relaxed">
+                            <button type="button" onClick={() => setActOpen(actOpen === a.id ? null : a.id)} aria-expanded={actOpen === a.id}
+                              className="flex w-full flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-left">
+                              <span className="min-w-0 basis-[160px] flex-1 font-semibold text-body-1">
+                                {a.title}
+                                <span className={`ml-2 font-normal ${a.ok ? 'text-success' : 'text-danger'}`}>
+                                  {a.ok ? (zh ? '已办' : 'Done') : (zh ? `没有办成：${executionReasonText(a.reason, true)}` : `Did not go through: ${executionReasonText(a.reason, false)}`)}
+                                </span>
+                              </span>
+                              <span className="flex-none font-mono text-[11px] text-body-3">{when(a.at, zh)}</span>
+                            </button>
+                            {actOpen === a.id && <p data-testid="agent-link-act-sheet" className="mt-2 whitespace-pre-wrap break-words border-t border-line-divider pt-2 text-body-2">{a.text}</p>}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                <p className="mt-2 text-[11.5px] leading-relaxed text-body-3">{zh ? `这里是 ${l.name} 带着你的确认来办的每一件事；点开能看到当时给你看的确认单原文。有哪一件不是你确认的，马上断开这条连接。保留 90 天。` : `Everything ${l.name} came back to do with your confirmation; open one to read the sheet you were shown. If any of these was not confirmed by you, disconnect it now. Kept for 90 days.`}</p>
               </div>
             )}
 
@@ -172,7 +231,7 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
                       ))}
                     </ul>
                   )}
-                <p className="mt-2 text-[11.5px] leading-relaxed text-body-3">{zh ? '这里只记它用的是哪一类工具、什么时候；30 天后删除。它和 AI 助理的对话另记在上面那个按钮里。' : 'Only which kind of tool it used and when. Deleted after 30 days. What it asked your AI Agent is kept separately, under the button above.'}</p>
+                <p className="mt-2 text-[11.5px] leading-relaxed text-body-3">{zh ? '这里只记它用的是哪一类工具、什么时候；30 天后删除。它和 AI 助理的对话、它替你做的事各记在上面的按钮里。' : 'Only which kind of tool it used and when. Deleted after 30 days. What it asked your AI Agent and what it did for you are kept separately, under the buttons above.'}</p>
               </div>
             )}
           </li>
