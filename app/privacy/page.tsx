@@ -17,7 +17,7 @@ export default function PrivacyPage() {
           <h1 className="mt-3 text-[36px] font-extrabold leading-tight tracking-tight sm:text-[44px]">
             {zh ? '我们怎么处理你的数据' : 'How we handle your data'}
           </h1>
-          <p className="mt-2 font-mono text-[12px] text-body-3">{zh ? '最后更新 · 2026-11-15' : 'Last updated · 2026-11-15'}</p>
+          <p className="mt-2 font-mono text-[12px] text-body-3">{zh ? '最后更新 · 2026-12-03' : 'Last updated · 2026-12-03'}</p>
 
           <Section title={zh ? '1 · 我们收集什么' : '1 · What we collect'}>
             <p>{zh
