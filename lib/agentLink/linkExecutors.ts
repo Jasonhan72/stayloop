@@ -1,13 +1,15 @@
-// 个人 agent 的连接 · 第三期「做」: the two executors that exist only for a connected agent's cards.
+// 个人 agent 的连接 · 「做」: the executors that exist only for a connected agent's cards.
 //
 // Filing a repair request and sending a rent-due reminder already had executors (the account's own
-// AI Agent proposes those). Posting into a conversation and recording a rent period did not — in
-// Stayloop a person does those by hand on the page. These two run the same writes the page makes,
-// as the account, through agent_link_act:
+// AI Agent proposes those). Posting into a conversation, recording a rent period and confirming
+// one the other side recorded did not — in Stayloop a person does those by hand on the page. These
+// run the same writes the page makes, as the account, through agent_link_act:
 //   · a message goes where the STORED conversation says and as whoever party_for() says the
 //     account is in it; a conversation the account is no party to cannot be written to
 //   · a rent period is recorded by mark_rent_paid — the only way a period is ever recorded —
 //     with its own membership and date rules
+//   · a recorded period is confirmed by confirm_rent_payment — the only way one is ever
+//     confirmed — which refuses the person who recorded it (第四期, 2026-12-04)
 // They run only for a card that carries the connection it was confirmed through; that key is
 // written by agent_link_act in the same transaction that approves the card.
 //
@@ -18,7 +20,8 @@ import { NextResponse } from 'next/server'
 import { notifyThreadParties, postSystemMessage, type ThreadRow } from '@/lib/threads/server'
 
 type Obj = Record<string, unknown>
-export type ExecPreview = { subject: string; body: string; to: string | null }
+/** `facts`: what a sheet is written from when the action has no text of its own (lib/agentLink/repairLink.ts); the fingerprint covers it. */
+export type ExecPreview = { subject: string; body: string; to: string | null; facts?: Obj }
 export type ExecKit = {
   claim: () => Promise<boolean>
   release: (error?: string) => Promise<void>
@@ -161,4 +164,61 @@ export async function executeRecordRent(admin: SupabaseClient, userId: string, a
   return kit.finalize('executed_record_rent',
     { ok: true, kind: 'rent_record', lease_id: leaseId, household_id: householdId, due_date: due, paid_on: paidOn, status, amount },
     { lease_id: leaseId, household_id: householdId, due_date: due, paid_on: paidOn, status, amount })
+}
+
+// ---------------------------------------------------------------------------
+// confirm_rent — metadata: { lease_id, household_id, due_date }
+// The other party's confirmation of a period someone recorded. It cannot be taken back.
+// ---------------------------------------------------------------------------
+/** Exactly what is being confirmed, as one line — the sheet's fingerprint covers it. */
+export function rentConfirmLine(leaseId: string, due: string, paidOn: string | null, status: string, amount: number | null): string {
+  return `lease=${leaseId}; due=${due}; recorded_paid_on=${paidOn ?? 'unknown'}; recorded_as=${status}; amount=${amount ?? 'unknown'}`
+}
+const torontoDay = (iso: string | null | undefined): string | null => {
+  const t = iso ? Date.parse(iso) : NaN
+  return Number.isFinite(t) ? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t)) : null
+}
+
+export async function executeConfirmRent(admin: SupabaseClient, userId: string, action: LinkCard, preview: boolean, kit: ExecKit): Promise<NextResponse> {
+  const m = action.metadata || {}
+  const link = cardLink(m)
+  if (!link) return preview ? NextResponse.json({ preview: null, reason: 'no_executor_for_type' }) : kit.expire({ reason: 'no_executor_for_type' })
+  const leaseId = typeof m.lease_id === 'string' && UUID_RE.test(m.lease_id) ? m.lease_id : null
+  const due = typeof m.due_date === 'string' && DAY_RE.test(m.due_date) ? m.due_date : null
+  if (!leaseId || !due) return refuse('card has no rent period', 422)
+
+  // The account must be in the tenancy this lease runs, in the role the card was made in.
+  const mine = await actAs(admin, userId, link.link_id, 'rent_check', { lease_id: leaseId })
+  if (mine.error) return refuse('tenancy unavailable', 500)
+  const memberRole = typeof mine.data?.my_role === 'string' ? mine.data.my_role : null
+  if (!mine.data || !memberRole) return refuse('not_a_member', 403)
+  const asLandlord = memberRole === 'landlord' || memberRole === 'property_manager'
+  if ((action.role === 'landlord') !== asLandlord) return refuse('not_a_member', 403)
+
+  // What stands on the record now: it must be recorded, by someone else, and not confirmed yet.
+  const { data: rows } = await admin.from('rent_payments').select('status, paid_at, amount, tenant_id, confirmed_by').eq('lease_id', leaseId).eq('due_date', due)
+  const row = ((rows ?? []) as { status: string | null; paid_at: string | null; amount: number | string | null; tenant_id: string | null; confirmed_by: string | null }[])[0] ?? null
+  if (!row || (row.status !== 'paid' && row.status !== 'late')) return refuse('not_recorded', 422)
+  if (row.confirmed_by) return kit.expire({ reason: 'already_confirmed', due_date: due })
+  if (!row.tenant_id || row.tenant_id === userId) return refuse('self_confirm', 422)
+  const amount = row.amount == null || !Number.isFinite(Number(row.amount)) ? null : Number(row.amount)
+  const paidOn = torontoDay(row.paid_at)
+  if (preview) return kit.preview({ subject: '', body: rentConfirmLine(leaseId, due, paidOn, row.status, amount), to: null, facts: { due_date: due, paid_on: paidOn, status: row.status, amount } })
+
+  if (!(await kit.claim())) return kit.lostClaim()
+  const rec = await actAs(admin, userId, link.link_id, 'rent_confirm', { lease_id: leaseId, due })
+  if (rec.error || !rec.data) {
+    const code = (rec.error || 'confirm failed').match(/not_recorded|self_confirm|not_a_member/)?.[0] ?? 'confirm failed'
+    await kit.release(code)
+    return refuse(code, code === 'confirm failed' ? 500 : 422)
+  }
+  if (rec.data.confirmed_by_me !== true) {
+    // someone else's confirmation stands (confirm_rent_payment hands an earlier one back unchanged): this card did nothing
+    await kit.release()
+    return kit.expire({ reason: 'already_confirmed', due_date: due })
+  }
+  const householdId = typeof mine.data.household_id === 'string' ? mine.data.household_id : null
+  return kit.finalize('executed_confirm_rent',
+    { ok: true, kind: 'rent_confirm', lease_id: leaseId, household_id: householdId, due_date: due, paid_on: paidOn, status: row.status, amount },
+    { lease_id: leaseId, household_id: householdId, due_date: due, paid_on: paidOn, status: row.status, amount })
 }

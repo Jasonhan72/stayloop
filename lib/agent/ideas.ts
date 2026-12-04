@@ -234,6 +234,7 @@ export function auditActionLabel(action: string, lang: Lang, metadata?: Record<s
       : { zh: '你批准了一张待批卡', en: 'You approved a card' },
     executed_thread_message: { zh: `发出消息${to ? ` · ${to}` : ''}`, en: `Message sent${to ? ` · ${to}` : ''}` },
     executed_record_rent: { zh: `记了一期租金${rentDue ? ` · ${rentDue} 到期的一期` : ''}${rentLate ? '（记为迟付）' : ''}`, en: `Rent payment recorded${rentDue ? ` · the period due ${rentDue}` : ''}${rentLate ? ' (as late)' : ''}` },
+    executed_confirm_rent: { zh: `确认了对方记的一期租金${rentDue ? ` · ${rentDue} 到期的一期` : ''}`, en: `Rent record confirmed${rentDue ? ` · the period due ${rentDue}` : ''}` },
     pending_action_rejected: { zh: '你拒绝了一张待批卡', en: 'You rejected a card' },
     approval_undone: { zh: '你在 60 秒内撤销了一次批准', en: 'You undid an approval within 60 s' },
     executed_maintenance_request: ticketEmailed
@@ -334,7 +335,8 @@ export function auditActionLabel(action: string, lang: Lang, metadata?: Record<s
   }
   const hit = map[action] ?? map[action.replace(/^(tenant|landlord|agent)_/, '')]
   // done after the person confirmed it in their personal agent: the line says so, every time
-  if (hit && via && /^executed_/.test(action)) return lang === 'zh' ? `经 ${via} 确认 · ${hit.zh}` : `Confirmed in ${via} · ${hit.en}`
+  // (the repair executors' labels say 「按你的批准…」 for a card approved on Stayloop; said once is enough)
+  if (hit && via && /^executed_/.test(action)) return lang === 'zh' ? `经 ${via} 确认 · ${hit.zh.replace(/^按你的批准/, '')}` : `Confirmed in ${via} · ${hit.en.replace(/ as approved$/, '')}`
   if (hit) return hit[lang]
   return action.replace(/_/g, ' ')
 }

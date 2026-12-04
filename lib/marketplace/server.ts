@@ -121,6 +121,8 @@ export type CreateInput = {
   /** The landlord may override the trade inferred from the ticket category (the modal lets them). */
   trade?: string | null
   actor?: ActorKind
+  /** The landlord confirmed this in their own personal agent (个人 agent 的连接), not on a Stayloop card: the email footer says so. */
+  confirmedOutside?: boolean
 }
 
 /** Curated-network dispatch (and therefore auto-dispatch) needs Pro / Team or a running Pro trial. */
@@ -129,8 +131,23 @@ export async function networkDispatchAllowed(admin: Admin, landlordAuthId: strin
   return isProEntitled(pickLandlordRow(rows, landlordAuthId))
 }
 
-/** Step ③: create the offer and invite the contractor (email + push for providers with an account). */
-export async function createWorkOrder(admin: Admin, i: CreateInput): Promise<{ ok: true; wo: WorkOrderRow } | { ok: false; error: string; status: number }> {
+type ProviderLite = { id: string; auth_id: string; legal_name: string; trade_name: string | null; contact_email: string | null; status: string }
+/** Everything an offer is made from, once every rule has passed. Internal: it carries addresses a caller must not hand on. */
+export type WorkOrderPlan = {
+  ctx: NonNullable<Awaited<ReturnType<typeof ticketContext>>>
+  provider: ProviderLite | null
+  trade: Trade
+  emergency: boolean
+  entryPermission: ReturnType<typeof resolveEntryPermission>
+  policy: DispatchPolicy
+}
+
+/**
+ * Every check an offer must pass, and what it would be made from — writing and sending nothing.
+ * createWorkOrder starts here; so does the dry run behind a connected agent's confirmation sheet
+ * (lib/agentLink/repairLink.ts), which is why the two can never disagree about what is allowed.
+ */
+export async function planWorkOrder(admin: Admin, i: CreateInput): Promise<{ ok: true; plan: WorkOrderPlan } | { ok: false; error: string; status: number }> {
   const ctx = await ticketContext(admin, i.ticketId, i.landlordAuthId)
   if (!ctx) return { ok: false, error: 'ticket not found', status: 404 }
   if (ctx.landlordAuthId !== i.landlordAuthId) return { ok: false, error: 'not the landlord of this household', status: 403 }
@@ -139,7 +156,6 @@ export async function createWorkOrder(admin: Admin, i: CreateInput): Promise<{ o
   if (ctx.ticket.status === 'done' || ctx.ticket.status === 'cancelled') return { ok: false, error: 'ticket_closed', status: 409 }
   const { data: open } = await admin.from('work_orders').select('id, status').eq('ticket_id', i.ticketId).in('status', ['offered', 'quoted', 'scheduled', 'in_progress', 'completed', 'rework', 'disputed']).limit(1)
   if (open && open.length) return { ok: false, error: 'this ticket already has an open work order', status: 409 }
-  type ProviderLite = { id: string; auth_id: string; legal_name: string; trade_name: string | null; contact_email: string | null; status: string }
   let provider: ProviderLite | null = null
   // P2 (V0.6): the curated network is a Pro feature (free in the test month);
   // dispatching to the landlord's own contact stays free on every plan.
@@ -172,10 +188,19 @@ export async function createWorkOrder(admin: Admin, i: CreateInput): Promise<{ o
   const flags = await ticketFlags(admin, ctx.ticket)
   const emergency = i.emergency ?? flags.emergency
   const entryPermission = resolveEntryPermission(i.entryPermission, flags.entryPermission)
+  // 节点 3: the landlord's policy says how long the contractor has to answer (24–72 h, default 48).
+  const policy = await loadDispatchPolicy(admin, i.landlordAuthId)
+  return { ok: true, plan: { ctx, provider, trade, emergency, entryPermission, policy } }
+}
+
+/** Step ③: create the offer and invite the contractor (email + push for providers with an account). */
+export async function createWorkOrder(admin: Admin, i: CreateInput): Promise<{ ok: true; wo: WorkOrderRow } | { ok: false; error: string; status: number }> {
+  const planned = await planWorkOrder(admin, i)
+  if (!planned.ok) return planned
+  const { ctx, provider, trade, emergency, entryPermission, policy } = planned.plan
   // The token is the external contact's credential; account holders reach the job through /provider/jobs.
   const token = provider ? null : mintToken()
-  // 节点 3: the contractor's clock starts now — the landlord's policy says how long (24–72 h, default 48).
-  const policy = await loadDispatchPolicy(admin, i.landlordAuthId)
+  // 节点 3: the contractor's clock starts now.
   const dueAt = quoteDueAt(new Date(), policy.quote_hours)
   const { data: wo, error } = await admin.from('work_orders').insert({
     ticket_id: i.ticketId, household_id: ctx.household.id, landlord_auth_id: i.landlordAuthId,
@@ -205,7 +230,7 @@ export async function createWorkOrder(admin: Admin, i: CreateInput): Promise<{ o
     `Hi${provider ? ` ${provider.trade_name || provider.legal_name}` : i.externalName ? ` ${i.externalName}` : ''},\n\nA landlord sent you a work order on Stayloop:\n\n  • Issue: ${ctx.ticket.title}\n  • Details: ${ctx.ticket.description || '(none)'}\n  • Location: ${ctx.household.city || ''} (full address after you accept)\n  • Urgency: ${emergency ? 'urgent' : 'normal'}\n  • Entry: ${entryPermission === 'tenant_present' ? 'the tenant must be present' : entryPermission === 'call_first' ? 'call the tenant before entering' : 'on 24-hour notice'}\n  • Please answer within ${policy.quote_hours} h (by ${new Date(dueAt).toLocaleString('en-CA', { timeZone: 'America/Toronto', dateStyle: 'medium', timeStyle: 'short' })}) — after that the landlord may reassign\n\nOpen the link to accept with a quote, or decline (with a reason):\n${link}\n\nThe landlord pays; once a quote is approved the invoice may not exceed it by more than 10% (Ontario Consumer Protection Act).`
   const to = provider ? (provider.contact_email || null) : wo.external_email
   if (to) {
-    const { html, text } = renderAgentMessageEmail({ subject, body })
+    const { html, text } = renderAgentMessageEmail({ subject, body, confirmedOutside: i.confirmedOutside })
     // Relay (消息系统 A 期): a reply goes into the work-order conversation, never to the landlord's inbox.
     const replyTo = await relayReplyTo(admin, wo as WorkOrderRow, to, provider ? 'provider' : 'external', provider?.auth_id ?? null, provider ? (provider.trade_name || provider.legal_name) : (i.externalName || null), ctx.ticket.title)
     await sendEmail({ to, subject, html, text, replyTo, fromName: '房东 经 Stayloop' })
@@ -220,6 +245,10 @@ export type ActInput = {
   by: ActorKind
   actorId: string | null
   payload?: Record<string, unknown>
+  /** Make every check and return the row as it WOULD stand — nothing is written, nobody is told (a connected agent's confirmation sheet). */
+  dryRun?: boolean
+  /** The landlord confirmed this in their own personal agent, not on a Stayloop card: the email footers say so. */
+  confirmedOutside?: boolean
 }
 
 /** Every transition after the offer. Validates the actor + state, writes the row, event, ticket status, emails and cards. */
@@ -316,6 +345,7 @@ export async function actOnWorkOrder(admin: Admin, i: ActInput): Promise<{ ok: t
       break
   }
   if (['declined', 'cancelled', 'expired', 'closed'].includes(String(gate.to))) patch.token = null
+  if (i.dryRun) return { ok: true, wo: { ...wo, ...patch } as WorkOrderRow }
   let q = admin.from('work_orders').update(patch).eq('id', wo.id).eq('status', wo.status)
   if (i.action === 'approve_quote') q = wo.quoted_at ? q.eq('quoted_at', wo.quoted_at) : q.is('quoted_at', null)
   const { data: updated, error } = await q.select('*').maybeSingle<WorkOrderRow>()
@@ -342,6 +372,18 @@ async function relayReplyTo(admin: Admin, wo: WorkOrderRow, to: string, kind: 'p
   if (!th) return undefined
   const token = await replyTokenFor(admin, th.id, to, { kind, userId, label })
   return token ? replyAddress(token) : undefined
+}
+
+/**
+ * The notice of entry the tenant gets when a quote is approved, and the rule it is recorded under.
+ * One builder for the email and for anything that shows the notice before it goes out.
+ */
+export function entryNoticeOf(household: { address: string; unit: string | null; city: string | null }, wo: Pick<WorkOrderRow, 'schedule_start' | 'schedule_end' | 'entry_permission' | 'emergency'>, provider: string, title: string) {
+  const unit = [household.address, household.unit ? `#${household.unit}` : null].filter(Boolean).join(' ')
+  const elsewhere = otherProvinceOf(household)
+  const entryRule = elsewhere ? `${wo.emergency ? 'emergency-entry' : 'entry-notice'}:${elsewhere.code}` : wo.emergency ? 'RTA-26-emergency-entry' : 'RTA-27-entry-notice'
+  const notice = entryNoticeText({ unit, scheduleStart: wo.schedule_start, scheduleEnd: wo.schedule_end, provider, scope: title, entryPermission: wo.entry_permission, emergency: wo.emergency, otherProvince: elsewhere })
+  return { unit, elsewhere, entryRule, notice }
 }
 
 export async function providerLabel(admin: Admin, wo: WorkOrderRow): Promise<{ name: string; email: string | null; authId: string | null }> {
@@ -404,11 +446,9 @@ async function sideEffects(admin: Admin, wo: WorkOrderRow, i: ActInput): Promise
     }
     if (i.action === 'approve_quote') {
       // Entry notice to the tenant (RTA s.27 / s.26) + tell the contractor.
-      const elsewhere = otherProvinceOf(ctx.household)
-      const entryRule = elsewhere ? `${wo.emergency ? 'emergency-entry' : 'entry-notice'}:${elsewhere.code}` : wo.emergency ? 'RTA-26-emergency-entry' : 'RTA-27-entry-notice'
-      const notice = entryNoticeText({ unit, scheduleStart: wo.schedule_start, scheduleEnd: wo.schedule_end, provider: prov.name, scope: ctx.ticket.title, entryPermission: wo.entry_permission, emergency: wo.emergency, otherProvince: elsewhere })
+      const { entryRule, notice } = entryNoticeOf(ctx.household, wo, prov.name, ctx.ticket.title)
       if (ctx.tenantEmails.length) {
-        const { html, text } = renderAgentMessageEmail({ subject: notice.subject, body: notice.body })
+        const { html, text } = renderAgentMessageEmail({ subject: notice.subject, body: notice.body, confirmedOutside: i.confirmedOutside })
         // One email per tenant: each carries that tenant's own reply address on the work-order conversation.
         let anyOk = false
         for (const te of ctx.tenantEmails) {
@@ -430,7 +470,7 @@ async function sideEffects(admin: Admin, wo: WorkOrderRow, i: ActInput): Promise
       for (const uid of ctx.tenantAuthIds) afterResponse(notifyUser(admin, uid, { kind: 'event', title: `进入通知 · ${ctx.ticket.title}`, body: notice.subject, url: `/h/${wo.household_id}` }))
       const cSubject = `报价已批准 · ${ctx.ticket.title} · ${unit} / Quote approved`
       const cBody = `房东已批准您的报价 ${money(wo.approved_amount)}。地址：${unit}。${wo.entry_permission === 'tenant_present' ? '须租客在场。' : wo.entry_permission === 'call_first' ? '进入前请先电话联系租客。' : ''}到场后请在工单页点「已到场」，完工后上传说明与账单。\n${wo.provider_id ? `${SITE()}/provider/jobs` : `${SITE()}/w/${wo.token}`}\n\nQuote ${money(wo.approved_amount)} approved. Address: ${unit}. Tap "Arrived" on the job page when on site; add notes and the invoice when done.`
-      if (prov.email) { const { html, text } = renderAgentMessageEmail({ subject: cSubject, body: cBody }); await sendEmail({ to: prov.email, subject: cSubject, html, text, replyTo: provReplyTo, fromName: '房东 经 Stayloop' }) }
+      if (prov.email) { const { html, text } = renderAgentMessageEmail({ subject: cSubject, body: cBody, confirmedOutside: i.confirmedOutside }); await sendEmail({ to: prov.email, subject: cSubject, html, text, replyTo: provReplyTo, fromName: '房东 经 Stayloop' }) }
       if (prov.authId) afterResponse(notifyUser(admin, prov.authId, { kind: 'event', title: '报价已批准 / Quote approved', body: `${ctx.ticket.title} · ${unit}`, url: '/provider/jobs' }))
     }
     if (i.action === 'reject_quote' || i.action === 'cancel') {
@@ -478,7 +518,7 @@ async function sideEffects(admin: Admin, wo: WorkOrderRow, i: ActInput): Promise
     }
     if (i.action === 'accept_completion' || i.action === 'request_rework' || i.action === 'mark_paid') {
       const label = i.action === 'accept_completion' ? '房东已验收 / Accepted' : i.action === 'request_rework' ? `房东要求返工 / Rework requested${wo.resolution_note ? `：${wo.resolution_note}` : ''}` : '房东已标记付款 / Marked as paid'
-      if (prov.email) { const { html, text } = renderAgentMessageEmail({ subject: `${label} · ${ctx.ticket.title}`, body: `${label}\n${ctx.ticket.title} · ${unit}\n${wo.provider_id ? `${SITE()}/provider/jobs` : wo.token ? `${SITE()}/w/${wo.token}` : ''}` }); await sendEmail({ to: prov.email, subject: `${label} · ${ctx.ticket.title}`, html, text, replyTo: provReplyTo, fromName: '房东 经 Stayloop' }) }
+      if (prov.email) { const { html, text } = renderAgentMessageEmail({ subject: `${label} · ${ctx.ticket.title}`, body: `${label}\n${ctx.ticket.title} · ${unit}\n${wo.provider_id ? `${SITE()}/provider/jobs` : wo.token ? `${SITE()}/w/${wo.token}` : ''}`, confirmedOutside: i.confirmedOutside }); await sendEmail({ to: prov.email, subject: `${label} · ${ctx.ticket.title}`, html, text, replyTo: provReplyTo, fromName: '房东 经 Stayloop' }) }
       if (prov.authId) afterResponse(notifyUser(admin, prov.authId, { kind: 'event', title: label, body: ctx.ticket.title, url: '/provider/jobs' }))
     }
     if (i.action === 'dispute') {

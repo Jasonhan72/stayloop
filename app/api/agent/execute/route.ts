@@ -49,7 +49,8 @@ import { replyAddress } from '@/lib/threads/emailReply'
 import { matterOfRef } from '@/lib/matters/server'
 import { SUCCESSOR_STATUSES, latestIntentFor, renewalSkipReason, type LeaseSlot, type RenewalIntent } from '@/lib/agent/renewalStages'
 import { linkedExecOf } from '@/lib/agentLink/linkedExec'
-import { auditVia, cardLink, executeRecordRent, executeThreadMessage, type ExecKit } from '@/lib/agentLink/linkExecutors'
+import { auditVia, cardLink, executeConfirmRent, executeRecordRent, executeThreadMessage, type ExecKit } from '@/lib/agentLink/linkExecutors'
+import { previewLinkDecision, previewLinkDispatch, quoteSeen } from '@/lib/agentLink/repairLink'
 
 
 type ActionRow = {
@@ -129,7 +130,7 @@ type ActionRow = {
 
 // Preview mode (lifecycle plan §2.5): the same executor code builds the exact
 // subject/body it would send, but returns it instead of claiming/sending.
-type Preview = { subject: string; body: string; to: string | null }
+type Preview = { subject: string; body: string; to: string | null; facts?: Record<string, unknown> }
 const PREVIEW = (p: Preview) => NextResponse.json({ preview: p })
 
 type Admin = SupabaseClient
@@ -936,16 +937,21 @@ async function executeDispatchWorkOrder(admin: Admin, userId: string, action: Ac
   const ticketId = typeof m.ticket_id === 'string' ? m.ticket_id : ''
   if (!/^[0-9a-f-]{36}$/i.test(ticketId)) return NextResponse.json({ executed: false, reason: 'ticket_id missing' }, { status: 422 })
   const providerId = typeof m.provider_id === 'string' && m.provider_id ? m.provider_id : null
-  const external = typeof m.external_email === 'string' && m.external_email ? m.external_email : null
+  // A card a connected agent's confirmation made goes to the verified network only, never to an address.
+  const viaLink = !!cardLink(action.metadata)
+  const external = !viaLink && typeof m.external_email === 'string' && m.external_email ? m.external_email : null
   // Nobody to send it to: the card can never run (the landlord dispatches from the ticket).
   if (!providerId && !external) return expireCard(admin, action.id, { reason: 'no_candidate', ticket_id: ticketId })
   const { data: tk } = await admin.from('maintenance_tickets').select('id, status').eq('id', ticketId).maybeSingle()
   const tkStatus = (tk as { status: string | null } | null)?.status ?? null
   if (tkStatus === 'done' || tkStatus === 'cancelled') return expireCard(admin, action.id, { reason: 'ticket_closed', ticket_id: ticketId, ticket_status: tkStatus })
+  // A confirmation sheet shows what would happen now: its dry run makes every check the run makes (lib/agentLink/repairLink.ts).
+  if (preview && viaLink) return previewLinkDispatch(admin, userId, action, execKit(admin, userId, action))
   if (preview) return PREVIEW({ subject: action.title, body: action.summary || '', to: external ?? (action.recipient_label || null) })
   if (!(await claimExecution(admin, action.id))) return afterLostClaim(admin, action.id)
   // No entry permission on the card → createWorkOrder reads the tenant's choice from the ticket (C4).
-  const r = await createWorkOrder(admin, { ticketId, landlordAuthId: userId, providerId, externalEmail: external, externalName: typeof m.external_name === 'string' ? m.external_name : null, entryPermission: (['anytime', 'call_first', 'tenant_present'] as const).find((x) => x === m.entry_permission) ?? null, actor: 'landlord' })
+  const linkTrade = viaLink && typeof (m as Record<string, unknown>).trade === 'string' ? ((m as Record<string, unknown>).trade as string) : null
+  const r = await createWorkOrder(admin, { ticketId, landlordAuthId: userId, providerId, externalEmail: external, externalName: !viaLink && typeof m.external_name === 'string' ? m.external_name : null, entryPermission: viaLink ? null : ((['anytime', 'call_first', 'tenant_present'] as const).find((x) => x === m.entry_permission) ?? null), trade: linkTrade, actor: 'landlord', confirmedOutside: viaLink })
   if (!r.ok) {
     await releaseClaim(admin, action.id, r.error)
     // 409 = the ticket closed or another work order is already on it: this card is spent.
@@ -975,15 +981,13 @@ async function executeWorkOrderDecision(admin: Admin, userId: string, action: Ac
   const m = action.metadata || {}
   const woId = typeof m.work_order_id === 'string' ? m.work_order_id : ''
   if (!/^[0-9a-f-]{36}$/i.test(woId)) return NextResponse.json({ executed: false, reason: 'work_order_id missing' }, { status: 422 })
+  const viaLink = !!cardLink(action.metadata)
+  if (preview && viaLink) return previewLinkDecision(admin, userId, action, kind, execKit(admin, userId, action))
   if (preview) return PREVIEW({ subject: action.title, body: action.summary || '', to: action.recipient_label || null })
   if (!(await claimExecution(admin, action.id))) return afterLostClaim(admin, action.id)
   // Approve the quote the card showed: amount, version and quote time (a re-quote → quote_changed).
-  const mr = m as Record<string, unknown>
-  const seen: Record<string, unknown> = {}
-  if (m.expected_amount != null) seen.expected_amount = m.expected_amount
-  if (mr.quote_version != null) seen.expected_version = mr.quote_version
-  if (typeof mr.quoted_at === 'string' && mr.quoted_at) seen.expected_quoted_at = mr.quoted_at
-  const r = await actOnWorkOrder(admin, { woId, action: kind, by: 'landlord', actorId: userId, payload: kind === 'approve_quote' ? seen : {} })
+  const seen = quoteSeen(m)
+  const r = await actOnWorkOrder(admin, { woId, action: kind, by: 'landlord', actorId: userId, payload: kind === 'approve_quote' ? seen : {}, confirmedOutside: viaLink })
   if (!r.ok) {
     await releaseClaim(admin, action.id, r.error)
     const spent = await spentWorkOrderReason(admin, woId, r, kind === 'approve_quote' ? 'quoted' : 'completed', 'work_order_moved_on')
@@ -1748,11 +1752,13 @@ async function runAction(admin: Admin, userId: string, callerEmail: string | nul
       return executeSendDecision(admin, userId, action, callerEmail, preview)
     case 'send_lease':
       return executeSendLease(admin, userId, action, preview)
-    // The two below run only for a card a connected personal agent's confirmation made (lib/agentLink/linkExecutors.ts).
+    // The three below run only for a card a connected personal agent's confirmation made (lib/agentLink/linkExecutors.ts).
     case 'thread_message':
       return executeThreadMessage(admin, userId, callerEmail, action, preview, execKit(admin, userId, action))
     case 'record_rent':
       return executeRecordRent(admin, userId, action, preview, execKit(admin, userId, action))
+    case 'confirm_rent':
+      return executeConfirmRent(admin, userId, action, preview, execKit(admin, userId, action))
     default:
       if (preview) return NextResponse.json({ preview: null, reason: 'no_executor_for_type' })
       return expireCard(admin, action.id, { reason: 'no_executor_for_type' })

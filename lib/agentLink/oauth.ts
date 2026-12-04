@@ -19,10 +19,18 @@ export const SCOPE_ASK = 'stayloop.ask'
  */
 export const SCOPE_ACT = 'stayloop.act'
 /**
+ * The second batch of actions (第四期, 2026-12-04): dispatching a repair to a verified provider,
+ * approving a quote, accepting finished work, confirming a rent period the other side recorded.
+ * The consent page of the first batch told people they would be asked again before anything more
+ * was opened, so these are not folded into stayloop.act: a connection approved before today does
+ * not have them until its owner connects again. A third batch gets a scope of its own the same way.
+ */
+export const SCOPE_ACT2 = 'stayloop.act.2'
+/**
  * What agreeing on the consent page grants today — everything the page lists. A connection keeps
  * the scopes it was approved with: a capability added later needs the person to agree again.
  */
-export const GRANT_SCOPES = [SCOPE, SCOPE_ASK, SCOPE_ACT] as const
+export const GRANT_SCOPES = [SCOPE, SCOPE_ASK, SCOPE_ACT, SCOPE_ACT2] as const
 export const MCP_PATH = '/api/mcp/me'
 /** The same endpoint at an address a person can say and an agent would guess: stayloop.ai/mcp. */
 export const MCP_SHORT_PATH = '/mcp'

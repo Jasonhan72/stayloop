@@ -15,7 +15,7 @@ import { executionReasonText } from '@/lib/agent/chatCopy'
 type Recent = { tool: string; role: string | null; ok: boolean; at: string }
 type Turn = { id: number; conversationId: string; role: string; question: string; reply: string; at: string }
 type Act = { id: string; action: string; role: string; title: string; text: string; at: string; ok: boolean; reason: string | null }
-type LinkView = { id: string; name: string; host: string; verified: boolean; canAct?: boolean; createdAt: string; lastUsedAt: string | null; recent: Recent[] }
+type LinkView = { id: string; name: string; host: string; verified: boolean; canAct?: boolean; canAct2?: boolean; createdAt: string; lastUsedAt: string | null; recent: Recent[] }
 
 /** What each tool reads, in the account holder's words. */
 export const TOOL_LABELS: Record<string, { zh: string; en: string }> = {
@@ -23,6 +23,8 @@ export const TOOL_LABELS: Record<string, { zh: string; en: string }> = {
   list_tenancies: { zh: '在管租约', en: 'Tenancies' },
   rent_status: { zh: '租金记录', en: 'Rent records' },
   list_maintenance: { zh: '报修', en: 'Maintenance' },
+  get_repair: { zh: '一张报修和它的维修工单', en: 'One repair and the work on it' },
+  list_repair_providers: { zh: '可以派单的服务商', en: 'Repair providers' },
   list_threads: { zh: '消息列表', en: 'Conversations' },
   get_thread: { zh: '一段对话的内容', en: 'One conversation' },
   list_pending: { zh: '等你处理的事', en: 'What is waiting on you' },
@@ -35,6 +37,10 @@ export const TOOL_LABELS: Record<string, { zh: string; en: string }> = {
   report_repair: { zh: '准备确认单 · 报修', en: 'Prepared a sheet · repair request' },
   record_rent_payment: { zh: '准备确认单 · 记租金', en: 'Prepared a sheet · rent payment' },
   send_rent_reminder: { zh: '准备确认单 · 租金提醒', en: 'Prepared a sheet · rent reminder' },
+  dispatch_repair: { zh: '准备确认单 · 派单给服务商', en: 'Prepared a sheet · repair offer' },
+  approve_repair_quote: { zh: '准备确认单 · 批准维修报价', en: 'Prepared a sheet · quote approval' },
+  accept_repair_completion: { zh: '准备确认单 · 确认维修完工', en: 'Prepared a sheet · work acceptance' },
+  confirm_rent_record: { zh: '准备确认单 · 确认租金记录', en: 'Prepared a sheet · rent confirmation' },
   confirm_action: { zh: '带着你的确认来执行', en: 'Came back with your confirmation' },
   cancel_action: { zh: '放弃了一份确认单', en: 'Dropped a sheet' },
 }
@@ -108,7 +114,7 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
     <div id="connected-agents" className="sl-card p-5" data-testid="connected-agents">
       <div className="font-mono text-[10.5px] font-bold uppercase tracking-eyebrowLg text-body-3">{zh ? '已连接的 agent' : 'CONNECTED AGENTS'}</div>
       <p className="mt-2 text-[13px] leading-relaxed text-body-2">
-        {zh ? '这些是你自己连到这个账号的个人 agent。它们能看到你在 Stayloop 里看得到的内容，能向你的 AI 助理提问，还能在你确认之后替你发消息、报修、记租金、发租金提醒——确认是在 agent 那边做的，这里不用再点什么。断开以后立刻失效。' : 'Personal agents you connected to this account. Each can read what you can see on Stayloop, ask your AI Agent questions, and — after you confirm — send a message, file a repair request, record a rent payment or send a rent reminder for you. You confirm in the agent; there is nothing to approve here. A disconnected one stops working at once.'}
+        {zh ? '这些是你自己连到这个账号的个人 agent。它们能看到你在 Stayloop 里看得到的内容，能向你的 AI 助理提问，还能在你确认之后替你办八件事：发消息、报修、记租金、发租金提醒，把报修派给服务商、批准维修报价、确认维修完工、确认对方记的租金。确认是在 agent 那边做的，这里不用再点什么。断开以后立刻失效。' : 'Personal agents you connected to this account. Each can read what you can see on Stayloop, ask your AI Agent questions, and — after you confirm — do eight things for you: send a message, file a repair request, record a rent payment, send a rent reminder, offer a repair to a provider, approve a repair quote, accept finished repair work, or confirm a rent payment the other side recorded. You confirm in the agent; there is nothing to approve here. A disconnected one stops working at once.'}
       </p>
       <ul className="mt-4 grid grid-cols-1 gap-3">
         {links.map((l) => (
@@ -126,6 +132,11 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
                 {l.canAct === false && (
                   <div data-testid="agent-link-readonly" className="mt-1 text-[12px] leading-relaxed text-body-3">
                     {zh ? '这条连接是「替你做事」开放之前连的，只能看和问。要让它替你做事，在 agent 那边把 Stayloop 重新连一次。' : 'Connected before acting for you was offered, so it can only read and ask. To let it act, connect Stayloop again from the agent.'}
+                  </div>
+                )}
+                {l.canAct !== false && l.canAct2 === false && (
+                  <div data-testid="agent-link-first-batch" className="mt-1 text-[12px] leading-relaxed text-body-3">
+                    {zh ? '这条连接是派单、批准报价、确认完工、确认租金记录开放之前连的，这四件它还做不了。要让它做，在 agent 那边把 Stayloop 重新连一次。' : 'Connected before offering a repair, approving a quote, accepting finished work and confirming a rent record were offered, so it cannot do those four. To add them, connect Stayloop again from the agent.'}
                   </div>
                 )}
               </div>

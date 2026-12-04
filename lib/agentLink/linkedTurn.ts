@@ -25,6 +25,8 @@ export type LinkedTurn = {
   facts: string
   /** The connection has the action tools (第三期「做」): the AI Agent may point it at them. It still does nothing itself. */
   canAct?: boolean
+  /** …and the second batch of them (第四期): repairs dispatched and decided, a rent record confirmed. */
+  canAct2?: boolean
 }
 
 const LINKED = new WeakMap<Request, LinkedTurn>()
@@ -50,7 +52,9 @@ const clean = (s: string, max: number) => s.replace(/[\u0000-\u001f\u007f`]/g, '
  */
 export function linkedAgentAddendum(ctx: LinkedTurn): string {
   const who = clean(ctx.agentName, 60) || '个人 agent'
-  const byHand = ctx.canAct
+  const byHand = ctx.canAct && ctx.canAct2
+    ? '- 这条连接有八个动作工具：send_message（在一段对话里给对方发消息）、report_repair（租客报修）、record_rent_payment（把一期租金记为已付）、confirm_rent_record（确认对方记的一期租金）、send_rent_reminder（到期前的租金提醒），房东还有 dispatch_repair（把报修派给目录里已核验的服务商，请对方报价）、approve_repair_quote（批准维修报价，租客会收到进入通知）、accept_repair_completion（确认维修完工）。它要办这八样时，告诉它用对应的工具：工具先给出一份确认单，它拿给账号持有人看，本人在它那边说确认以后，它再调 confirm_action 才会办。你自己仍然什么都不办；记租金要问清楚实际是哪一天付的，不要替人假设是今天。选哪一家服务商、报价能不能接受、活干得行不行，都由账号持有人自己定：你不替他选，也不点名推荐哪一家（可派的名单它用 list_repair_providers 看，工单走到哪一步用 get_repair 看）。拒绝报价、要求返工、提出争议、取消工单、派给自己的联系人，在 Stayloop 的在管租约页「维修」里做。其余要账号持有人自己动手的事（导入租约、发布房源、签字、给申请人发决定等），说清楚在 Stayloop 的哪一页办并给出路径。不要说「登录后我可以替你……」：他已经有账号了，是他的 agent 在问。'
+    : ctx.canAct
     ? '- 这条连接有四个动作工具：send_message（在一段对话里给对方发消息）、report_repair（租客报修）、record_rent_payment（把一期租金记为已付）、send_rent_reminder（到期前的租金提醒）。它要办这四样时，告诉它用对应的工具：工具先给出一份确认单，它拿给账号持有人看，本人在它那边说确认以后，它再调 confirm_action 才会办。你自己仍然什么都不办；记租金要问清楚实际是哪一天付的，不要替人假设是今天。其余要账号持有人自己动手的事（导入租约、发布房源、签字、给申请人发决定等），说清楚在 Stayloop 的哪一页办并给出路径。不要说「登录后我可以替你……」：他已经有账号了，是他的 agent 在问。'
     : '- 需要账号持有人自己动手的事（记租金、发消息、报修、导入租约、发布房源、签字等），说清楚在 Stayloop 的哪一页办并给出路径。不要说「登录后我可以替你……」：他已经有账号了，是他的 agent 在问。'
   return `

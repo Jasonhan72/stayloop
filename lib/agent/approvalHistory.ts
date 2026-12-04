@@ -89,7 +89,7 @@ export function approvalHistory<T extends ApprovalRow>(rows: readonly T[], keep 
 export type ApprovalFamily = 'message' | 'repair' | 'lease' | 'other'
 const MESSAGE = new Set(['send_message', 'thread_message', 'rent_reminder', 'rent_overdue', 'send_decision', 'listing_inquiry', 'showing_request', 'share_passport_summary', 'takedown_reminder'])
 const REPAIR = new Set(['maintenance_request', 'dispatch_work_order', 'approve_quote', 'accept_completion', 'work_order_overdue'])
-const LEASE = new Set(['record_rent', 'send_lease', 'send_renewal_letter', 'approve_applicant'])
+const LEASE = new Set(['record_rent', 'confirm_rent', 'send_lease', 'send_renewal_letter', 'approve_applicant'])
 /** Which small icon the row carries. */
 export function approvalFamily(actionType: string): ApprovalFamily {
   if (MESSAGE.has(actionType)) return 'message'
