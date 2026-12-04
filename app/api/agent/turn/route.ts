@@ -27,6 +27,7 @@ import { searchListings } from '@/lib/agent/listingSearch'
 import { applyHardConstraints, constraintsNote } from '@/lib/agent/hardConstraints'
 import { commercialKind, summarizeCommercial } from '@/lib/agent/commercialSearch'
 import { underHourlyLimit } from '@/lib/rateLimit'
+import { LINKED_LEASE_NOTE, linkedAgentAddendum, linkedTurnOf } from '@/lib/agentLink/linkedTurn'
 import { buildUserContextDetailed, EMPTY_READ, type ContextRead, parseLookup, runLookup } from '@/lib/agent/userContext'
 import { needsReflection, reflectUser, USER_MODEL_KEY, userModelToPromptBlock } from '@/lib/agent/reflection'
 import { sanitizePersona, sanitizeVibe } from '@/lib/agent/assistantProfile'
@@ -310,12 +311,21 @@ export async function POST(req: Request) {
   const rawAuth = req.headers.get('authorization') || ''
   const authHeader = rawAuth.replace(/[^\x20-\x7E]/g, '').trim()
   const anonymous = !authHeader
+  // 个人 agent 的连接 · 「问」(2026-12-03): a turn started in process for a connected personal agent
+  // (lib/agentLink/ask.ts). The mark is a WeakMap entry on this Request object — nothing sent over
+  // the network can carry it. Such a turn has no Authorization header, so it IS an anonymous turn
+  // below: no card, no memory, none of the account's rows read with the person's session, no lookup,
+  // no reflection. What differs is marked with `linked` — who is speaking, the facts it is given,
+  // no URL fetched, and limits that belong to the connection (applied by the caller) instead of an IP.
+  const linked = anonymous ? linkedTurnOf(req) : null
   // RLS-scoped client of the AUTHED caller — kept for later reads that must
   // stay inside the user's own row visibility (renewal-intent lease lookup).
   let sbAuth: SupabaseClient | null = null
   // Authed caller's auth.users id (null for anonymous) — drives per-user model preference.
   let turnUserId: string | null = null
-  if (anonymous) {
+  if (linked) {
+    // the connection's own daily cap and the site-wide ceiling were applied before this call (lib/agentLink/ask.ts)
+  } else if (anonymous) {
     // Limit key: SHA-256 of the caller IP (Cloudflare's cf-connecting-ip in
     // prod, first x-forwarded-for hop otherwise). Hashing keeps raw IPs out
     // of the rate-limit table; 'unknown' collapses header-less callers into
@@ -451,7 +461,7 @@ export async function POST(req: Request) {
   let leaseBeds: number | null = null
   let renewalAddendum = ''
   if (renewalCtx) {
-    let leaseBlock = renewalLeaseFallback(anonymous ? 'anonymous' : 'none')
+    let leaseBlock = linked ? LINKED_LEASE_NOTE : renewalLeaseFallback(anonymous ? 'anonymous' : 'none')
     if (!anonymous && sbAuth) {
       try {
         // RLS ("leases_parties") scopes rows to this tenant — no explicit
@@ -628,7 +638,7 @@ export async function POST(req: Request) {
     (rentRecordOffer ? RENT_RECORD_TURN_NOTE : '') +
     (directoryOffer ? directoryTurnNote(directoryOffer.kind) : '') +
     (packFillOffer ? PACK_FILL_TURN_NOTE : '') +
-    (anonymous ? ANON_PROMPT_ADDENDUM : '')
+    (linked ? linkedAgentAddendum(linked) : anonymous ? ANON_PROMPT_ADDENDUM : '')
 
   // ---- Heartbeat-streamed response ------------------------------------------
   // URL fetching (Jina render of Airbnb/Realtor pages) plus Claude generation
@@ -652,7 +662,7 @@ export async function POST(req: Request) {
   // Each pasted URL costs a server-side fetch (Jina render) — anonymous
   // preview turns get 1, authed turns keep 3.
   let urlPagesRead = 0
-  const urls = (message.match(URL_RE) || []).slice(0, anonymous ? 1 : 3)
+  const urls = (message.match(URL_RE) || []).slice(0, linked ? 0 : anonymous ? 1 : 3)
   if (urls.length) {
     const results = await Promise.all(urls.map((u) => fetchUrlContent(u).then((r) => ({ url: u, ...r }))))
     const fetched = results.filter((r) => r.content)
@@ -814,7 +824,7 @@ export async function POST(req: Request) {
       // turn model — 45 s produced spurious 'turn failed: timeout'. The route
       // heartbeats every 3 s, so the gateway is not a constraint.
       signal: AbortSignal.timeout(75000),
-      meta: { userId: anonymous ? null : turnUserId, slot: 'turn', source: 'agent/turn' },
+      meta: { userId: linked ? linked.userId : anonymous ? null : turnUserId, slot: 'turn', source: linked ? 'agent-link/ask' : 'agent/turn' },
     })
     let text: string
     try {
@@ -872,7 +882,7 @@ export async function POST(req: Request) {
         const { text: raw2 } = await llmChat({
           model: retryDef, system, messages: [{ role: 'user', content: userContent }],
           maxTokens: retryDef.provider === 'openai-compat' ? 4000 : 2500, temperature: 0.2, jsonMode: retryDef.provider === 'openai-compat',
-          signal: AbortSignal.timeout(60000), meta: { userId: anonymous ? null : turnUserId, slot: 'turn', source: 'agent/turn-retry' },
+          signal: AbortSignal.timeout(60000), meta: { userId: linked ? linked.userId : anonymous ? null : turnUserId, slot: 'turn', source: 'agent/turn-retry' },
         })
         const p2 = safeParseJson(raw2)
         if (p2 && typeof p2.reply === 'string') { parsed = p2; raw = raw2; modelUsed = retryDef.id; turnDef = retryDef }

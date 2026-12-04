@@ -18,7 +18,7 @@ import type { LinkSession } from './server'
 export type LinkRole = 'tenant' | 'landlord'
 export const LINK_ROLES: readonly LinkRole[] = ['tenant', 'landlord']
 
-export type LinkErrorCode = 'invalid_input' | 'cross_role_forbidden' | 'not_found' | 'not_available'
+export type LinkErrorCode = 'invalid_input' | 'cross_role_forbidden' | 'not_found' | 'not_available' | 'insufficient_scope' | 'rate_limited'
 export class LinkToolError extends Error {
   code: LinkErrorCode
   constructor(code: LinkErrorCode, message: string) {
@@ -85,7 +85,7 @@ export async function whoami(admin: SupabaseClient, s: LinkSession): Promise<Obj
     roles,
     roles_with_tools: roles.filter((r) => r === 'tenant' || r === 'landlord'),
     connection: { agent: s.clientName, returns_to: s.clientHost, recognised: s.verified },
-    can: ['read what the account holder can see on Stayloop (tenancies, rent records, maintenance, messages, pending items, their own listings, applications)', 'search the homes publicly listed for rent on Stayloop'],
+    can: ['read what the account holder can see on Stayloop (tenancies, rent records, maintenance, messages, pending items, their own listings, applications)', 'search the homes publicly listed for rent on Stayloop', 'put questions to the account holder’s own Stayloop AI Agent, which answers and drafts only (ask_assistant)'],
     cannot: ['sign anything', 'change the account, its password or its subscription', 'read applicants’ documents or screening reports', 'reach Stayloop’s admin pages'],
     manage_connection: page('/settings#connected-agents'),
     boundary: READ_BOUNDARY,

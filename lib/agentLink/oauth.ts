@@ -10,6 +10,13 @@ import { validChallenge } from './tokens'
 
 export const PROD_ORIGIN = 'https://www.stayloop.ai'
 export const SCOPE = 'stayloop'
+/** Talking to the account's own AI Agent (第二期「问」). A connection made before it existed does not have it. */
+export const SCOPE_ASK = 'stayloop.ask'
+/**
+ * What agreeing on the consent page grants today — everything the page lists. A connection keeps
+ * the scopes it was approved with: a capability added later needs the person to agree again.
+ */
+export const GRANT_SCOPES = [SCOPE, SCOPE_ASK] as const
 export const MCP_PATH = '/api/mcp/me'
 /** The same endpoint at an address a person can say and an agent would guess: stayloop.ai/mcp. */
 export const MCP_SHORT_PATH = '/mcp'
@@ -49,7 +56,7 @@ export function protectedResourceMetadata(origin: string, path: McpPath = MCP_PA
   return {
     resource: resourceOf(origin, path),
     authorization_servers: [origin],
-    scopes_supported: [SCOPE],
+    scopes_supported: [...GRANT_SCOPES],
     bearer_methods_supported: ['header'],
     resource_name: 'Stayloop',
     resource_documentation: `${origin}/stayloop-api#connect`,
@@ -68,7 +75,7 @@ export function authorizationServerMetadata(origin: string) {
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
-    scopes_supported: [SCOPE, 'offline_access'],
+    scopes_supported: [...GRANT_SCOPES, 'offline_access'],
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
     service_documentation: `${origin}/stayloop-api#connect`,
@@ -77,7 +84,7 @@ export function authorizationServerMetadata(origin: string) {
 
 /** The 401 challenge: where the metadata is, and (for a token we did not accept) why. */
 export function wwwAuthenticate(origin: string, error?: 'invalid_token', path: McpPath = MCP_PATH): string {
-  const parts = [`resource_metadata="${resourceMetadataUrl(origin, path)}"`, `scope="${SCOPE}"`]
+  const parts = [`resource_metadata="${resourceMetadataUrl(origin, path)}"`, `scope="${GRANT_SCOPES.join(' ')}"`]
   if (error) parts.unshift(`error="${error}"`)
   return `Bearer ${parts.join(', ')}`
 }

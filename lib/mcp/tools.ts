@@ -34,7 +34,8 @@ export type McpToolAnnotations = {
   title: string
   readOnlyHint: true
   destructiveHint: false
-  idempotentHint: true
+  /** true for every lookup; false for the one tool whose answer is written anew each time (the personal endpoint's ask_assistant) */
+  idempotentHint: boolean
   openWorldHint: false
 }
 

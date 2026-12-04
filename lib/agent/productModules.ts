@@ -51,7 +51,7 @@ export type ModuleInChat = {
 const same = (line: string): Record<AssistantRole, string> => ({ tenant: line, landlord: line, agent: line })
 
 const API_LINE =
-  'Stayloop API → /stayloop-api(文档 /stayloop-api/docs):Stayloop 有开放 API,问到时【不要说没有】。第一档免费、不用密钥:规则清单、房源合规检查、租约条款检查、租金指导比例、N4 最早终止日、持续迟付判定、租金基准这七个端点,外加一个 MCP 端点 https://www.stayloop.ai/api/mcp ——Claude、Claude Code、Cursor 这类支持 MCP 的 AI 客户端填这个地址,就能在它们自己的对话里调用同一套工具。第二档只返回核验结论,要合作方密钥加申请人本人授权(申请走 /contact);第三档(合作方发起筛查)暂不开放。API 不提供房源库和申请人资料,也不替人筛查;限流次数与参数以文档为准,不要编。另外,用户自己的个人 agent(Muse 这一类、能连远程 MCP 的)可以用他的 Stayloop 账号连进来,替他看租约、租金记录、报修和消息——现在只读,不能替他做任何事;必须有 Stayloop 账号,连接在 agent 那边发起、在 Stayloop 的同意页上点同意,接法写在 /stayloop-api 页「把你的个人 agent 接进来」一节;这项功能正在逐步开放,不要保证某个账号现在一定连得上,也不要说某一家 agent 已经验证过。'
+  'Stayloop API → /stayloop-api(文档 /stayloop-api/docs):Stayloop 有开放 API,问到时【不要说没有】。第一档免费、不用密钥:规则清单、房源合规检查、租约条款检查、租金指导比例、N4 最早终止日、持续迟付判定、租金基准这七个端点,外加一个 MCP 端点 https://www.stayloop.ai/api/mcp ——Claude、Claude Code、Cursor 这类支持 MCP 的 AI 客户端填这个地址,就能在它们自己的对话里调用同一套工具。第二档只返回核验结论,要合作方密钥加申请人本人授权(申请走 /contact);第三档(合作方发起筛查)暂不开放。API 不提供房源库和申请人资料,也不替人筛查;限流次数与参数以文档为准,不要编。另外,用户自己的个人 agent(Muse 这一类、能连远程 MCP 的)可以用他的 Stayloop 账号连进来,替他看租约、租金记录、报修和消息,搜公开房源,也可以来向你提问(那时你只回答和起草,不出卡、不替它办事)——现在它不能替他做任何事;必须有 Stayloop 账号,连接在 agent 那边发起、在 Stayloop 的同意页上点同意,接法写在 /stayloop-api 页「把你的个人 agent 接进来」一节;这项功能正在逐步开放,不要保证某个账号现在一定连得上,也不要说某一家 agent 已经验证过。'
 
 export const MODULES_IN_CHAT: ModuleInChat[] = [
   {

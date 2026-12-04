@@ -15,7 +15,7 @@ import { createClient, type SupabaseClient, type User } from '@supabase/supabase
 import { hasAcceptedCurrentTerms } from '@/lib/legal/terms'
 import { fetchPublicHttps, readTextCapped } from '@/lib/net/publicUrl'
 import { LINK_LIMITS, linkAvailableFor, loadLinkConfig } from './config'
-import { isCimdClientId, isOurResource, knownAgent, redirectAllowed, redirectBack, redirectHost, resourceOf, sanitizeClientMeta, SCOPE, type AuthorizeParams, type ClientMeta } from './oauth'
+import { isCimdClientId, isOurResource, knownAgent, redirectAllowed, redirectBack, redirectHost, resourceOf, sanitizeClientMeta, GRANT_SCOPES, SCOPE, type AuthorizeParams, type ClientMeta } from './oauth'
 import { newToken, pkceChallenge, sha256Hex, tokenKindOf, TOKEN_TTL_MS, validVerifier } from './tokens'
 
 export function adminClient(): SupabaseClient | null {
@@ -127,7 +127,7 @@ export async function approveAuthorization(admin: SupabaseClient, p: AuthorizePa
   const knownAs = knownAgent(p.redirect_uri)
   const { error } = await admin.from('oauth_tokens').insert({
     token_hash: await sha256Hex(code), kind: 'code', user_id: user.id, client_ref: c.client.id,
-    grant_data: { redirect_uri: p.redirect_uri, code_challenge: p.code_challenge, resource: p.resource ?? resourceOf(origin), client_name: knownAs ?? c.client.client_name, client_host: redirectHost(p.redirect_uri), verified: !!knownAs },
+    grant_data: { redirect_uri: p.redirect_uri, code_challenge: p.code_challenge, resource: p.resource ?? resourceOf(origin), client_name: knownAs ?? c.client.client_name, client_host: redirectHost(p.redirect_uri), verified: !!knownAs, scopes: [...GRANT_SCOPES] },
     expires_at: new Date(Date.now() + TOKEN_TTL_MS.code).toISOString(),
   })
   if (error) return { ok: false, error: 'server_error' }
@@ -156,7 +156,15 @@ async function revokeLinkById(admin: SupabaseClient, linkId: string, reason: str
   await admin.from('oauth_tokens').delete().eq('link_id', linkId)
 }
 
-async function issuePair(admin: SupabaseClient, link: { id: string; user_id: string; client_ref: string }): Promise<TokenResponse | null> {
+/** The scopes a code was approved with, kept to the ones we know; a grant from before scopes were recorded is read-only. */
+function grantedScopes(raw: unknown): string[] {
+  const known = (Array.isArray(raw) ? raw : []).filter((x): x is string => typeof x === 'string' && (GRANT_SCOPES as readonly string[]).includes(x))
+  return known.includes(SCOPE) ? known : [SCOPE]
+}
+
+type LinkRow = { id: string; user_id: string; client_ref: string; scopes?: string[] | null }
+
+async function issuePair(admin: SupabaseClient, link: LinkRow): Promise<TokenResponse | null> {
   const access = newToken('access')
   const refresh = newToken('refresh')
   const now = Date.now()
@@ -165,7 +173,7 @@ async function issuePair(admin: SupabaseClient, link: { id: string; user_id: str
     { token_hash: await sha256Hex(refresh), kind: 'refresh', link_id: link.id, user_id: link.user_id, client_ref: link.client_ref, expires_at: new Date(now + TOKEN_TTL_MS.refresh).toISOString() },
   ])
   if (error) return null
-  return { access_token: access, token_type: 'Bearer', expires_in: Math.floor(TOKEN_TTL_MS.access / 1000), refresh_token: refresh, scope: SCOPE }
+  return { access_token: access, token_type: 'Bearer', expires_in: Math.floor(TOKEN_TTL_MS.access / 1000), refresh_token: refresh, scope: (link.scopes?.length ? link.scopes : [SCOPE]).join(' ') }
 }
 
 /** authorization_code → tokens, and the connection comes into being. */
@@ -212,9 +220,9 @@ export async function exchangeCode(admin: SupabaseClient, form: { code?: string 
     user_id: row.user_id, client_ref: row.client_ref,
     client_name: String(g.client_name || client.client_name).slice(0, 120),
     client_host: String(g.client_host || redirectHost(String(g.redirect_uri))).slice(0, 255),
-    verified: g.verified === true, scopes: [SCOPE],
-  }).select('id, user_id, client_ref').maybeSingle()
-  const link = linkRow as { id: string; user_id: string; client_ref: string } | null
+    verified: g.verified === true, scopes: grantedScopes(g.scopes),
+  }).select('id, user_id, client_ref, scopes').maybeSingle()
+  const link = linkRow as LinkRow | null
   if (linkErr || !link) return tokenErr('server_error', 'The connection could not be created.')
   await admin.from('oauth_tokens').update({ link_id: link.id }).eq('token_hash', hash)
   await admin.from('oauth_clients').update({ last_used_at: nowIso }).eq('id', row.client_ref)
@@ -245,8 +253,8 @@ export async function refreshTokens(admin: SupabaseClient, form: { refresh_token
     const { data: clientRow } = await admin.from('oauth_clients').select('client_id').eq('id', row.client_ref).maybeSingle()
     if ((clientRow as { client_id: string } | null)?.client_id !== form.client_id) return tokenErr('invalid_grant', 'The refresh token was issued to another client.')
   }
-  const { data: linkRow } = await admin.from('agent_links').select('id, user_id, client_ref').eq('id', row.link_id as string).is('revoked_at', null).maybeSingle()
-  const link = linkRow as { id: string; user_id: string; client_ref: string } | null
+  const { data: linkRow } = await admin.from('agent_links').select('id, user_id, client_ref, scopes').eq('id', row.link_id as string).is('revoked_at', null).maybeSingle()
+  const link = linkRow as LinkRow | null
   if (!link) return tokenErr('invalid_grant', 'This connection has been disconnected.')
   const tokens = await issuePair(admin, link)
   if (!tokens) return tokenErr('server_error', 'The tokens could not be issued.')
@@ -255,7 +263,7 @@ export async function refreshTokens(admin: SupabaseClient, form: { refresh_token
 
 // ── a request arriving with an access token ──────────────────────────────────────────────────────
 
-export type LinkSession = { linkId: string; userId: string; clientName: string; clientHost: string; verified: boolean }
+export type LinkSession = { linkId: string; userId: string; clientName: string; clientHost: string; verified: boolean; scopes: string[] }
 
 /** The connection behind an access token, or null: unknown, expired, or disconnected. */
 export async function verifyAccess(admin: SupabaseClient, token: string | null): Promise<LinkSession | null> {
@@ -264,10 +272,10 @@ export async function verifyAccess(admin: SupabaseClient, token: string | null):
     .eq('token_hash', await sha256Hex(token as string)).eq('kind', 'access').gt('expires_at', new Date().toISOString()).maybeSingle()
   const tok = t as { link_id: string | null; user_id: string } | null
   if (!tok?.link_id) return null
-  const { data: l } = await admin.from('agent_links').select('id, user_id, client_name, client_host, verified').eq('id', tok.link_id).is('revoked_at', null).maybeSingle()
-  const link = l as { id: string; user_id: string; client_name: string; client_host: string; verified: boolean } | null
+  const { data: l } = await admin.from('agent_links').select('id, user_id, client_name, client_host, verified, scopes').eq('id', tok.link_id).is('revoked_at', null).maybeSingle()
+  const link = l as { id: string; user_id: string; client_name: string; client_host: string; verified: boolean; scopes: string[] | null } | null
   if (!link || link.user_id !== tok.user_id) return null
-  return { linkId: link.id, userId: link.user_id, clientName: link.client_name, clientHost: link.client_host, verified: link.verified }
+  return { linkId: link.id, userId: link.user_id, clientName: link.client_name, clientHost: link.client_host, verified: link.verified, scopes: link.scopes?.length ? link.scopes : [SCOPE] }
 }
 
 /** One line in the 30-day call log, and the connection's "last used". Never the question, never the answer. */

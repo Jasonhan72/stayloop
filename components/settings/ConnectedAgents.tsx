@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 
 type Recent = { tool: string; role: string | null; ok: boolean; at: string }
+type Turn = { id: number; conversationId: string; role: string; question: string; reply: string; at: string }
 type LinkView = { id: string; name: string; host: string; verified: boolean; createdAt: string; lastUsedAt: string | null; recent: Recent[] }
 
 /** What each tool reads, in the account holder's words. */
@@ -26,6 +27,7 @@ export const TOOL_LABELS: Record<string, { zh: string; en: string }> = {
   list_listings: { zh: '你自己的房源', en: 'Your own listings' },
   list_applications: { zh: '申请进度', en: 'Applications' },
   whats_new: { zh: '有什么新情况', en: 'What changed' },
+  ask_assistant: { zh: '问了 AI 助理', en: 'Asked your AI Agent' },
 }
 
 async function authHeaders(): Promise<Record<string, string>> {
@@ -46,6 +48,7 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
   const [confirming, setConfirming] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState(false)
+  const [talk, setTalk] = useState<{ id: string; turns: Turn[] | null } | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -68,13 +71,23 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
     } catch { setErr(true) } finally { setBusy(null) }
   }
 
+  const showTalk = async (id: string) => {
+    if (talk?.id === id) { setTalk(null); return }
+    setTalk({ id, turns: null })
+    try {
+      const res = await fetch('/api/agent-links', { method: 'POST', headers: await authHeaders(), body: JSON.stringify({ action: 'transcript', id }) })
+      const body = (await res.json()) as { turns?: Turn[] }
+      setTalk({ id, turns: Array.isArray(body.turns) ? body.turns : [] })
+    } catch { setTalk({ id, turns: [] }) }
+  }
+
   if (!links || links.length === 0) return null
 
   return (
     <div id="connected-agents" className="sl-card p-5" data-testid="connected-agents">
       <div className="font-mono text-[10.5px] font-bold uppercase tracking-eyebrowLg text-body-3">{zh ? '已连接的 agent' : 'CONNECTED AGENTS'}</div>
       <p className="mt-2 text-[13px] leading-relaxed text-body-2">
-        {zh ? '这些是你自己连到这个账号的个人 agent。它们能看到你在 Stayloop 里看得到的内容；断开以后立刻失效。' : 'Personal agents you connected to this account. Each can read what you can see on Stayloop; a disconnected one stops working at once.'}
+        {zh ? '这些是你自己连到这个账号的个人 agent。它们能看到你在 Stayloop 里看得到的内容，也能向你的 AI 助理提问；断开以后立刻失效。' : 'Personal agents you connected to this account. Each can read what you can see on Stayloop and ask your AI Agent questions; a disconnected one stops working at once.'}
       </p>
       <ul className="mt-4 grid grid-cols-1 gap-3">
         {links.map((l) => (
@@ -94,6 +107,10 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
                 <button type="button" onClick={() => setOpen(open === l.id ? null : l.id)} aria-expanded={open === l.id} data-testid="agent-link-toggle"
                   className="rounded-full border border-line-divider px-3 py-1.5 text-[12.5px] font-semibold">
                   {zh ? '最近取了什么' : 'Recent requests'}
+                </button>
+                <button type="button" onClick={() => void showTalk(l.id)} aria-expanded={talk?.id === l.id} data-testid="agent-link-talk-toggle"
+                  className="rounded-full border border-line-divider px-3 py-1.5 text-[12.5px] font-semibold">
+                  {zh ? '它和 AI 助理的对话' : 'Its talk with your AI Agent'}
                 </button>
                 {confirming !== l.id && (
                   <button type="button" onClick={() => setConfirming(l.id)} data-testid="agent-link-disconnect"
@@ -118,6 +135,29 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
               </div>
             )}
 
+            {talk?.id === l.id && (
+              <div data-testid="agent-link-talk" className="mt-3 border-t border-line-divider pt-3">
+                {talk.turns === null
+                  ? <p className="text-[12.5px] text-body-3">{zh ? '正在读取…' : 'Loading…'}</p>
+                  : talk.turns.length === 0
+                    ? <p className="text-[12.5px] text-body-3">{zh ? '它还没有问过你的 AI 助理。' : 'It has not asked your AI Agent anything yet.'}</p>
+                    : (
+                      <ul className="grid grid-cols-1 gap-3">
+                        {talk.turns.map((t) => (
+                          <li key={t.id} data-testid="agent-link-turn" className="rounded-lg bg-[#F6F8FB] p-3 text-[12.5px] leading-relaxed">
+                            <div className="font-mono text-[11px] text-body-3">{when(t.at, zh)}</div>
+                            <div className="mt-1 font-semibold text-body-1">{l.name}{zh ? ' 问：' : ' asked:'}</div>
+                            <p className="whitespace-pre-wrap break-words text-body-1">{t.question}</p>
+                            <div className="mt-2 font-semibold text-body-1">{zh ? 'AI 助理答：' : 'Your AI Agent answered:'}</div>
+                            <p className="whitespace-pre-wrap break-words text-body-2">{t.reply}</p>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                <p className="mt-2 text-[11.5px] leading-relaxed text-body-3">{zh ? '只读。AI 助理在这里只回答和起草，没有替它做任何事；这些对话不会进你自己和 AI 助理的对话，也不会被它记成关于你的事。保留 90 天。' : 'Read-only. Here your AI Agent only answered and drafted — it did nothing for the agent. These exchanges are kept apart from your own conversations and are never remembered as facts about you. Kept for 90 days.'}</p>
+              </div>
+            )}
+
             {open === l.id && (
               <div data-testid="agent-link-recent" className="mt-3 border-t border-line-divider pt-3">
                 {l.recent.length === 0
@@ -132,7 +172,7 @@ export default function ConnectedAgents({ zh }: { zh: boolean }) {
                       ))}
                     </ul>
                   )}
-                <p className="mt-2 text-[11.5px] leading-relaxed text-body-3">{zh ? '这里只记它取的是哪一类、什么时候，不记它问了什么、我们答了什么；30 天后删除。' : 'Only what kind of thing it read and when — not what it asked or what was answered. Deleted after 30 days.'}</p>
+                <p className="mt-2 text-[11.5px] leading-relaxed text-body-3">{zh ? '这里只记它用的是哪一类工具、什么时候；30 天后删除。它和 AI 助理的对话另记在上面那个按钮里。' : 'Only which kind of tool it used and when. Deleted after 30 days. What it asked your AI Agent is kept separately, under the button above.'}</p>
               </div>
             )}
           </li>

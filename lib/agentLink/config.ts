@@ -21,6 +21,11 @@ export const LINK_LIMITS = {
   /** Token-endpoint requests per address per hour / site-wide per hour. */
   tokenPerIpPerHour: 240,
   tokenSiteWidePerHour: 6000,
+  /** Exchanges with the AI Agent: per connection in any 24 hours, site-wide per hour, characters per question, earlier exchanges sent along as context. */
+  askPerLinkPerDay: 30,
+  askSiteWidePerHour: 300,
+  askMaxChars: 2000,
+  askHistoryTurns: 4,
   /** Largest request body the MCP endpoint reads. */
   maxBodyBytes: 256 * 1024,
 } as const

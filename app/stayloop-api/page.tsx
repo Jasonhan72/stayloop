@@ -180,6 +180,7 @@ export default function StayloopApiPage() {
           </ol>
           <ul className="mt-4 max-w-[760px] list-disc space-y-1.5 pl-5 text-[14.5px] leading-relaxed text-body-2">
             <li>{zh ? '它能看到的，不超过你自己在 Stayloop 里看得到的；别人写的字会单独标明是别人写的内容。' : 'It can read no more than you can see on Stayloop yourself; text other people wrote is marked as such.'}</li>
+            <li>{zh ? '它可以向你的 AI 助理提问：规矩怎么定的、一件事怎么办、帮你把话先起草好。AI 助理只回答和起草；每一问一答你都能在「设置」里看到。' : 'It can put questions to your AI Agent: what the rules say, how something is done, a first draft of a message. The AI Agent only answers and drafts; you can read every exchange under Settings.'}</li>
             <li>{zh ? '现在只读：它不能替你发消息、记租金或做任何事；它也不能签字、不能改你的账号、看不到申请人交来的材料和筛查报告。' : 'Read-only today: it cannot send a message, record rent or do anything for you; it also cannot sign, change your account, or see applicants’ documents and screening reports.'}</li>
             <li>{zh ? '你可以随时在「设置」里看到连着的 agent 并断开。' : 'You can see connected agents, and disconnect one, under Settings at any time.'}</li>
             <li>{zh ? '这项功能正在逐步开放：还没轮到的账号会在同意页上看到说明。' : 'This is being opened gradually: an account not yet included is told so on the consent page.'}</li>

@@ -173,6 +173,13 @@ function ConsentCard({ view, zh, busy, onDecide }: { view: View; zh: boolean; bu
         {can.map((t) => <li key={t} className="flex gap-2"><span aria-hidden className="flex-none text-[#047857]">✓</span><span>{t}</span></li>)}
       </ul>
 
+      <h2 className="mt-5 text-[14px] font-bold text-[#1B1B3C]">{zh ? '它能向你的 AI 助理提问' : 'It can ask your AI Agent'}</h2>
+      <p className="mt-2 text-[13px] leading-relaxed text-[#3D4B5F]" data-testid="consent-ask">
+        {zh
+          ? '比如规矩怎么定的、一件事在 Stayloop 里怎么办、帮你把给对方的话先起草好。AI 助理只回答和起草，不替它做任何事，也不把它的话当成你的同意。它们说的每一句都记下来，你在「设置」里随时能看。'
+          : 'For example what the rules say, how something is done on Stayloop, or a first draft of a message. The AI Agent only answers and drafts: it does nothing for the agent and never takes what the agent says as your consent. Every exchange is recorded, and you can read it under Settings at any time.'}
+      </p>
+
       <h2 className="mt-5 text-[14px] font-bold text-[#1B1B3C]">{zh ? '它不能' : 'It cannot'}</h2>
       <ul className="mt-2 grid grid-cols-1 gap-1.5 text-[13px] leading-relaxed text-[#3D4B5F]">
         {cannot.map((t) => <li key={t} className="flex gap-2"><span aria-hidden className="flex-none text-[#8A97A8]">✕</span><span>{t}</span></li>)}
