@@ -19,9 +19,9 @@ export const ANON_DETAILS_PER_HOUR = 300
 /** Every caller together, an hour: far above honest traffic, a ceiling for one that rotates addresses. */
 const SITE_DETAILS_PER_HOUR = 40_000
 export const USER_DETAILS_PER_HOUR = 1500
-const PRIVATE_COLUMNS = ['broker_phone', 'realtor_check', 'management_company'] as const
+const PRIVATE_COLUMNS = ['broker_phone', 'realtor_check', 'management_company', 'representation_id'] as const
 const SIMILAR_RANK_COLUMNS = 'id, slug, address, city, neighborhood, lat, lng, bedrooms, has_den, property_type, monthly_rent, created_at, status, display_address'
-const SIMILAR_CARD_COLUMNS = `${SIMILAR_RANK_COLUMNS}, unit, bathrooms, sqft, images, thumb_a, thumb_b, source, brokerage, is_test`
+const SIMILAR_CARD_COLUMNS = `${SIMILAR_RANK_COLUMNS}, unit, bathrooms, sqft, images, thumb_a, thumb_b, source, brokerage, is_test, listed_by`
 const SIMILAR_POOL = 500
 const SIMILAR_SHORTLIST = 12
 

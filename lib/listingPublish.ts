@@ -1,5 +1,6 @@
 import { hasUsablePhotos } from './listingVisibility'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { repProblemText } from '@/lib/agentListings/represent'
 import type { DraftListing } from '@/lib/agent/types'
 import { splitAddress, streetKey } from '@/lib/lease/householdMatch'
 import { pickLandlordRow } from '@/lib/billing/subscriptionState'
@@ -74,6 +75,10 @@ type BuildListingRowOpts = {
   photos?: string[]
   // Wizard path: slim field set only — no title/status/published_at/source/photo fields
   slim?: boolean
+  // 代客发布 (2026-12-08): the agent's declaration for a landlord client's home
+  // (lib/agentListings/represent.ts). Absent = the account's own home. The database checks it and
+  // derives who the public is told is renting (listings.listed_by); nothing else here names anyone.
+  representationId?: string | null
 }
 
 // ── Province (2026-10-02) ───────────────────────────────────────────────────
@@ -269,6 +274,7 @@ export function buildListingRow(form: ListingFormInput, opts: BuildListingRowOpt
       images: opts.photos ?? [],
       slug: opts.slug,
       is_active: true,
+      ...(opts.representationId ? { representation_id: opts.representationId } : {}),
     }
   }
   const photos = opts.photos ?? []
@@ -328,6 +334,7 @@ export function buildListingRow(form: ListingFormInput, opts: BuildListingRowOpt
     published_at: new Date().toISOString(),
     images: photos.length ? photos : [],
     photo_count: photos.length || 0,
+    ...(opts.representationId ? { representation_id: opts.representationId } : {}),
   }
 }
 
@@ -500,7 +507,9 @@ export async function updateListing(client: SupabaseClient, id: string, patch: R
   let q = client.from('listings').update(patch).eq('id', id)
   if (opts.expectedUpdatedAt) q = q.eq('updated_at', opts.expectedUpdatedAt)
   const { data, error } = await q.select('slug, is_active, verification_status, source, status, updated_at')
-  if (error) return { error: error.message, stale: false, row: null }
+  // 代客发布: putting a client's home back on the market re-checks the registration and the agreement in the
+  // database; its refusal is a code (agreement_expired …) — said in words.
+  if (error) return { error: repProblemText(error.message, !!opts.zh) ?? error.message, stale: false, row: null }
   if (!data || data.length === 0) {
     // Tell "changed since" apart from "not yours / gone".
     const { data: still } = await client.from('listings').select('id').eq('id', id).maybeSingle()

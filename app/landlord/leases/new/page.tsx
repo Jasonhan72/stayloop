@@ -11,6 +11,7 @@
 // 法规，不要用安省的法规和说法」) gets no drafting form — that province's lease-form
 // rules from lib/provinces and the import path instead (ProvinceLeaseCard).
 import { useState, useEffect, Suspense } from 'react'
+import { loadRepresentationsOf } from '@/lib/agentListings/represent'
 import { useOnChange } from '@/lib/ui/useOnChange'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -205,6 +206,28 @@ function NewLeasePageInner() {
   // source (application / draft / lease record) has been read its province is unknown, so no
   // form is shown before then (an Ontario form must never flash for a Québec home).
   const [outside, setOutside] = useState<ProvinceGate | null>(null)
+  // 代客发布 (2026-12-08): the lease is for a home the agent listed for a landlord client. It is then a
+  // draft only (the database refuses to send or sign it), and the landlord named on it is the client.
+  const [repClient, setRepClient] = useState<string | null>(null)
+  useEffect(() => {
+    if (!listingId) { setRepClient(null); return }
+    let cancelled = false
+    void (async () => {
+      const { data } = await supabase.from('listings').select('representation_id').eq('id', listingId).maybeSingle<{ representation_id: string | null }>()
+      const repId = data?.representation_id ?? null
+      if (!repId) { if (!cancelled) setRepClient(null); return }
+      const reps = await loadRepresentationsOf(supabase, [repId])
+      if (cancelled) return
+      const name = reps.get(repId)?.client_name ?? ''
+      setRepClient(name)
+      // The landlord on the lease is the client, never the agent: offered only where nothing is typed yet.
+      if (name) {
+        setT((prev) => (prev.landlord_legal_name.trim() ? prev : { ...prev, landlord_legal_name: name }))
+        setTt((prev) => (prev.landlord_legal_name.trim() ? prev : { ...prev, landlord_legal_name: name }))
+      }
+    })()
+    return () => { cancelled = true }
+  }, [listingId])
   const sourceKey = [applicationParam, editParam, fromLeaseParam].map((p) => (p && UUID_RE.test(p) ? p : '')).join('|')
   const [resolvedKey, setResolvedKey] = useState<string | null>(null)
   const resolving = sourceKey !== '||' && resolvedKey !== sourceKey
@@ -592,7 +615,16 @@ function NewLeasePageInner() {
                 : (zh ? '起草安省标准租约' : 'Draft an Ontario Standard Lease')}
             </h1>
             <p className="mt-1 text-[13px] text-body-2">
-              {formType === 'trreb'
+              {repClient !== null
+                // A represented home: nothing is sent for signing from here.
+                ? (formType === 'trreb'
+                    ? (zh
+                        ? 'Stayloop 自有格式：记录签标准租约前双方议定的要点（租金、租期、押金、包含的服务、附加条款），不代替安省标准租约。保存的是草稿，打印或存成 PDF 后交给房东和租客。'
+                        : 'Stayloop’s own format: records the points agreed before the standard lease is signed (rent, term, deposit, included services, additional terms); it does not replace the Ontario standard lease. What you save is a draft — print it or save a PDF for the landlord and the tenant.')
+                    : (zh
+                        ? '按安省法定标准租约（2229E）结构填写。保存的是草稿，打印或存成 PDF 后交给房东和租客签。'
+                        : 'Follows the mandatory Ontario Standard Form of Lease (2229E). What you save is a draft — print it or save a PDF for the landlord and the tenant to sign.'))
+                : formType === 'trreb'
                 ? (zh
                     ? 'Stayloop 自有格式：记录签标准租约前双方议定的要点（租金、租期、押金、包含的服务、附加条款），不代替安省标准租约。保存后可发送给租客在线签署，签完双方可随时下载 PDF 备份。'
                     : 'Stayloop’s own format: records the points agreed before the standard lease is signed (rent, term, deposit, included services, additional terms); it does not replace the Ontario standard lease. Save, send to your tenant for online signing, then both parties can download PDF backups anytime.')
@@ -608,6 +640,15 @@ function NewLeasePageInner() {
             {preview ? (zh ? '← 继续编辑' : '← Keep editing') : (zh ? '预览文档' : 'Preview document')}
           </button>
         </div>
+
+        {repClient !== null && (
+          <div className="mt-4 rounded-lg border border-agent/30 bg-white px-4 py-3 text-[12.5px] leading-relaxed text-body" data-testid="lease-represented-note">
+            <span className="font-semibold">{zh ? `替房东客户${repClient ? ` ${repClient} ` : ''}起草 · 只是草稿。` : `Drafting for your landlord client${repClient ? ` ${repClient}` : ''} · a draft only.`}</span>{' '}
+            {zh
+              ? '这套房是你代客发布的：保存后这份租约不会从 Stayloop 发给租客签署，你也不能代房东签字。「房东法定名称」填房东本人的（不是你或经纪公司的），起草好以后打印或存成 PDF，交给房东和租客签。'
+              : 'You listed this home for a client: once saved, this lease is not sent to the tenant from Stayloop, and you cannot sign for the landlord. “Landlord legal name” is the landlord’s own (not yours or the brokerage’s); when the draft is ready, print it or save it as a PDF for the landlord and the tenant to sign.'}
+          </div>
+        )}
 
         {prefillNote && (
           <div
@@ -683,7 +724,7 @@ function NewLeasePageInner() {
                   <Input label={zh ? '房东法定名称' : 'Landlord legal name'} value={t.landlord_legal_name} onChange={(v) => patch({ landlord_legal_name: v })} required placeholder="e.g. 1000123 Ontario Inc. / Jason Han" />
                   <Input label={zh ? '租客姓名' : 'Tenant name'} value={t.tenant_names[0] || ''} onChange={(v) => patch({ tenant_names: [v, ...(t.tenant_names.slice(1))] })} required placeholder="e.g. Aanchal Bajaj" />
                   <Input label={zh ? '第二位租客（可选）' : 'Second tenant (optional)'} value={t.tenant_names[1] || ''} onChange={(v) => patch({ tenant_names: [t.tenant_names[0] || '', v] })} placeholder="e.g. Karaan Mehrottra" />
-                  <Input label={zh ? '租客邮箱（发送签署邀请）' : 'Tenant email (signing invitation)'} value={tenantEmail} onChange={setTenantEmail} type="email" placeholder="tenant@email.com" />
+                  <Input label={repClient !== null ? (zh ? '租客邮箱（可选）' : 'Tenant email (optional)') : zh ? '租客邮箱（发送签署邀请）' : 'Tenant email (signing invitation)'} value={tenantEmail} onChange={setTenantEmail} type="email" placeholder="tenant@email.com" />
                 </SectionCard>
 
                 <SectionCard title={zh ? '2 · 租赁单元' : '2 · Rental unit'}>
@@ -792,7 +833,7 @@ function NewLeasePageInner() {
                   <Input label={zh ? '房东法定名称' : 'Landlord legal name'} value={tt.landlord_legal_name} onChange={(v) => patchT({ landlord_legal_name: v })} required placeholder="e.g. 1000123 Ontario Inc. / Jason Han" />
                   <Input label={zh ? '租客姓名' : 'Tenant name'} value={tt.tenant_names[0] || ''} onChange={(v) => patchT({ tenant_names: [v, ...(tt.tenant_names.slice(1))] })} required placeholder="e.g. Aanchal Bajaj" />
                   <Input label={zh ? '第二位租客（可选）' : 'Second tenant (optional)'} value={tt.tenant_names[1] || ''} onChange={(v) => patchT({ tenant_names: [tt.tenant_names[0] || '', v] })} placeholder="e.g. Karaan Mehrottra" />
-                  <Input label={zh ? '租客邮箱（发送签署邀请）' : 'Tenant email (signing invitation)'} value={tenantEmail} onChange={setTenantEmail} type="email" placeholder="tenant@email.com" />
+                  <Input label={repClient !== null ? (zh ? '租客邮箱（可选）' : 'Tenant email (optional)') : zh ? '租客邮箱（发送签署邀请）' : 'Tenant email (signing invitation)'} value={tenantEmail} onChange={setTenantEmail} type="email" placeholder="tenant@email.com" />
                 </SectionCard>
 
                 <SectionCard title={zh ? '2 · 租赁物业' : '2 · Premises'}>
@@ -886,7 +927,7 @@ function NewLeasePageInner() {
 
             <div className="flex gap-2">
               <button onClick={save} disabled={saving || !!editBlocked || (!!priorLease && !replaceOk && !editId)} className="sl-btn-primary !px-6 !py-[12px] !text-[14px] disabled:opacity-40">
-                {saving ? (zh ? '保存中…' : 'Saving…') : editId ? (zh ? '保存草稿修改' : 'Save draft changes') : (zh ? '保存草稿 → 下一步发送签署' : 'Save draft → next: send for signing')}
+                {saving ? (zh ? '保存中…' : 'Saving…') : editId ? (zh ? '保存草稿修改' : 'Save draft changes') : repClient !== null ? (zh ? '保存草稿' : 'Save draft') : (zh ? '保存草稿 → 下一步发送签署' : 'Save draft → next: send for signing')}
               </button>
             </div>
           </div>

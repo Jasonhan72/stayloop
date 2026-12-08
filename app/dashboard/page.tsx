@@ -20,6 +20,7 @@ import { supabase } from '@/lib/supabase'
 import { useLandlord } from '@/lib/useLandlord'
 import { useT } from '@/lib/i18n'
 import { Application, Listing, Plan } from '@/types'
+import { loadRepresentationsOf, repProblemText } from '@/lib/agentListings/represent'
 
 export default function Dashboard() {
   const { lang } = useT()
@@ -27,6 +28,8 @@ export default function Dashboard() {
   const { landlord, loading: authLoading } = useLandlord()
   const [applications, setApplications] = useState<Application[]>([])
   const [listings, setListings] = useState<Listing[]>([])
+  // 代客发布 (2026-12-08): which of these homes the agent listed for a landlord client, and whose.
+  const [reps, setReps] = useState<Map<string, { client_name: string; agreement_expires_at: string; client_id: string }>>(new Map())
   // MLS® hand-offs + the manual share line (V0.8 第二项 · 第 3 / 4 步, 2026-10-22).
   const [handoffs, setHandoffs] = useState<HandoffItem[]>([])
   // Hand-posted ads recorded from the share pack (回流闭环 2026-10-26): one read for every listing on the page.
@@ -98,6 +101,11 @@ export default function Dashboard() {
     void loadHandoffs()
     if (appsRes.data) setApplications(appsRes.data as Application[])
     if (listingsRes.data) setListings(listingsRes.data as Listing[])
+    {
+      const repIds = ((listingsRes.data ?? []) as Listing[]).map((l) => l.representation_id).filter((x): x is string => !!x)
+      if (repIds.length) void loadRepresentationsOf(supabase, repIds).then(setReps)
+      else setReps(new Map())
+    }
     if (archivedRes.data) setArchivedListings(archivedRes.data as unknown as Listing[])
     const planRow = pickLandlordRow((planRes.data ?? []) as { id: string; auth_id: string | null; plan: string | null; stripe_customer_id: string | null; pro_trial_until: string | null }[], landlord.authId)
     if (planRow?.plan) setPlan(planRow.plan as Plan)
@@ -252,7 +260,8 @@ export default function Dashboard() {
     const patch = next ? { is_active: true, published_at: new Date().toISOString() } : { is_active: false }
     setNotice(null)
     const { error } = await supabase.from('listings').update(patch).eq('id', id)
-    if (error) { fail(next ? '上架失败' : '下架失败', next ? 'Could not put the listing on the market' : 'Could not take the listing off the market', error.message); return }
+    // 代客发布: relisting a client's home re-checks the registration and the agreement in the database — say which one in words.
+    if (error) { fail(next ? '上架失败' : '下架失败', next ? 'Could not put the listing on the market' : 'Could not take the listing off the market', repProblemText(error.message, zh) ?? error.message); return }
     setListings((prev) => prev.map((l) => l.id === id ? { ...l, ...patch } : l))
     if (!next) void loadHandoffs()
   }
@@ -485,7 +494,12 @@ export default function Dashboard() {
                         <div className="truncate text-[13px] font-semibold">{l.address}{l.unit ? ` · ${l.unit}` : ''}</div>
                         <div className="truncate text-[11.5px] text-body-3">{[l.neighborhood, l.city].filter(Boolean).join(' · ') || 'Toronto'}</div>
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <MlsHandoff zh={lang === 'zh'} compact listing={{ id: l.id, address: l.address, unit: l.unit }} item={latestMls(handoffs, l.id) as HandoffItem | null} onChanged={loadHandoffs} />
+                          {l.representation_id && (
+                            <span data-testid="listing-represented-tag" className="whitespace-nowrap rounded-full bg-agent/10 px-2.5 py-[3px] text-[12px] font-semibold text-agent">
+                              {lang === 'zh' ? `代客${reps.get(l.representation_id)?.client_name ? ` · ${reps.get(l.representation_id)!.client_name}` : ''}` : `For a client${reps.get(l.representation_id)?.client_name ? ` · ${reps.get(l.representation_id)!.client_name}` : ''}`}
+                            </span>
+                          )}
+                          {!l.representation_id && <MlsHandoff zh={lang === 'zh'} compact listing={{ id: l.id, address: l.address, unit: l.unit }} item={latestMls(handoffs, l.id) as HandoffItem | null} onChanged={loadHandoffs} />}
                           <button type="button" data-testid="share-post-open" onClick={() => setSharing(l)} className="whitespace-nowrap rounded-full border border-line-divider px-2.5 py-[3px] text-[12px] font-semibold text-body-2 hover:border-brand hover:text-brand">
                             {lang === 'zh' ? '分享包 · 照片' : 'Share pack · photos'}
                           </button>
@@ -587,7 +601,12 @@ export default function Dashboard() {
 
                       {/* MLS® hand-off + share elsewhere */}
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line-divider px-4 py-2.5">
-                        <MlsHandoff zh={lang === 'zh'} compact listing={{ id: l.id, address: l.address, unit: l.unit }} item={latestMls(handoffs, l.id) as HandoffItem | null} onChanged={loadHandoffs} />
+                        {l.representation_id && (
+                            <span data-testid="listing-represented-tag" className="whitespace-nowrap rounded-full bg-agent/10 px-2.5 py-[3px] text-[12px] font-semibold text-agent">
+                              {lang === 'zh' ? `代客${reps.get(l.representation_id)?.client_name ? ` · ${reps.get(l.representation_id)!.client_name}` : ''}` : `For a client${reps.get(l.representation_id)?.client_name ? ` · ${reps.get(l.representation_id)!.client_name}` : ''}`}
+                            </span>
+                          )}
+                          {!l.representation_id && <MlsHandoff zh={lang === 'zh'} compact listing={{ id: l.id, address: l.address, unit: l.unit }} item={latestMls(handoffs, l.id) as HandoffItem | null} onChanged={loadHandoffs} />}
                         <button type="button" data-testid="share-post-open" onClick={() => setSharing(l)} className="whitespace-nowrap rounded-full border border-line-divider px-2.5 py-[3px] text-[12px] font-semibold text-body-2 hover:border-brand hover:text-brand">
                           {lang === 'zh' ? '分享包 · 照片' : 'Share pack · photos'}
                         </button>

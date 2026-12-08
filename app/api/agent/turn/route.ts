@@ -581,9 +581,12 @@ export async function POST(req: Request) {
   // The speaking style and persona the person set on their assistant (assistant_profiles, RLS self).
   let vibe: string | null = null
   let persona: string | null = null
+  // 代客发布 (2026-12-08): is it open for this account? Asked with the person's own session (rpc
+  // agent_listings_open), only on an agent's signed-in turn; decides which publish rule the model hears.
+  let agentListings = false
   if (!anonymous && sbAuth && turnUserId) {
     try {
-      const [ctx, modelRow, profileRow, foldedRes] = await Promise.all([
+      const [ctx, modelRow, profileRow, foldedRes, repOpen] = await Promise.all([
         buildUserContextDetailed(sbAuth, role, turnUserId),
         sbAuth
           .from('user_memories')
@@ -594,8 +597,10 @@ export async function POST(req: Request) {
           .maybeSingle(),
         sbAuth.from('assistant_profiles').select('vibe, persona').maybeSingle(),
         buildFoldedSources(sbAuth, role, turnUserId).catch(() => ({ text: '', items: [] as FoldedSource[] })),
+        role === 'agent' ? Promise.resolve(sbAuth.rpc('agent_listings_open')).then((r) => r.data === true, () => false) : Promise.resolve(false),
       ])
       folded = foldedRes
+      agentListings = repOpen
       userModelRow = (modelRow?.data as UserModelRow | null) ?? null
       const prof = profileRow?.data as { vibe?: string | null; persona?: string | null } | null
       vibe = sanitizeVibe(prof?.vibe)
@@ -629,7 +634,7 @@ export async function POST(req: Request) {
   // `let`: the PDF attachments are read inside runTurn (behind the heartbeat); a lease from
   // another province appends that province's fact block before the model is called.
   let system =
-    buildSystemPrompt(role, agentName, memories, workflow, typeof body.stageLabel === 'string' ? body.stageLabel.slice(0, 80) : undefined, uiLang, vibe, persona, { message, leaseDocuments: docs.length > 0 }) +
+    buildSystemPrompt(role, agentName, memories, workflow, typeof body.stageLabel === 'string' ? body.stageLabel.slice(0, 80) : undefined, uiLang, vibe, persona, { message, leaseDocuments: docs.length > 0, agentListings }) +
     renewalAddendum +
     (landlordRenewalCtx ? landlordRenewalFacts() : '') +
     landlordAddendum +

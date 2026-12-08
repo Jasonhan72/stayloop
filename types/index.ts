@@ -41,6 +41,10 @@ export interface Listing {
   has_den?: boolean | null
   available_date?: string | null
   photo_count?: number | null
+  /** 代客发布: the agent's declaration behind a listing published for a landlord client (null on a landlord's own) */
+  representation_id?: string | null
+  /** 代客发布: who the public is told lists it — written by the database from the RECO registration */
+  listed_by?: unknown
 }
 
 export type FileKind =

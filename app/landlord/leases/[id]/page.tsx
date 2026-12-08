@@ -15,6 +15,7 @@ import { supabase } from '@/lib/supabase'
 import { getSupabaseBrowser } from '@/lib/supabase'
 import { useAIName } from '@/lib/aiName'
 import { useT, type Lang } from '@/lib/i18n'
+import { loadRepresentationsOf } from '@/lib/agentListings/represent'
 import { leaseActionErrorText, leaseErrorNeedsReload, leaseHasTerms, leaseIsEditableDraft, leaseIsRecordOnly, leaseIsSendable, leaseIsSignable, leaseIsWithdrawable, leaseTermsRenderable } from '@/lib/lease/leaseState'
 import { provinceName } from '@/lib/listingDisplay'
 import { leaseProvince, unitTermsOf } from '@/lib/provinces/lease'
@@ -39,6 +40,8 @@ type DbLease = {
   pdf_path: string | null
   application_id: string | null
   listing_id: string | null
+  /** 代客发布: set by the database when the lease is for a listing the agent published for a landlord client */
+  representation_id: string | null
 }
 
 function RealLeaseDetail({ id }: { id: string }) {
@@ -59,11 +62,13 @@ function RealLeaseDetail({ id }: { id: string }) {
   // The province of the home (2026-10-02 · 「外省的要查外省的法规，不要用安省的法规和说法」): an imported
   // or quick-entered record for a home outside Ontario is not offered Ontario's standard lease.
   const [province, setProvince] = useState<ProvinceCode>('ON')
+  // 代客发布 (2026-12-08): the landlord client's name when this lease is for a home the agent listed for them; null otherwise.
+  const [repClient, setRepClient] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const { data, error } = await supabase
       .from('lease_documents')
-      .select('id, form_type, status, terms, tenant_name, tenant_email, unit_label, sent_at, landlord_signature, tenant_signature, signed_at, pdf_path, application_id, listing_id')
+      .select('id, form_type, status, terms, tenant_name, tenant_email, unit_label, sent_at, landlord_signature, tenant_signature, signed_at, pdf_path, application_id, listing_id, representation_id')
       .eq('id', id)
       .maybeSingle<DbLease>()
     if (error || !data) { setLease('missing'); return }
@@ -77,6 +82,11 @@ function RealLeaseDetail({ id }: { id: string }) {
     // One definition of a lease's province (lib/provinces/lease): the planner, the executor and the rail use the same chain.
     setProvince(leaseProvince({ listing: (lst as ProvinceRow | null) ?? null, household: home, unit: unitTermsOf(data.terms), unit_label: data.unit_label }))
     setHouseholdId(home?.id ?? null)
+    // 代客发布: whose home this is, for the banner (the agent's own declaration; RLS: own rows).
+    if (data.representation_id) {
+      const reps = await loadRepresentationsOf(supabase, [data.representation_id])
+      setRepClient(reps.get(data.representation_id)?.client_name ?? '')
+    } else setRepClient(null)
     setLease(data)
   }, [id])
   useEffect(() => { void load() }, [load])
@@ -195,8 +205,11 @@ function RealLeaseDetail({ id }: { id: string }) {
   const incompleteTerms = leaseHasTerms(l.terms) && !hasTerms
   // What this row allows (lib/lease/leaseState): imported and quick-entered records have no
   // document to send or sign — they get their file and a "draft a standard lease" action instead.
-  const sendable = leaseIsSendable(l) && hasTerms
-  const signable = leaseIsSignable(l) && hasTerms
+  // 代客发布: a lease for a landlord client's home is a draft only — never sent or signed from the agent's
+  // account (the routes and the database refuse as well). The agent prints it for the landlord.
+  const represented = !!l.representation_id
+  const sendable = leaseIsSendable(l) && hasTerms && !represented
+  const signable = leaseIsSignable(l) && hasTerms && !represented
   const editableDraft = leaseIsEditableDraft(l)
   const withdrawable = leaseIsWithdrawable(l)
   const recordOnly = leaseIsRecordOnly(l) || !hasTerms
@@ -232,7 +245,7 @@ function RealLeaseDetail({ id }: { id: string }) {
                   onClick={() => window.print()}
                   className="rounded-[10px] border border-line-strong bg-white px-4 py-[10px] text-[13px] font-semibold text-body transition hover:border-brand hover:text-brand"
                 >
-                  {zh ? '下载 PDF 备份' : 'Download PDF backup'}
+                  {represented ? (zh ? '打印 / 存成 PDF（草稿）' : 'Print / save as PDF (draft)') : zh ? '下载 PDF 备份' : 'Download PDF backup'}
                 </button>
               )}
               {editableDraft && (
@@ -262,6 +275,17 @@ function RealLeaseDetail({ id }: { id: string }) {
               )}
             </div>
           </div>
+
+          {represented && (
+            <div className="mt-4 rounded-lg border border-agent/30 bg-white px-4 py-3 text-[13px] leading-relaxed text-body" data-testid="lease-represented">
+              <div className="font-semibold">{zh ? `替房东客户${repClient ? ` ${repClient} ` : ''}起草的租约 · 只是草稿` : `Drafted for your landlord client${repClient ? ` ${repClient}` : ''} · a draft only`}</div>
+              <p className="mt-1 text-[12.5px] text-body-2">
+                {zh
+                  ? '这套房是你代客发布的。Stayloop 不会把这份租约发给租客签署，你也不能代房东签字：把草稿打印或存成 PDF，交给房东本人和租客签。签好以后，房东如果想在 Stayloop 上管这份租约，可以用自己的账号在「导入已签租约」里把它放进来。'
+                  : 'You listed this home for a client. Stayloop does not send this lease to the tenant for signing, and you cannot sign for the landlord: print the draft or save it as a PDF for the landlord and the tenant to sign. Once it is signed, a landlord who wants to manage the tenancy on Stayloop can bring it in from their own account under “Import a signed lease”.'}
+              </p>
+            </div>
+          )}
 
           {recordOnly && (
             <div className="mt-4 rounded-lg border border-line-strong bg-white px-4 py-3 text-[13px] text-body" data-testid="lease-record-only">

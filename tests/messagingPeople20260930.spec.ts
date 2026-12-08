@@ -179,7 +179,9 @@ describe('review 2026-09-30 (21 confirmed findings)', () => {
     expect(cleanDisplayName('Mia Chen')).toBe('Mia Chen')
   })
   it('notifications always carry the role; receipts and relayed messages name people by the sanitised name', () => {
-    expect(read('app/api/threads/notify/route.ts')).toContain('senderLabel: base ? `${base}（${role.split(\' / \')[0]}） / ${base} (${role.split(\' / \').pop()})` : role')
+    expect(read('app/api/threads/notify/route.ts')).toContain(': base ? `${base}（${role.split(\' / \')[0]}） / ${base} (${role.split(\' / \').pop()})` : role')
+    // 代客发布 2026-12-08: on a represented listing the landlord side is named from the registration, never from the self-chosen name
+    expect(read('app/api/threads/notify/route.ts')).toContain('senderLabel: lb ? `${lb.name}（挂牌经纪 · ${lb.brokerage}）')
     expect(read('app/api/work-orders/[id]/receipt/route.ts')).not.toContain('ll?.user?.email')
     expect(server).toContain("await admin.rpc('person_names', { p_users: [userId] })")
   })

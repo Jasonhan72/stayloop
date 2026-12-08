@@ -4,18 +4,19 @@
 // corrections channel. Since 2026-10-13 the only source is landlords who
 // publish directly on Stayloop: PropTx refused an IDX/VOW feed and Realtor.ca
 // is no longer read (lib/listings/externalSources.ts), so there is no MLS
-// attribution line and no sponsoring member to name.
+// attribution line and no sponsoring member to name. 2026-12-08: a registered agent may publish a
+// landlord client's home (代客发布), so the publisher is the landlord or that agent — the page names which.
 export const CORRECTIONS_EMAIL = 'hello@stayloop.ai'
 
 export function dataNoticeText(zh: boolean): { reliability: string; sources: string; copyright: string; corrections: string } {
   const year = new Date().getFullYear()
   return {
     reliability: zh
-      ? '房源信息被认为可靠，但不保证准确；请在决定前向房东核实。'
-      : 'Listing information is deemed reliable but is not guaranteed accurate. Verify with the landlord before you decide.',
+      ? '房源信息被认为可靠，但不保证准确；请在决定前向发布方核实。'
+      : 'Listing information is deemed reliable but is not guaranteed accurate. Verify with whoever published the listing before you decide.',
     sources: zh
-      ? '来源：房东在 Stayloop 直接发布的房源，每套都经平台核验后上线并标明发布方。'
-      : 'Sources: listings published directly by landlords on Stayloop; each one goes live after platform verification and shows who published it.',
+      ? '来源：房东，或代表房东的持牌经纪，在 Stayloop 直接发布的房源，每套都经平台核验后上线并标明发布方。'
+      : 'Sources: listings published directly on Stayloop by landlords, or by registered agents acting for them; each one goes live after platform verification and shows who published it.',
     copyright: zh
       ? `© ${year} 房源信息、照片的版权属于发布房源的房东与挂牌方；Stayloop 自有内容 © ${year} Stayloop。`
       : `© ${year} Listing information and photos are copyright of the landlords and listing parties who publish them; Stayloop’s own content © ${year} Stayloop.`,

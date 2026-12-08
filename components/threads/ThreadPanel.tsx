@@ -30,7 +30,7 @@ async function jwt(): Promise<string | null> {
   return data.session?.access_token ?? null
 }
 
-export default function ThreadPanel({ kind, refId, viewer, zh, compact = false, title, allowAttachments = true, participants, fill = false, hideHeader = false, onMessages, onSelectMessage, selectedId, people, focusComposer = false }: {
+export default function ThreadPanel({ kind, refId, viewer, zh, compact = false, title, allowAttachments = true, participants, fill = false, hideHeader = false, onMessages, onSelectMessage, selectedId, people, focusComposer = false, landlordIsAgent = false }: {
   kind: ThreadKind
   refId: string
   viewer: ThreadViewer
@@ -50,6 +50,8 @@ export default function ThreadPanel({ kind, refId, viewer, zh, compact = false, 
   selectedId?: number | null
   /** 找得到人: who is in the thread (names by user_id, for bubbles whose sender_label predates the name snapshot). */
   people?: Person[] | null
+  /** 代客发布: the page knows the landlord side of this conversation is a listing agent acting for the landlord */
+  landlordIsAgent?: boolean
   /** Opened from a 「发消息」 button: focus the composer and pick up a stashed draft. */
   focusComposer?: boolean
 }) {
@@ -84,6 +86,15 @@ export default function ThreadPanel({ kind, refId, viewer, zh, compact = false, 
     const p = people?.find((x) => x.user_id && x.user_id === m.sender_id)
     return p?.name ?? null
   }, [people])
+  // 代客发布 (2026-12-08): on a listing an agent published for a landlord client the landlord side of the
+  // conversation is the listing agent. The stored sender_kind stays 'landlord' (the side party_for() puts
+  // them on); what a reader is shown follows people_for (role 'agent') or what the page itself knows.
+  const shownKind = useCallback((m: ThreadMessage): string => {
+    if (m.sender_kind !== 'landlord') return m.sender_kind
+    if (landlordIsAgent) return 'agent'
+    const p = people?.find((x) => x.user_id && x.user_id === m.sender_id)
+    return p?.role === 'agent' ? 'agent' : m.sender_kind
+  }, [people, landlordIsAgent])
   useEffect(() => {
     if (!focusComposer) return
     const d = takeDraft(kind, refId)
@@ -309,7 +320,8 @@ export default function ThreadPanel({ kind, refId, viewer, zh, compact = false, 
             {visible === 0 && <p className="py-6 text-center text-[12.5px] text-body-3">{zh ? '还没有消息。这里的每一条都带服务器时间与发送身份，只能追加、不能改。' : 'No messages yet. Every line here carries server time and the sender’s hat; the record is append-only.'}</p>}
             {view.map((m, i) => {
               const isMine = !!me && m.sender_id === me
-              const party = PARTY_LABEL[m.sender_kind] ?? PARTY_LABEL.system
+              const kindShown = shownKind(m)
+              const party = PARTY_LABEL[kindShown as keyof typeof PARTY_LABEL] ?? PARTY_LABEL[m.sender_kind] ?? PARTY_LABEL.system
               const sys = m.kind === 'system'
               const formal = m.kind === 'formal_copy'
               const prev = i > 0 ? view[i - 1] : null
@@ -320,7 +332,7 @@ export default function ThreadPanel({ kind, refId, viewer, zh, compact = false, 
               const breakBefore = !prev || dayOf(prev.created_at) !== dayOf(m.created_at) || Date.parse(m.created_at) - Date.parse(prev.created_at) > 3_600_000
               const sameRunAsPrev = !!prev && !breakBefore && prev.kind !== 'system' && prev.sender_id === m.sender_id && prev.sender_kind === m.sender_kind
               const lastOfRun = !next || next.kind === 'system' || next.sender_id !== m.sender_id || next.sender_kind !== m.sender_kind || dayOf(next.created_at) !== dayOf(m.created_at) || Date.parse(next.created_at) - Date.parse(m.created_at) > 3_600_000
-              const senderText = formal && m.sender_label ? m.sender_label : isMine ? (zh ? '你' : 'You') : nameOf(m) ? (m.sender_kind === 'admin' || nameOf(m) === roleLabel(m.sender_kind, zh) ? nameOf(m) : `${nameOf(m)} · ${roleLabel(m.sender_kind === 'external' ? 'external' : m.sender_kind, zh)}`) : (zh ? party.zh : party.en)
+              const senderText = formal && m.sender_label ? m.sender_label : isMine ? (zh ? '你' : 'You') : nameOf(m) ? (m.sender_kind === 'admin' || nameOf(m) === roleLabel(m.sender_kind, zh) ? nameOf(m) : `${nameOf(m)} · ${roleLabel(kindShown, zh)}`) : (zh ? party.zh : party.en)
               const actingText = m.acting_role && m.acting_role !== m.sender_kind ? ` · ${zh ? (PARTY_LABEL[m.acting_role as keyof typeof PARTY_LABEL]?.zh ?? m.acting_role) : (PARTY_LABEL[m.acting_role as keyof typeof PARTY_LABEL]?.en ?? m.acting_role)}` : ''
               const stamp = breakBefore ? <div key={`t${m.id}`} className="my-3 text-center text-[11px] text-body-3" data-testid="thread-timestamp">{stampOf(m.created_at, zh)}</div> : null
               if (sys) return (

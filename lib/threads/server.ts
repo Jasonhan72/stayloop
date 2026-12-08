@@ -18,6 +18,7 @@ import { REPLY_MARKER, bareAddress, newReplyToken, replyAddress, stripQuotedRepl
 import { ensureMatter, matterKindOfThread } from '@/lib/matters/server'
 import { stripNul } from '@/lib/screening/jsonSafe'
 import { autoReplySignal } from '@/lib/threads/autoReply'
+import { parseListedBy, type ListedBy } from '@/lib/listings/listedBy'
 
 type Admin = SupabaseClient
 const SITE = () => (process.env.NEXT_PUBLIC_SITE_URL || 'https://www.stayloop.ai').replace(/\/$/, '')
@@ -108,7 +109,21 @@ export async function noteOnWorkOrder(admin: Admin, wo: { id: string; household_
 }
 
 /** pending = invited, not joined: relayed notice only (no reply address), link to accept the invitation. */
-export type Party = { userId: string | null; email: string | null; kind: SenderKind; label: string | null; pending?: boolean; inviteToken?: string | null }
+export type Party = { userId: string | null; email: string | null; kind: SenderKind; label: string | null; pending?: boolean; inviteToken?: string | null;
+  /** 代客发布: the words for this party's role when `kind` alone would mislead — the landlord side of a represented listing is the listing agent. */
+  roleAs?: { zh: string; en: string } }
+
+/**
+ * 代客发布 (2026-12-08): the landlord side of a conversation about a listing an agent published for a
+ * landlord client. `kind` stays 'landlord' — that is the side party_for() puts them on, and reply
+ * tokens depend on it — but nobody is told 「房东」: the other side sees the agent's registered name
+ * with the brokerage.
+ */
+function listerParty(userId: string, listedBy: unknown): Party {
+  const lb = parseListedBy(listedBy)
+  if (!lb) return { userId, email: null, kind: 'landlord', label: 'landlord' }
+  return { userId, email: null, kind: 'landlord', label: lb.name, roleAs: { zh: `挂牌经纪 · ${lb.brokerage}`, en: `Listing agent · ${lb.brokerage}` } }
+}
 
 async function landlordOfListing(admin: Admin, landlordId: string | null | undefined): Promise<string | null> {
   if (!landlordId) return null
@@ -162,21 +177,21 @@ async function threadPartiesRaw(admin: Admin, t: ThreadRow): Promise<Party[]> {
     return out
   }
   if (t.kind === 'application') {
-    const { data: a } = await admin.from('applications').select('email, first_name, last_name, listing:listings(landlord_id)').eq('id', t.ref_id).maybeSingle()
+    const { data: a } = await admin.from('applications').select('email, first_name, last_name, listing:listings(landlord_id, listed_by)').eq('id', t.ref_id).maybeSingle()
     if (!a) return out
-    const app = a as { email: string | null; first_name: string | null; last_name: string | null; listing: { landlord_id: string } | { landlord_id: string }[] | null }
+    const app = a as { email: string | null; first_name: string | null; last_name: string | null; listing: { landlord_id: string; listed_by?: unknown } | { landlord_id: string; listed_by?: unknown }[] | null }
     const listing = Array.isArray(app.listing) ? app.listing[0] : app.listing
     const ll = await landlordOfListing(admin, listing?.landlord_id)
-    if (ll) out.push({ userId: ll, email: null, kind: 'landlord', label: 'landlord' })
+    if (ll) out.push(listerParty(ll, listing?.listed_by))
     if (app.email) out.push({ userId: null, email: app.email, kind: 'tenant', label: [app.first_name, app.last_name].filter(Boolean).join(' ') || 'Applicant' })
     return out
   }
   if (t.kind === 'listing_inquiry') {
     if (t.subject_user) out.push({ userId: t.subject_user, email: null, kind: 'tenant', label: 'tenant' })
     if (t.listing_id) {
-      const { data: l } = await admin.from('listings').select('landlord_id').eq('id', t.listing_id).maybeSingle()
+      const { data: l } = await admin.from('listings').select('landlord_id, listed_by').eq('id', t.listing_id).maybeSingle()
       const ll = await landlordOfListing(admin, (l as { landlord_id: string | null } | null)?.landlord_id)
-      if (ll) out.push({ userId: ll, email: null, kind: 'landlord', label: 'landlord' })
+      if (ll) out.push(listerParty(ll, (l as { listed_by?: unknown } | null)?.listed_by))
     }
     return out
   }
@@ -211,9 +226,26 @@ async function threadPartiesRaw(admin: Admin, t: ThreadRow): Promise<Party[]> {
   return out
 }
 
+/**
+ * 代客发布: the listing agent behind the landlord side of an application / listing-inquiry conversation,
+ * when the listing is one an agent published for a landlord client. Null for every other conversation.
+ */
+export async function threadListedBy(admin: Admin, t: Pick<ThreadRow, 'kind' | 'ref_id' | 'listing_id'>): Promise<ListedBy | null> {
+  if (t.kind === 'application') {
+    const { data } = await admin.from('applications').select('listing:listings(listed_by)').eq('id', t.ref_id).maybeSingle()
+    const l = (data as { listing: { listed_by?: unknown } | { listed_by?: unknown }[] | null } | null)?.listing
+    return parseListedBy((Array.isArray(l) ? l[0] : l)?.listed_by)
+  }
+  if (t.kind === 'listing_inquiry' && t.listing_id) {
+    const { data } = await admin.from('listings').select('listed_by').eq('id', t.listing_id).maybeSingle()
+    return parseListedBy((data as { listed_by?: unknown } | null)?.listed_by)
+  }
+  return null
+}
+
 /** A party as the other side sees them: role + name when we know one, never an address. */
 export function partyDisplay(p: Party, zh: boolean): string {
-  const role = zh ? PARTY_LABEL[p.kind]?.zh : PARTY_LABEL[p.kind]?.en
+  const role = p.roleAs ? (zh ? p.roleAs.zh : p.roleAs.en) : zh ? PARTY_LABEL[p.kind]?.zh : PARTY_LABEL[p.kind]?.en
   const generic = ['tenant', 'landlord', 'agent', 'provider', 'member', 'property_manager', 'landlord_owner']
   return p.label && !generic.includes(p.label) && !p.label.includes('@') ? `${p.label} · ${role}` : role || p.kind
 }

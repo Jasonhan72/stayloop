@@ -17,10 +17,11 @@
 // and site-wide), and to a page of at most 20.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { hasUsablePhotos, isTestListing, LISTING_VISIBILITY_OR, TEST_LISTING_LABEL } from '@/lib/listingVisibility'
+import { parseListedBy } from '@/lib/listings/listedBy'
 import { LinkToolError, READ_BOUNDARY } from './read'
 
 export const PUBLIC_LISTING_PAGE = { default: 10, max: 20 } as const
-const COLUMNS = 'id,slug,address,unit,city,province,monthly_rent,bedrooms,bathrooms,sqft,neighborhood,pets_allowed,property_type,created_at,images,available_date,has_den,brokerage,display_address,is_test'
+const COLUMNS = 'id,slug,address,unit,city,province,monthly_rent,bedrooms,bathrooms,sqft,neighborhood,pets_allowed,property_type,created_at,images,available_date,has_den,brokerage,display_address,is_test,listed_by'
 const STALE_FEED_MS = 24 * 3600_000
 
 type Obj = Record<string, unknown>
@@ -42,6 +43,9 @@ export function searchTokens(area: unknown): string[] {
 export function listingOut(l: Obj): Obj {
   const shown = l.display_address !== false
   const test = isTestListing({ is_test: l.is_test as boolean | null, address: l.address as string | null })
+  // 代客发布 (2026-12-08): a home a registered agent lists for a landlord client names the agent
+  // and the employing brokerage together — never one without the other — and is not "by its landlord".
+  const lb = parseListedBy(l.listed_by)
   return {
     id: l.id,
     address: shown ? (l.address ?? null) : null,
@@ -53,7 +57,8 @@ export function listingOut(l: Obj): Obj {
     property_type: l.property_type ?? null,
     available_from: l.available_date ?? null,
     pets: l.pets_allowed ?? null,
-    brokerage: l.brokerage ?? null,
+    brokerage: lb ? lb.brokerage : (l.brokerage ?? null),
+    listed_by: lb ? { kind: 'listing_agent', registered_name: lb.name, category: lb.category, brokerage: lb.brokerage } : { kind: 'landlord' },
     listed_at: l.created_at ?? null,
     ...(test ? { test_listing: true, test_listing_label: TEST_LISTING_LABEL } : {}),
     link: l.slug ? `https://www.stayloop.ai/listings/${l.slug}` : 'https://www.stayloop.ai/listings',
@@ -97,7 +102,7 @@ export async function searchPublicListings(admin: SupabaseClient, args: Obj, now
     total: error ? 0 : (count ?? rows.length),
     listings: rows.map(listingOut),
     browse: 'https://www.stayloop.ai/listings',
-    note: 'Homes listed on Stayloop itself, by their landlords — not an MLS feed and not the whole rental market. A listing marked `test_listing` is not a real rental: say so if you mention it. To apply or to ask the landlord a question, the person opens the `link`.',
+    note: 'Homes listed on Stayloop itself — by their landlords, or (where `listed_by.kind` is `listing_agent`) by a registered agent acting for the landlord: when you mention such a home, name the agent together with the brokerage. Not an MLS feed and not the whole rental market. A listing marked `test_listing` is not a real rental: say so if you mention it. To apply or to ask a question, the person opens the `link`.',
     boundary: READ_BOUNDARY,
   }
 }

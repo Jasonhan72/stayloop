@@ -33,6 +33,7 @@ import { ShowingRequestModal, type ShowingKind } from '@/components/ShowingReque
 import { supabase } from '@/lib/supabase'
 import { useT, type Lang } from '@/lib/i18n'
 import { stampForTier } from '@/lib/passportStamps'
+import { listedByCardLine, listedByName, listerWord, parseListedBy } from '@/lib/listings/listedBy'
 import { favKey, useFavorites, type FavListing } from '@/lib/favorites'
 
 /**
@@ -93,6 +94,8 @@ interface DBListing {
   available_date: string | null
   broker_name: string | null
   brokerage: string | null
+  /** 代客发布: who lists it when that is a registered agent acting for the landlord (derived by the database) */
+  listed_by?: unknown
   is_active: boolean
   created_at: string
   images: string[] | null
@@ -461,6 +464,11 @@ export default function ListingDetailPage() {
   // never the raw column. Outside Ontario the page speaks only that province's verified facts.
   const province = listingProvince(listing)
   const brokerName = cleanBrokerName(listing.broker_name)
+  // 代客发布 (2026-12-08): a home a registered agent lists for a landlord client. The applicant is told so
+  // wherever the page says who they are writing to — it is the listing agent, not the landlord.
+  const listedBy = parseListedBy(listing.listed_by)
+  const who = listerWord(listedBy, zh)
+  const Who = listerWord(listedBy, zh, true)
   // Stored free text in the UI language: split / dictionary / cached translation (lib/listingLang.ts).
   const leaseTerm = resolveValue('lease_term', listing.lease_term, lang, tr)
   const utilities = resolveList('utilities_included', listing.utilities_included, lang, tr)
@@ -491,7 +499,14 @@ export default function ListingDetailPage() {
               )}
               {/* Listing brokerage, right under the address and no smaller than the facts below (PropTx Rule 8.26).
                   Inside the title block so that on phones it stays with the address and Share / Save wrap below it. */}
-              {listing.brokerage && (
+              {listedBy && (
+                <div className="mt-1 text-[15px] text-body-2" data-testid="listing-listed-by-line">
+                  {zh ? '经纪挂牌 · ' : 'Listed by '}
+                  <span className="text-ink">{listedByName(listedBy, zh)}</span>{' · '}
+                  <span className="font-semibold text-ink">{listedBy.brokerage}</span>
+                </div>
+              )}
+              {!listedBy && listing.brokerage && (
                 <div className="mt-1 text-[15px] text-body-2" data-testid="listing-brokerage-line">
                   {zh ? '挂牌 · ' : 'Listed by '}
                   <span className="font-semibold text-ink">{listing.brokerage}</span>
@@ -1063,7 +1078,7 @@ export default function ListingDetailPage() {
                   data-testid="listing-continue-thread"
                   className="mt-4 block rounded-[10px] border border-brand/30 bg-brand/5 px-4 py-[10px] text-center text-[13.5px] font-semibold text-brand transition hover:bg-brand/10"
                 >
-                  {zh ? '继续和房东的对话 →' : 'Continue your conversation with the landlord →'}
+                  {zh ? `继续和${who}的对话 →` : `Continue your conversation with ${who} →`}
                 </Link>
               )}
               {listing.source !== 'realtor' ? (
@@ -1100,7 +1115,7 @@ export default function ListingDetailPage() {
                   onClick={() => setIntentKind('question')}
                   className="mt-2 block w-full rounded-[10px] border border-tenant/30 bg-tenant/5 px-4 py-[10px] text-center text-[13.5px] font-semibold text-tenant transition hover:bg-tenant/10"
                 >
-                  {zh ? '向房东提问' : 'Ask the landlord'}
+                  {zh ? `向${who}提问` : `Ask ${who}`}
                 </button>
               ) : province !== 'ON' ? null : (
                 <button
@@ -1117,8 +1132,8 @@ export default function ListingDetailPage() {
                       : 'The landlord replies in this conversation under Messages; neither side sees the other’s personal email. Stayloop takes no part in the trade and charges nothing.')
                   : listing.source !== 'realtor'
                   ? (zh
-                      ? <>房东会在「消息」里的这段对话回复你；双方都看不到对方的私人邮箱。也可以<button type="button" onClick={() => setFieldAgentOpen(true)} className="underline">找认证经纪</button>陪同看房。Stayloop 不参与交易、不收费。</>
-                      : <>The landlord replies in this conversation under Messages; neither side sees the other&apos;s personal email. You can also <button type="button" onClick={() => setFieldAgentOpen(true)} className="underline">bring a verified agent</button>. Stayloop takes no part in the trade and charges nothing.</>)
+                      ? <>{who}会在「消息」里的这段对话回复你；双方都看不到对方的私人邮箱。也可以<button type="button" onClick={() => setFieldAgentOpen(true)} className="underline">找认证经纪</button>陪同看房。Stayloop 不参与交易、不收费。</>
+                      : <>{Who} replies in this conversation under Messages; neither side sees the other&apos;s personal email. You can also <button type="button" onClick={() => setFieldAgentOpen(true)} className="underline">bring a verified agent</button>. Stayloop takes no part in the trade and charges nothing.</>)
                   : province !== 'ON'
                   ? (zh ? '请直接联系房源的挂牌经纪；Stayloop 不参与交易、不收费。' : 'Contact the listing brokerage directly; Stayloop takes no part in the trade and charges nothing.')
                   : (zh
@@ -1131,7 +1146,21 @@ export default function ListingDetailPage() {
             {/* Landlord / agent card */}
             <div className="sl-card p-5">
               <span className="sl-eyebrow">{zh ? '联系人' : 'Contact'}</span>
-              {listing.brokerage ? (
+              {listedBy ? (
+                // 代客发布: the registered name with its descriptor, and the employing brokerage on its own line in a
+                // weight no lighter than the name (O. Reg. 567/05 s.12.1) — never 「房东直租」.
+                <div className="mt-3" data-testid="listing-contact-agent">
+                  <div className="text-[15px] font-bold text-ink">{listedByName(listedBy, zh)}</div>
+                  <div className="text-[15px] font-bold text-ink">{listedBy.brokerage}</div>
+                  <div className="mt-1 text-[12.5px] leading-relaxed text-body-2">
+                    {zh ? '挂牌经纪 · 代表房东出租' : 'Listing agent · acting for the landlord'}
+                    {listedBy.reco_number && <span className="text-body-3">{zh ? ` · RECO 注册号 ${listedBy.reco_number}` : ` · RECO registration ${listedBy.reco_number}`}</span>}
+                  </div>
+                  {listedBy.slug && (
+                    <Link href={`/agents/${listedBy.slug}`} className="text-[12px] font-semibold text-brand underline" data-testid="listing-agent-profile-link">{zh ? '查看经纪主页' : 'View agent profile'}</Link>
+                  )}
+                </div>
+              ) : listing.brokerage ? (
                 // Brokerage listing (PropTx 8.26 / 8.23): the brokerage name is the heading, as it appears in the
                 // feed; the agent name only when we actually have it; no placeholder avatar and no made-up person.
                 <div className="mt-3" data-testid="listing-contact-brokerage">
@@ -1184,7 +1213,7 @@ export default function ListingDetailPage() {
                       data-testid="listing-message-landlord"
                       className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-[10px] border border-line-strong bg-white py-[10px] text-center text-[13px] font-semibold text-body transition hover:border-brand hover:text-brand"
                     >
-                      <span aria-hidden="true">✉</span>{zh ? '发消息给房东' : 'Message the landlord'}
+                      <span aria-hidden="true">✉</span>{zh ? `发消息给${who}` : `Message ${who}`}
                     </Link>
                   ) : (
                     <button
@@ -1193,11 +1222,11 @@ export default function ListingDetailPage() {
                       data-testid="listing-message-landlord"
                       className="mt-4 flex w-full items-center justify-center gap-1.5 rounded-[10px] border border-line-strong bg-white py-[10px] text-center text-[13px] font-semibold text-body transition hover:border-brand hover:text-brand"
                     >
-                      <span aria-hidden="true">✉</span>{zh ? '发消息给房东' : 'Message the landlord'}
+                      <span aria-hidden="true">✉</span>{zh ? `发消息给${who}` : `Message ${who}`}
                     </button>
                   )}
                   <p className="mt-2 text-center text-[11px] leading-relaxed text-body-3">
-                    {zh ? '房东会在「消息」里的这段对话回复你；双方都看不到对方的私人邮箱。' : 'The landlord replies in this conversation under Messages; neither side sees the other’s personal email.'}
+                    {zh ? `${who}会在「消息」里的这段对话回复你；双方都看不到对方的私人邮箱。` : `${Who} replies in this conversation under Messages; neither side sees the other’s personal email.`}
                   </p>
                 </>
               ) : (
@@ -1282,7 +1311,7 @@ export default function ListingDetailPage() {
                         <span>🛁 {sl.bathrooms ?? '—'} {zh ? '卫' : 'bath'}</span>
                         <span>📐 {sl.sqft ? `${sl.sqft} ft²` : '— ft²'}</span>
                       </div>
-                      <div className="mt-2 text-[11.5px] text-body-3">{sl.brokerage ? (zh ? `挂牌：${sl.brokerage}` : `Listing by ${sl.brokerage}`) : (zh ? '房东直租' : 'Direct from landlord')}</div>
+                      <div className="mt-2 text-[11.5px] text-body-3">{parseListedBy(sl.listed_by) ? listedByCardLine(parseListedBy(sl.listed_by)!, zh) : sl.brokerage ? (zh ? `挂牌：${sl.brokerage}` : `Listing by ${sl.brokerage}`) : (zh ? '房东直租' : 'Direct from landlord')}</div>
                     </div>
                   </div>
                 )
@@ -1300,6 +1329,7 @@ export default function ListingDetailPage() {
             listingAddress={listingTitle(listing.address, listing.unit)}
             signedIn={!auth.loading && !!auth.user}
             province={province}
+            listedBy={listedBy}
             onClose={() => { setIntentKind(null); if (!inquiryThreadId) setInquiryCheck((n) => n + 1) }}
           />
         )}

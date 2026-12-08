@@ -152,6 +152,8 @@ export type ListingCard = {
   fit_tier?: number
   mls?: string
   brokerage?: string
+  /** 代客发布: set when a registered agent lists the home for the landlord (lib/listings/listedBy.ts) */
+  listed_by?: import('@/lib/listings/listedBy').ListedBy | null
   description?: string
 }
 

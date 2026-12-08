@@ -21,6 +21,8 @@ import { downscalePhoto } from '@/lib/agent/avatarImage'
 import { useLandlord } from '@/lib/useLandlord'
 import { invalidateHats } from '@/lib/useHats'
 import { RegistrantDisclosureModal, useRegistrantProfile } from '@/components/RegistrantDisclosure'
+import { ForWhomCard, RepresentationDialog, useRepresenting } from '@/components/listings/Representation'
+import { repProblemText } from '@/lib/agentListings/represent'
 import { useAIName } from '@/lib/aiName'
 import { useT } from '@/lib/i18n'
 import { checkListingComplianceFor, type ProvinceCode } from '@/lib/provinces'
@@ -71,6 +73,10 @@ export default function QuickListingPage() {
   const [disclosureOpen, setDisclosureOpen] = useState(false)
   const disclosedRef = useRef(false)
   const needsDisclosure = () => !!registrant.profile && province === 'ON' && !disclosedRef.current
+  // 代客发布 (2026-12-08): an agent publishing a landlord client's home declares the representation
+  // instead of the s.32 own-interest disclosure (components/listings/Representation.tsx).
+  const rep = useRepresenting({ profile: registrant.profile, province, zh })
+  const resumeRef = useRef<'publish' | 'relist'>('publish')
 
   const city = useMemo(() => cityFromAddress(address) || 'Toronto', [address])
 
@@ -148,7 +154,7 @@ export default function QuickListingPage() {
   const depositGuide = depositGuidanceFor(province, parseInt(rent) || null, parseInt(form.deposit) || null, lang)
   const compliance = checkListingComplianceFor(province, { monthly_rent: parseInt(rent) || null, deposit: parseInt(form.deposit) || null, description: copy.description, pets_allowed: form.pets_allowed || null })
 
-  function row(slug: string) {
+  function row(slug: string, repId?: string | null) {
     return buildListingRow({
       address: address.trim(), unit: unit.trim(), city, province, monthly_rent: parseInt(rent) || null,
       bedrooms: parseInt(form.bedrooms) || 0, bathrooms: parseFloat(form.bathrooms) || 0, property_type: form.property_type, has_den: form.has_den,
@@ -157,28 +163,41 @@ export default function QuickListingPage() {
       furnished: form.furnished === '' ? undefined : form.furnished === 'yes', utilities_included: form.utilities_included,
       first_occupied_after_2018: form.first_occupied === '' ? null : form.first_occupied === 'yes',
       available_date: form.available_date || undefined, title: copy.title.trim() || undefined, description: copy.description.trim() || undefined,
-    }, { landlordId: landlord!.landlordId, slug, slim: true, photos: photos.map((p) => p.store) })
+    }, { landlordId: landlord!.landlordId, slug, slim: true, photos: photos.map((p) => p.store), representationId: repId ?? null })
   }
 
-  async function publish() {
+  /** A client's home: stop for what is missing, then for the declaration. Returns its id, or false to stop. */
+  function representationFor(action: 'publish' | 'relist', declared?: string): string | null | false {
+    if (!rep.forClient) return null
+    if (rep.blocked) { setError(rep.blocked); return false }
+    const id = declared ?? rep.currentDeclaration()
+    if (!id) { resumeRef.current = action; rep.openDialog(); return false }
+    return id
+  }
+  async function publish(declared?: string) {
     if (!landlord) return
     setError(null)
-    if (needsDisclosure()) { setDisclosureOpen(true); return }
+    const repId = representationFor('publish', declared)
+    if (repId === false) return
+    if (!repId && needsDisclosure()) { setDisclosureOpen(true); return }
     setSubmitting(true)
     const slug = address.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) + '-' + Math.random().toString(36).slice(2, 6)
-    const res = await publishListing(supabase, row(slug), { zh, selectSlug: true })
+    const res = await publishListing(supabase, row(slug, repId), { zh, selectSlug: true })
     setSubmitting(false)
-    if (res.error) { if (res.existing) setExisting(res.existing); setError(res.error); return }
+    if (res.error) { if (res.existing) setExisting(res.existing); setError(repProblemText(res.error, zh) ?? res.error); return }
     invalidateHats()
     router.replace('/dashboard?new=' + res.slug)
   }
-  async function relist() {
+  async function relist(declared?: string) {
     if (!landlord || !existing) return
-    if (needsDisclosure()) { setDisclosureOpen(true); return }
+    setError(null)
+    const repId = representationFor('relist', declared)
+    if (repId === false) return
+    if (!repId && needsDisclosure()) { setDisclosureOpen(true); return }
     setSubmitting(true)
-    const res = await relistExisting(supabase, existing, row(existing.slug || ''), { zh })
+    const res = await relistExisting(supabase, existing, row(existing.slug || '', repId), { zh })
     setSubmitting(false)
-    if (res.error !== null || !res.row) { setError(res.error ?? 'relist failed'); return }
+    if (res.error !== null || !res.row) { setError(repProblemText(res.error, zh) ?? res.error ?? 'relist failed'); return }
     invalidateHats()
     setRelistDone(listingSaveOutcomeText(listingStateAfterSave(res.row), zh))
   }
@@ -195,6 +214,7 @@ export default function QuickListingPage() {
         <RegistrantDisclosureModal profile={registrant.profile} context="listing_publish" zh={zh}
           onDone={() => { setDisclosureOpen(false); disclosedRef.current = true; void publish() }} onCancel={() => setDisclosureOpen(false)} />
       )}
+      <RepresentationDialog rep={rep} address={address} unit={unit} zh={zh} onDone={(id) => { void (resumeRef.current === 'relist' ? relist(id) : publish(id)) }} />
       <div className="mx-auto max-w-[720px]" data-testid="quick-publish">
         <Link href="/dashboard" className="font-mono text-[12px] text-body-3 hover:text-body">← {zh ? '房源管理' : 'Listings'}</Link>
         <h1 className="mt-3 text-[26px] font-bold tracking-tight">{zh ? '快速发布' : 'Quick publish'}</h1>
@@ -202,6 +222,7 @@ export default function QuickListingPage() {
           {zh ? `只填地址、月租、照片。${aiName} 看照片填户型、家具与设施，你核对一遍再发布。想逐项填写就用` : `Address, rent, photos. ${aiName} reads the photos for layout, furniture and amenities; you confirm and publish. Prefer the step-by-step form? Use the`}
           {' '}<Link href="/dashboard/listings/new" className="text-brand underline">{zh ? '五步向导' : '5-step wizard'}</Link>。
         </p>
+        {rep.offered && <div className="mt-6"><ForWhomCard rep={rep} zh={zh} /></div>}
 
         {stage === 'input' && (
           <div className="sl-card mt-6 space-y-5 p-6">
@@ -253,7 +274,7 @@ export default function QuickListingPage() {
             {existing && !relistDone && (
               <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 text-[13px] text-amber-900" data-testid="quick-existing">
                 <div>{existingListingMessage(existing, zh, unit)}</div>
-                <button onClick={relist} disabled={submitting} className="sl-btn-secondary mt-2 !py-[8px] !text-[13px]">{zh ? '用这些内容重新上架' : 'Relist with these details'}</button>
+                <button onClick={() => relist()} disabled={submitting} className="sl-btn-secondary mt-2 !py-[8px] !text-[13px]">{zh ? '用这些内容重新上架' : 'Relist with these details'}</button>
               </div>
             )}
             {relistDone && <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-[13px] text-emerald-900">{relistDone} <Link href="/dashboard" className="underline">{zh ? '去房源管理' : 'Go to listings'}</Link></div>}
@@ -352,7 +373,7 @@ export default function QuickListingPage() {
             {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-[13px] text-red-700">{error}</div>}
             <div className="flex gap-3">
               <button onClick={() => setStage('input')} className="sl-btn-secondary">{zh ? '← 改地址 / 照片' : '← Address / photos'}</button>
-              <button onClick={publish} disabled={submitting || !photos.length} className="sl-btn-primary flex-1 !py-[12px]" data-testid="quick-publish-btn">
+              <button onClick={() => publish()} disabled={submitting || !photos.length} className="sl-btn-primary flex-1 !py-[12px]" data-testid="quick-publish-btn">
                 {submitting ? (zh ? '发布中…' : 'Publishing…') : (zh ? '发布（管理员核验后公开）' : 'Publish (public after review)')}
               </button>
             </div>

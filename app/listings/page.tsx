@@ -1,6 +1,7 @@
 'use client'
 
 import { isTestListing } from '@/lib/listingVisibility'
+import { listedByName, parseListedBy } from '@/lib/listings/listedBy'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState, useEffect, useMemo, useRef, useCallback, Fragment } from 'react'
@@ -33,8 +34,12 @@ import ListingDataNotice from '@/components/listings/ListingDataNotice'
 type SourceKey = 'all' | 'stayloop' | 'realtor'
 const PAGE_SIZE = 100
 const sourceOf = (l: { source?: string | null }): 'stayloop' | 'realtor' => (l.source === 'realtor' ? 'realtor' : 'stayloop')
-const sourceLabel = (k: SourceKey, zh: boolean) =>
-  k === 'realtor' ? 'Realtor.ca' : k === 'stayloop' ? (zh ? '房东直租 · Stayloop' : 'Direct from landlords · Stayloop') : (zh ? '全部来源' : 'All sources')
+// `withAgents`: the listings on screen include a home a listing agent
+// represents — then the group is not 「房东直租」 and must not say so.
+const sourceLabel = (k: SourceKey, zh: boolean, withAgents = false) =>
+  k === 'realtor' ? 'Realtor.ca'
+    : k === 'stayloop' && withAgents ? (zh ? '房东直租与经纪挂牌 · Stayloop' : 'From landlords and listing agents · Stayloop')
+    : k === 'stayloop' ? (zh ? '房东直租 · Stayloop' : 'Direct from landlords · Stayloop') : (zh ? '全部来源' : 'All sources')
 
 interface DBListing {
   id: string
@@ -50,6 +55,8 @@ interface DBListing {
   neighborhood: string | null
   trust_tier: number | null
   brokerage?: string | null
+  /** 代客发布: who lists it when that is a registered agent acting for the landlord */
+  listed_by?: unknown
   pet_policy: string | null
   property_type?: string | null
   amenities: string[] | null
@@ -223,6 +230,7 @@ export default function ListingsPage() {
   const pageCount = Math.max(1, pages)
   const safePage = Math.min(page, pageCount - 1)
   const pageItems = items
+  const withAgents = pageItems.some((l) => !!parseListedBy(l.listed_by))
   const filtersActive = !!appliedQuery || priceMin != null || priceMax != null || minBeds != null || !!moveIn || pets || minBaths != null || minSqft != null
   // Any change to what is shown restarts at the first page.
   const filterKey = JSON.stringify([appliedQuery, priceMin, priceMax, minBeds, moveIn, pets, minBaths, minSqft, sort, favOnly, sourceFilter, bbox])
@@ -419,7 +427,7 @@ export default function ListingsPage() {
               <b style={{ color: '#047857', fontSize: 15 }}>{count}</b>
               {zh ? ' 套' : (mapMoved && !favOnly ? ' in map area' : ' listings')}
               {sourceFilter !== 'all' && (
-                <span style={{ color: '#6E6E8A' }} data-testid="listing-source-note">{` · ${sourceLabel(sourceFilter, zh)}`}</span>
+                <span style={{ color: '#6E6E8A' }} data-testid="listing-source-note">{` · ${sourceLabel(sourceFilter, zh, withAgents)}`}</span>
               )}
               {filtersActive && !favOnly && (
                 <span style={{ color: '#6E6E8A' }} data-testid="listing-count-note">{zh ? ' · 已筛选' : ' · filtered'}</span>
@@ -453,7 +461,7 @@ export default function ListingsPage() {
                   padding: '8px 12px', fontSize: 13, fontWeight: 600, cursor: 'pointer', border: 0, whiteSpace: 'nowrap',
                   background: sourceFilter === k ? '#171717' : 'transparent', color: sourceFilter === k ? '#fff' : '#171717',
                 }}>
-                {k === 'all' ? (zh ? '全部来源' : 'All sources') : sourceLabel(k, zh)}
+                {k === 'all' ? (zh ? '全部来源' : 'All sources') : sourceLabel(k, zh, withAgents)}
               </button>
             ))}
           </div>
@@ -621,7 +629,7 @@ export default function ListingsPage() {
             <Fragment key={g.key}>
               {sourceFilter === 'all' && (
                 <div className="col-span-full flex items-center gap-3 pt-1" data-testid={`listings-group-${g.key}`}>
-                  <span className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-ink">{sourceLabel(g.key, zh)}</span>
+                  <span className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-ink">{sourceLabel(g.key, zh, withAgents)}</span>
                   <span className="font-mono text-[11px] text-body-3">{zh ? `${shown.filter((l) => sourceOf(l) === g.key).length} 套` : `${shown.filter((l) => sourceOf(l) === g.key).length}`}</span>
                   <span aria-hidden className="h-px flex-1 bg-line" />
                   <button type="button" onClick={() => setSourceFilter(g.key)} className="font-mono text-[11px] font-semibold text-brand hover:underline">
@@ -936,6 +944,8 @@ function ListingCard({
         <div style={{ fontSize: 13, color: '#3F3F46', marginTop: 4 }} data-testid="card-brokerage">
           {sourceOf(l) === 'realtor'
             ? <>{zh ? '挂牌 · ' : 'Listed by '}<b style={{ fontWeight: 600, color: '#171717' }}>{l.brokerage || (zh ? '房东直租' : 'Direct from landlord')}</b></>
+            : parseListedBy(l.listed_by)
+            ? <>{zh ? '经纪挂牌 · ' : 'Listed by '}{listedByName(parseListedBy(l.listed_by)!, zh)}{' · '}<b style={{ fontWeight: 600, color: '#171717' }}>{parseListedBy(l.listed_by)!.brokerage}</b></>
             : <>{zh ? '房东直租 · ' : 'Direct from landlord · '}<b style={{ fontWeight: 600, color: '#171717' }}>Stayloop</b></>}
         </div>
       }

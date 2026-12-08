@@ -16,6 +16,7 @@ import { fetchPendingCount, PENDING_CHANGED_EVENT } from '@/lib/agent/pendingCou
 import { useI18n } from '@/lib/i18n'
 import { useAuth } from '@/lib/useAuth'
 import { useHats } from '@/lib/useHats'
+import { useAgentListingsOpen } from '@/lib/agentListings/useOpen'
 import { INSTALL_HINT_DELAY_MS, INSTALL_HINT_DISMISSED_KEY, INSTALL_HINT_SHOWS_KEY, INSTALL_HINT_VISIBLE_MS, installHintBlockedOn, installHintMayShow, isTypingTarget } from '@/lib/ui/installHint'
 
 export type WorkspaceRole = 'tenant' | 'landlord' | 'agent'
@@ -84,7 +85,8 @@ export const RAIL_BY_ROLE: Record<WorkspaceRole, RailItem[]> = {
     // Publishing stays a landlord-hat action — the entry leads to the landlord's 房源管理, which shows the hat's
     // door (/landlord/become) to an agent who has not turned it on and asks for the TRESA s.32 disclosure at
     // publish. It says 自己的 because that is all an agent can publish today: a client's unit is published from
-    // the landlord's own account. Reword it when publishing for a client exists.
+    // the landlord's own account. Where 代客发布 is open for the account (2026-12-08) the entry reads
+    // 「挂牌房源」 instead — useRailItems() below; this static label is what everyone else sees.
     { key: 'own-listing', href: '/dashboard',      icon: <HomeIcon />,    label: { zh: '自己的房源', en: 'My own rental' } , desc: { zh: '自己有房出租时，在房东身份下发布和管理', en: 'Renting out your own unit: publish and manage it under the landlord hat' }, group: 'pages' },
     // 日历 and 佣金 left the rail on 2026-11-17: both pages are a one-line empty state (the commission engine is
     // frozen, the calendar is a demo). The pages stay reachable by address; they come back when they are real.
@@ -94,10 +96,25 @@ export const RAIL_BY_ROLE: Record<WorkspaceRole, RailItem[]> = {
   ],
 }
 
+/**
+ * 代客发布 (2026-12-08): for an account the capability is open to, the agent's listings entry is no longer
+ * only about their own unit. The static list keeps 「自己的房源」 — true for everyone else, and what is
+ * rendered first; the wording changes after mount, once the database has said it is open for this account.
+ */
+export const AGENT_LISTINGS_ITEM = {
+  label: { zh: '挂牌房源', en: 'My listings' },
+  desc: { zh: '发布和管理你挂牌的房源：自己的，或替房东客户发布的（在房东身份下操作）', en: 'Publish and manage the homes you list — your own, or a landlord client’s (under the landlord hat)' },
+}
+export function useRailItems(role: WorkspaceRole, items: RailItem[]): RailItem[] {
+  const open = useAgentListingsOpen(role === 'agent')
+  return open ? items.map((it) => (it.key === 'own-listing' ? { ...it, ...AGENT_LISTINGS_ITEM } : it)) : items
+}
+
 /* ============= PHONE TABS (md and below) =============
    AI 助理 · 待办 (badge = cards waiting on you) · 想法 · 进度 · 更多 (a sheet with
    the rest, in the rail's groups: 消息 · 页面 · 记录与账号). */
-export function PhoneTabs({ role, items }: { role: WorkspaceRole; items: RailItem[] }) {
+export function PhoneTabs({ role, items: staticItems }: { role: WorkspaceRole; items: RailItem[] }) {
+  const items = useRailItems(role, staticItems)
   const path = usePathname() || ''
   const { lang } = useI18n()
   const zh = lang === 'zh'

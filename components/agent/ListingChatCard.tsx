@@ -6,6 +6,7 @@
 // listings link internally; external Realtor.ca results open in a new tab and
 // carry their note bar; commercial spaces show their own price basis and specs.
 import { resolveList } from '@/lib/listingLang'
+import { listedByName } from '@/lib/listings/listedBy'
 import ListingCardView, { type CardSize } from '@/components/listings/ListingCardView'
 import { useT } from '@/lib/i18n'
 import { favKey, useFavorites } from '@/lib/favorites'
@@ -82,6 +83,8 @@ export default function ListingChatCard({ l }: { l: ListingCard }) {
     <div style={{ fontSize: 13, color: '#3F3F46', marginTop: 4 }} data-testid="card-brokerage">
       {external
         ? <>{zh ? '挂牌 · ' : 'Listed by '}<b style={{ fontWeight: 600, color: '#171717' }}>{l.brokerage || 'Realtor.ca'}</b>{commercial && l.mls ? ` · MLS ${l.mls}` : ''}</>
+        : l.listed_by
+        ? <>{zh ? '经纪挂牌 · ' : 'Listed by '}{listedByName(l.listed_by, zh)}{' · '}<b style={{ fontWeight: 600, color: '#171717' }}>{l.listed_by.brokerage}</b></>
         : <>{zh ? '房东直租 · ' : 'Direct from landlord · '}<b style={{ fontWeight: 600, color: '#171717' }}>Stayloop</b></>}
     </div>
   )

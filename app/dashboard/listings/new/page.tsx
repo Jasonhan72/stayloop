@@ -14,6 +14,8 @@ import {
 import { useLandlord } from '@/lib/useLandlord'
 import { invalidateHats } from '@/lib/useHats'
 import { RegistrantDisclosureModal, useRegistrantProfile } from '@/components/RegistrantDisclosure'
+import { ForWhomCard, RepresentationDialog, useRepresenting } from '@/components/listings/Representation'
+import { repProblemText } from '@/lib/agentListings/represent'
 import { useAIName } from '@/lib/aiName'
 import { useT } from '@/lib/i18n'
 import { checkListingComplianceFor, normalizeProvince, petBanAllowed, provinceName, type ProvinceCode } from '@/lib/provinces'
@@ -190,6 +192,18 @@ export default function NewListingPage() {
   // The notice is an Ontario statute's (TRESA, RECO): it is asked for an Ontario listing only —
   // a listing in another province follows that province's rules, not Ontario's (2026-10-02).
   const needsDisclosure = () => !!registrant.profile && form.province === 'ON' && !disclosed && !disclosedRef.current
+  // 代客发布 (2026-12-08): an agent publishing a landlord client's home declares the representation
+  // instead of the s.32 own-interest disclosure (components/listings/Representation.tsx).
+  const rep = useRepresenting({ profile: registrant.profile, province: form.province, zh: lang === 'zh' })
+  const resumeRef = useRef<'publish' | 'relist'>('publish')
+  /** A client's home: stop for what is missing, then for the declaration. Returns its id, or false to stop. */
+  function representationFor(action: 'publish' | 'relist', declared?: string): string | null | false {
+    if (!rep.forClient) return null
+    if (rep.blocked) { setError(rep.blocked); return false }
+    const id = declared ?? rep.currentDeclaration()
+    if (!id) { resumeRef.current = action; rep.openDialog(); return false }
+    return id
+  }
 
   // The landlord's own earlier listing at this address + unit (sweep 2026-10-01):
   // checked when step 1 is done, so a unit that was rented and later taken down
@@ -206,7 +220,7 @@ export default function NewListingPage() {
     try { setExisting(await findExistingListing(supabase, landlord.landlordId, form.address, form.unit)) } catch { /* the publish step checks again */ }
   }
 
-  function wizardRow(slug: string) {
+  function wizardRow(slug: string, repId?: string | null) {
     return buildListingRow(
       {
         address: form.address,
@@ -229,35 +243,39 @@ export default function NewListingPage() {
         title: form.title.trim() || undefined,
         description: form.description.trim() || undefined,
       },
-      { landlordId: landlord!.landlordId, slug, slim: true, photos },
+      { landlordId: landlord!.landlordId, slug, slim: true, photos, representationId: repId ?? null },
     )
   }
 
   // Bring the existing row back with what was entered here (same id, slug and price history).
-  async function relist() {
+  async function relist(declared?: string) {
     if (!landlord || !existing || relisting) return
     if (!form.monthly_rent.trim() || photos.length === 0) {
       setError(lang === 'zh' ? '重新上架前请填好月租（第 3 步）并至少保留 1 张照片（第 2 步）。' : 'Before relisting, enter the rent (step 3) and keep at least one photo (step 2).')
       return
     }
     // TRESA s.32: going back on the market is a listing going live, same disclosure as publishing.
-    if (needsDisclosure()) { relistIntent.current = true; setDisclosureOpen(true); return }
+    const repId = representationFor('relist', declared)
+    if (repId === false) return
+    if (!repId && needsDisclosure()) { relistIntent.current = true; setDisclosureOpen(true); return }
     setRelisting(true); setError(null)
-    const res = await relistExisting(supabase, existing, wizardRow(existing.slug || ''), { zh: lang === 'zh' })
+    const res = await relistExisting(supabase, existing, wizardRow(existing.slug || '', repId), { zh: lang === 'zh' })
     setRelisting(false)
-    if (res.error !== null || !res.row) { setError(res.error ?? 'relist failed'); return }
+    if (res.error !== null || !res.row) { setError(repProblemText(res.error, lang === 'zh') ?? res.error ?? 'relist failed'); return }
     invalidateHats()
     setRelistDone(listingSaveOutcomeText(listingStateAfterSave(res.row), lang === 'zh'))
   }
 
-  async function submit() {
+  async function submit(declared?: string) {
     if (!landlord) return
     if (!form.address.trim() || !form.monthly_rent.trim()) {
       setError(lang === 'zh' ? '请先填写地址和月租金' : 'Address and monthly rent are required')
       return
     }
     setError(null)
-    if (needsDisclosure()) { setDisclosureOpen(true); return }
+    const repId = representationFor('publish', declared)
+    if (repId === false) return
+    if (!repId && needsDisclosure()) { setDisclosureOpen(true); return }
     setSubmitting(true)
     const slug =
       form.address
@@ -267,7 +285,7 @@ export default function NewListingPage() {
         .slice(0, 50) +
       '-' +
       Math.random().toString(36).slice(2, 6)
-    const row = wizardRow(slug)
+    const row = wizardRow(slug, repId)
     const { slug: newSlug, error: e, existing: dup } = await publishListing(supabase, row, { zh: lang === 'zh', selectSlug: true })
     setSubmitting(false)
     if (e) {
@@ -278,7 +296,7 @@ export default function NewListingPage() {
         requestAnimationFrame(() => existingRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
         return
       }
-      setError(e)
+      setError(repProblemText(e, lang === 'zh') ?? e)
       return
     }
     invalidateHats()
@@ -316,6 +334,7 @@ export default function NewListingPage() {
           onCancel={() => setDisclosureOpen(false)}
         />
       )}
+      <RepresentationDialog rep={rep} address={form.address} unit={form.unit} zh={lang === 'zh'} onDone={(id) => { setTimeout(() => { void (resumeRef.current === 'relist' ? relist(id) : submit(id)) }, 0) }} />
       <div className="mx-auto max-w-[760px]">
           <div className="mb-3 rounded-lg border border-line-divider bg-surface-2 px-3 py-2 text-[12.5px] text-body-2" data-testid="wizard-quick-hint">
             {lang === 'zh' ? '想更快？' : 'In a hurry? '}
@@ -469,6 +488,7 @@ export default function NewListingPage() {
             </div>
           )}
 
+          {rep.offered && <div className="mb-4"><ForWhomCard rep={rep} zh={lang === 'zh'} /></div>}
           <div className="sl-card p-7 sm:p-8">
             {step === 1 && (
               <div className="space-y-4">
@@ -846,7 +866,7 @@ export default function NewListingPage() {
                 )}
                 <div className="flex gap-3">
                   <button onClick={() => setStep(4)} className="sl-btn-secondary">{lang === 'zh' ? '← 上一步' : '← Back'}</button>
-                  <button onClick={submit} disabled={submitting || photos.length === 0} title={photos.length === 0 ? (lang === 'zh' ? '请先在第 2 步添加照片' : 'Add a photo in step 2 first') : undefined} className="sl-btn-primary flex-1 !py-[12px] disabled:opacity-50">
+                  <button onClick={() => submit()} disabled={submitting || photos.length === 0} title={photos.length === 0 ? (lang === 'zh' ? '请先在第 2 步添加照片' : 'Add a photo in step 2 first') : undefined} className="sl-btn-primary flex-1 !py-[12px] disabled:opacity-50">
                     {submitting ? (lang === 'zh' ? '发布中…' : 'Publishing…') : (lang === 'zh' ? '✓ 用这版发布' : '✓ Publish this version')}
                   </button>
                 </div>

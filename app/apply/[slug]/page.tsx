@@ -20,6 +20,7 @@ import { toPackEmploymentStatus } from '@/lib/profile/types'
 import { listingProvince, listingTitle } from '@/lib/listingDisplay'
 import { applyConsentText, provinceName, rulesFor, type ProvinceCode } from '@/lib/provinces'
 import { cityOnly } from '@/components/listing/labels'
+import { listedByLine, listerWord, parseListedBy, representsLandlordNote } from '@/lib/listings/listedBy'
 import type { ApplicationFile, FileKind } from '@/types'
 
 const FILE_KINDS: { kind: FileKind; label: { zh: string; en: string }; hint: { zh: string; en: string } }[] = [
@@ -199,6 +200,10 @@ export default function ApplyPage() {
   const [agentPickerOpen, setAgentPickerOpen] = useState(false)
   // What the applicant is applying for (three-role test report 2026-09-24, SL-T-02).
   const [summary, setSummary] = useState<{ address: string; unit: string | null; city: string | null; monthly_rent: number | null; bedrooms: number | null; bathrooms: number | null; images: string[] | null; title: string | null; province: string | null; postal_code: string | null } | null>(null)
+  // 代客发布 (2026-12-08): a registered agent listed this home for the landlord. The applicant is told who
+  // receives the application and who may check it — by registered name and brokerage — before consenting.
+  const listedBy = parseListedBy((summary as { listed_by?: unknown } | null)?.listed_by)
+  const who = listerWord(listedBy, zh)
   useEffect(() => {
     if (!params?.slug) return
     let cancelled = false
@@ -301,7 +306,7 @@ export default function ApplyPage() {
       return
     }
     if (!createdAppIdRef.current && !phoneLooksValid(form.phone)) {
-      setError(zh ? '请填写电话号码（至少 7 位数字）——房东需要用它联系你，没有电话无法提交。' : 'Please enter a phone number (at least 7 digits) — the landlord needs it to reach you, and the application cannot be submitted without one.')
+      setError(zh ? `请填写电话号码（至少 7 位数字）——${who}需要用它联系你，没有电话无法提交。` : `Please enter a phone number (at least 7 digits) — ${who} needs it to reach you, and the application cannot be submitted without one.`)
       return
     }
     const collected = new Set<FileKind>([...fileKindsFor(province).map((k) => k.kind), 'other'])
@@ -623,7 +628,11 @@ export default function ApplyPage() {
               </span>
               <h2 className="mt-5 text-[24px] font-bold tracking-tight">{zh ? '申请已提交' : 'Application submitted'}</h2>
               <p className="mt-2 text-[14px] leading-relaxed text-body-2">
-                {zh
+                {listedBy
+                  ? (zh
+                      ? '挂牌经纪会代表房东审阅你的申请并联系你，是否出租由房东决定。我们也会通过你的 AI 助理通知你进度。'
+                      : 'The listing agent will review your application for the landlord and reach out; the landlord decides. Your AI Agent will also keep you posted on progress.')
+                  : zh
                   ? '房东会尽快审阅你的申请并联系你。我们也会通过你的 AI 助理通知你进度。'
                   : 'The landlord will review your application and reach out soon. Your AI Agent will also keep you posted on progress.'}
               </p>
@@ -697,6 +706,11 @@ export default function ApplyPage() {
             <p className="mt-2 text-[14px] leading-relaxed text-body-2">
               {!provinceKnown
                 ? (zh ? '所有字段都加密存储 · 房东只看到你授权的内容' : 'Every field is encrypted · landlords only see what you authorize')
+                : isOntario && listedBy
+                // A represented home: the listing agent is the one who reads it.
+                ? (zh
+                    ? '所有字段都加密存储 · 挂牌经纪和房东只看到你授权的内容 · Toronto / Ontario 合规'
+                    : 'Every field is encrypted · the listing agent and the landlord only see what you authorize · Toronto / Ontario compliant')
                 : isOntario
                 ? (zh
                     ? '所有字段都加密存储 · 房东只看到你授权的内容 · Toronto / Ontario 合规'
@@ -720,11 +734,17 @@ export default function ApplyPage() {
             </div>
           )}
 
+          {listedBy && (
+            <div data-testid="apply-represented-note" className="mt-3 rounded-xl border border-line-divider bg-white px-4 py-3 text-[13px] leading-relaxed text-body-2">
+              {representsLandlordNote(listedBy, zh)}
+            </div>
+          )}
+
           {existingApp && (
             <div data-testid="apply-existing" className="mt-6 rounded-xl border border-brand/30 bg-[#EAF6FD] px-4 py-3 text-[13px] leading-relaxed text-ink">
               {zh ? `你已经在 ${existingApp.created_at.slice(0, 10)} 申请过这套房源。` : `You already applied to this listing on ${existingApp.created_at.slice(0, 10)}.`}{' '}
               <Link href={`/tenant/applications/${existingApp.id}`} className="font-semibold text-brand underline underline-offset-2">{zh ? '查看申请进度 →' : 'See its progress →'}</Link>
-              <div className="mt-1 text-[12px] text-body-2">{zh ? '要补充材料或说明，请在那份申请的对话里告诉房东，不用再交一份。' : 'To add documents or context, use that application’s conversation — no need to apply again.'}</div>
+              <div className="mt-1 text-[12px] text-body-2">{zh ? `要补充材料或说明，请在那份申请的对话里告诉${who}，不用再交一份。` : 'To add documents or context, use that application’s conversation — no need to apply again.'}</div>
             </div>
           )}
 
@@ -818,6 +838,10 @@ export default function ApplyPage() {
                   ? (zh
                       ? '这些文件都是可选的，只在你愿意时提供。房东可以查看你的身份证件，但不能复印、拍照或记录证件信息，所以这里不收证件文件（魁北克信息查阅委员会（CAI）指引）。PDF / JPG / PNG · 单个最大 25 MB（大照片会自动压缩）。'
                       : 'These documents are optional — provide them only if you want to. A landlord may look at your ID but may not copy, photograph or record its details, so no ID file is collected here (Commission d’accès à l’information (CAI) guidance). PDF / JPG / PNG · 25 MB max each (large photos are compressed automatically).')
+                  : listedBy
+                  ? (zh
+                      ? '上传文件可让挂牌经纪用 AI 即时核验你的资料。没有附材料的申请无法筛查；提交后也可以在申请对话里补传。PDF / JPG / PNG · 单个最大 25 MB（大照片会自动压缩）。'
+                      : 'Uploading documents lets the listing agent verify your details instantly with AI. An application without documents cannot be screened; you can also add them in the application conversation after submitting. PDF / JPG / PNG · 25 MB max each (large photos are compressed automatically).')
                   : zh
                   ? '上传文件可让房东用 AI 即时核验你的资料。没有附材料的申请，房东无法筛查；提交后也可以在申请对话里补传。PDF / JPG / PNG · 单个最大 25 MB（大照片会自动压缩）。'
                   : 'Uploading documents lets the landlord verify your details instantly with AI. An application without documents cannot be screened; you can also add them in the application conversation after submitting. PDF / JPG / PNG · 25 MB max each (large photos are compressed automatically).'}
@@ -883,6 +907,11 @@ export default function ApplyPage() {
                   // The province's own wording (lib/provinces applyConsentText): its human-rights law, public records
                   // without Ontario courts, and for Quebec the CAI limits on what an application may ask for.
                   ? applyConsentText(province, zh ? 'zh' : 'en', { credit: 'if_checked', retentionDays: 90 })
+                  : listedBy
+                  // A represented listing (Ontario only): the agent receives and checks the application for the landlord, so the authorization names them.
+                  ? (zh
+                      ? `提交即代表你授权房东、代表房东的挂牌经纪（${listedByLine(listedBy, true)}）和 Stayloop 核实信息、联系上家、查询 Ontario 公开法庭记录，以及（如勾选）拉取你的信用报告。数据保留 90 天后销毁，遵守《安大略省人权法典》。`
+                      : `By submitting, you authorize the landlord, the listing agent acting for the landlord (${listedByLine(listedBy, false)}) and Stayloop to verify your information, contact prior landlords, search Ontario public court records, and (if checked) pull your credit report. Data is deleted after 90 days, in compliance with the Ontario Human Rights Code.`)
                   : zh
                   ? '提交即代表你授权房东和 Stayloop 核实信息、联系上家、查询 Ontario 公开法庭记录，以及（如勾选）拉取你的信用报告。数据保留 90 天后销毁，遵守《安大略省人权法典》。'
                   : 'By submitting, you authorize the landlord and Stayloop to verify your information, contact prior landlords, search Ontario public court records, and (if checked) pull your credit report. Data is deleted after 90 days, in compliance with the Ontario Human Rights Code.'}
@@ -903,7 +932,7 @@ export default function ApplyPage() {
                   onChange={(e) => set('consent_credit_check', e.target.checked)}
                   className="mt-[3px] h-4 w-4 accent-brand"
                 />
-                <span>{zh ? '我同意房东对我进行信用查询。' : 'I consent to the landlord running a credit check.'}</span>
+                <span>{listedBy ? (zh ? '我同意房东或代表房东的挂牌经纪对我进行信用查询。' : 'I consent to the landlord, or the listing agent acting for the landlord, running a credit check.') : zh ? '我同意房东对我进行信用查询。' : 'I consent to the landlord running a credit check.'}</span>
               </label>
             </div>
             </fieldset>

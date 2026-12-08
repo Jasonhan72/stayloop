@@ -30,13 +30,19 @@ export async function POST(req: Request) {
   // the lease's landlord (review 2026-09-19).
   const { data: lease, error: le } = await sb
     .from('lease_documents')
-    .select('id, landlord_id, status, terms, tenant_email')
+    .select('id, landlord_id, status, terms, tenant_email, representation_id')
     .eq('id', body.lease_id)
     .maybeSingle()
   if (le || !lease) return NextResponse.json({ error: 'lease not found' }, { status: 404 })
   const { data: mine } = await sb.from('landlords').select('id').eq('auth_id', ud.user.id)
   if (!(mine ?? []).some((l: { id: string }) => l.id === lease.landlord_id)) {
     return NextResponse.json({ error: 'only the landlord can send this lease' }, { status: 403 })
+  }
+  // 代客发布 (2026-12-08): a lease on a listing an agent published for a landlord is the agent's draft.
+  // It is never sent for signature from the agent's account — the landlord signs it in person
+  // (the database refuses too: trigger guard_lease_representation).
+  if ((lease as { representation_id?: string | null }).representation_id) {
+    return NextResponse.json({ error: 'represented_lease_is_draft_only', detail: 'a lease on a listing published for a landlord client is a draft: the landlord signs it, not the agent' }, { status: 409 })
   }
   // Imported / quick-entered records (status imported / active / ended) are not in the signing
   // flow: sending one only minted a token for nothing to sign (sweep 2026-10-01).

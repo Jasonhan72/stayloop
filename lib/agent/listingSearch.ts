@@ -5,6 +5,7 @@
 // rules do not allow a third-party platform or an AI to use that data, so the
 // search returns deep links the person opens themselves instead.
 import type { ListingCard } from './types'
+import { parseListedBy } from '@/lib/listings/listedBy'
 import { LISTINGS_PAGE } from '@/lib/agent/listingPaging'
 import { hasUsablePhotos, LISTING_VISIBILITY_OR, LISTING_VISIBILITY_OR_GROUP } from '../listingVisibility'
 import { readRentBenchmark, type RentBenchmark } from '@/lib/market/rentBenchmark'
@@ -376,7 +377,7 @@ async function searchStayloop(c: SearchCriteria): Promise<ListingCard[]> {
   const p = new URLSearchParams()
   p.set(
     'select',
-    'id,title,address,unit,city,neighborhood,monthly_rent,bedrooms,bathrooms,sqft,trust_tier,images,amenities,has_den,slug,source,verification_status,is_test,available_date,pet_policy,pets_allowed,property_type,photo_count'
+    'id,title,address,unit,city,neighborhood,monthly_rent,bedrooms,bathrooms,sqft,trust_tier,images,amenities,has_den,slug,source,verification_status,is_test,available_date,pet_policy,pets_allowed,property_type,photo_count,listed_by'
   )
   p.set('is_active', 'eq.true')
   p.set('display_internet', 'eq.true')
@@ -433,6 +434,8 @@ async function searchStayloop(c: SearchCriteria): Promise<ListingCard[]> {
         // unverified banner instead of counting them as Stayloop inventory.
         id: String(r.id),
         source: (r.source === 'realtor' ? 'realtor' : 'stayloop') as 'stayloop' | 'realtor',
+        // 代客发布: the registered agent and brokerage a home is listed by, as the database derived it
+        listed_by: parseListedBy(r.listed_by),
         is_test: r.is_test === true || /^\s*\[TEST\]/i.test(String(r.title || r.address || '')),
         title: (r.title as string) || (r.address as string) || '房源',
         address: (() => {

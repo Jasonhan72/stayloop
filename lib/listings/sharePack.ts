@@ -6,7 +6,7 @@
 // Deterministic: templates, no model. Everything the landlord pastes elsewhere
 // points back to the Stayloop listing page, where viewing, questions and
 // applications stay (the report's MASTER RULE, §7).
-import { buildSharePost, firstParagraph, titleIn, type ShareFacts } from './shareCopy'
+import { buildSharePost, firstParagraph, shareListerLine, titleIn, type ShareFacts } from './shareCopy'
 import { amenityLabel } from '@/lib/listingInsights'
 import { AMENITY_VOCAB } from '@/lib/listings/quickDraft'
 
@@ -76,6 +76,9 @@ export function buildSharePack(f: ShareFacts, lang: 'zh' | 'en', links: Partial<
     ? ['#多伦多租房', f.city ? `#${cityTag(f.city)}租房` : '', '#Toronto租房', '#加拿大租房', '#出租'].filter(Boolean)
     : ['#TorontoRentals', f.city ? `#${cityTag(f.city)}Rentals` : '', '#ForRent', '#CanadaRentals', '#Apartment'].filter(Boolean)
   const hint = (c: ShareChannel) => SHARE_CHANNELS.find((x) => x.key === c)!.hint
+  // 代客发布: every piece is then the agent's advertisement, so each names the agent and the brokerage.
+  const by = shareListerLine(f, lang)
+  const byLines = by ? ['', by] : []
 
   const xhsBody = [
     ...test,
@@ -87,6 +90,7 @@ export function buildSharePack(f: ShareFacts, lang: 'zh' | 'en', links: Partial<
     f.available_date ? (zh ? `📅 可入住：${f.available_date}` : `📅 Available: ${f.available_date}`) : '',
     amenitiesOf(f, lang, 5).length ? `✨ ${amenitiesOf(f, lang, 5).join(zh ? '、' : ', ')}` : '',
     desc ? clip(desc, 200) : '',
+    ...byLines,
     '',
     zh ? `看房、提问、申请（链接在评论区）：${link('xiaohongshu')}` : `Viewings, questions, applications (link in the first comment): ${link('xiaohongshu')}`,
     tags.join(' '),
@@ -99,6 +103,7 @@ export function buildSharePack(f: ShareFacts, lang: 'zh' | 'en', links: Partial<
     amenitiesOf(f, lang, 8).length ? (zh ? '设施：' : 'Amenities: ') + amenitiesOf(f, lang, 8).join(zh ? '、' : ', ') : '',
     (f.utilities_included ?? []).filter(Boolean).length ? (zh ? '租金包含：' : 'Included: ') + (f.utilities_included ?? []).filter(Boolean).join(zh ? '、' : ', ') : '',
     desc,
+    ...byLines,
     '',
     zh ? `更多照片、看房与申请：${link('kijiji')}` : `More photos, viewings and applications: ${link('kijiji')}`,
   ].filter((l, i, a) => !(l === '' && a[i - 1] === ''))
@@ -109,6 +114,7 @@ export function buildSharePack(f: ShareFacts, lang: 'zh' | 'en', links: Partial<
     [where, rent, specs].filter(Boolean).join(' · '),
     f.available_date ? (zh ? `可入住 ${f.available_date}` : `Available ${f.available_date}`) : '',
     desc ? clip(desc, 160) : '',
+    ...byLines,
     '',
     zh ? `看房、提问、申请：${link('instagram')}（链接在简介）` : `Viewings, questions, applications: ${link('instagram')} (link in bio)`,
     '',
@@ -119,6 +125,8 @@ export function buildSharePack(f: ShareFacts, lang: 'zh' | 'en', links: Partial<
     ? `你好！这套房${f.address ? `（${f.address}${f.unit ? ` ${f.unit}` : ''}）` : ''}的照片、看房、提问和申请都在这里：${link('reply')}\n填一下申请表，我就能安排看房时间。${f.is_test ? `\n${TEST_TAG.zh}` : ''}`
     : `Hi! Photos, viewings, questions and the application for this place${f.address ? ` (${f.address}${f.unit ? ` ${f.unit}` : ''})` : ''} are all here: ${link('reply')}\nFill in the application and I can set up a viewing time.${f.is_test ? `\n${TEST_TAG.en}` : ''}`
 
+  const reply = by ? `${replyBody}\n${by}` : replyBody
+
   return [
     { channel: 'wechat', title: title || shortTitle(f, lang, 30), body: buildSharePost(f, lang, link('wechat')), hint: hint('wechat'), link: link('wechat') },
     { channel: 'xiaohongshu', title: shortTitle(f, lang, 20), body: xhsBody.join('\n'), hint: hint('xiaohongshu'), link: link('xiaohongshu') },
@@ -126,7 +134,7 @@ export function buildSharePack(f: ShareFacts, lang: 'zh' | 'en', links: Partial<
     { channel: 'facebook_marketplace', title: clip(title || shortTitle(f, lang, 100), 100), body: buildSharePost(f, lang, link('facebook_marketplace')), hint: hint('facebook_marketplace'), link: link('facebook_marketplace') },
     { channel: 'kijiji', title: shortTitle(f, lang, 64), body: kijijiBody.join('\n'), hint: hint('kijiji'), link: link('kijiji') },
     { channel: 'instagram', title: title || shortTitle(f, lang, 40), body: igBody.join('\n'), hint: hint('instagram'), link: link('instagram') },
-    { channel: 'reply', title: zh ? '回复问房的人' : 'Reply to an enquiry', body: replyBody, hint: hint('reply'), link: link('reply') },
+    { channel: 'reply', title: zh ? '回复问房的人' : 'Reply to an enquiry', body: reply, hint: hint('reply'), link: link('reply') },
     { channel: 'poster', title: zh ? '二维码海报' : 'QR poster', body: link('poster'), hint: hint('poster'), link: link('poster') },
   ]
 }

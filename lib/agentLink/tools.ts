@@ -71,7 +71,7 @@ export const PERSONAL_TOOLS: McpTool[] = [
   tool('list_pending', 'Waiting on the account holder',
     'What is waiting on the account holder: approvals their Stayloop AI Agent has prepared (a repair decision among them names the tool that can prepare the same decision here), the number of unread messages, and invitations to join a tenancy.'),
   tool('search_listings', 'Homes for rent on Stayloop',
-    'Search the homes publicly listed for rent on Stayloop — what anyone can browse at stayloop.ai/listings. Filter by `area` (a neighbourhood, street or postal prefix, e.g. "North York"), rent, bedrooms and move-in date. Returns what the public listing card shows: address (unless the landlord withheld it), neighbourhood, rent, bedrooms, bathrooms, size, availability, and the link to the listing. Listed by landlords on Stayloop itself; not an MLS feed and not the whole market.',
+    'Search the homes publicly listed for rent on Stayloop — what anyone can browse at stayloop.ai/listings. Filter by `area` (a neighbourhood, street or postal prefix, e.g. "North York"), rent, bedrooms and move-in date. Returns what the public listing card shows: address (unless the landlord withheld it), neighbourhood, rent, bedrooms, bathrooms, size, availability, and the link to the listing. Listed on Stayloop itself by landlords, or by a registered agent acting for one (`listed_by` then names the agent and the brokerage); not an MLS feed and not the whole market.',
     {
       area: { type: 'string', maxLength: 40, description: 'Neighbourhood, street or postal prefix to look for. "Toronto" alone is not a filter.' },
       min_rent: { type: 'integer', minimum: 0, maximum: 1000000, description: 'Lowest monthly rent, CAD.' },

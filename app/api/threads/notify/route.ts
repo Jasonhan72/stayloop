@@ -12,7 +12,7 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { underHourlyLimit } from '@/lib/rateLimit'
-import { displayNameFor, notifyThreadParties, type ThreadRow } from '@/lib/threads/server'
+import { displayNameFor, notifyThreadParties, threadListedBy, type ThreadRow } from '@/lib/threads/server'
 
 const UUID = /^[0-9a-f-]{36}$/i
 
@@ -53,6 +53,9 @@ export async function POST(req: Request) {
   const name = msg.sender_kind === 'admin' ? null : await displayNameFor(admin, ud.user.id)
   // Always "name（role）": the name is self-chosen, the role comes from the matter (review 2026-09-30).
   const base = msg.sender_kind === 'admin' ? null : (msg.sender_label || name)
-  const r = await notifyThreadParties(admin, t as ThreadRow, { messageId: msg.id, createdAt: msg.created_at, exceptUserId: ud.user.id, exceptEmail: ud.user.email ?? null, preview: msg.body.slice(0, 120), body: msg.body, senderLabel: base ? `${base}（${role.split(' / ')[0]}） / ${base} (${role.split(' / ').pop()})` : role })
+  // 代客发布 (2026-12-08): the landlord side of a represented listing writes as the listing agent —
+  // registered name with the brokerage, never 「房东」 and never a self-chosen display name.
+  const lb = msg.sender_kind === 'landlord' ? await threadListedBy(admin, t as ThreadRow) : null
+  const r = await notifyThreadParties(admin, t as ThreadRow, { messageId: msg.id, createdAt: msg.created_at, exceptUserId: ud.user.id, exceptEmail: ud.user.email ?? null, preview: msg.body.slice(0, 120), body: msg.body, senderLabel: lb ? `${lb.name}（挂牌经纪 · ${lb.brokerage}） / ${lb.name} (Listing agent · ${lb.brokerage})` : base ? `${base}（${role.split(' / ')[0]}） / ${base} (${role.split(' / ').pop()})` : role })
   return NextResponse.json({ ok: true, ...r })
 }

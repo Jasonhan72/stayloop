@@ -18,7 +18,7 @@ export async function GET(req: Request) {
   if (!link) return NextResponse.json({ error: 'not_found' }, { status: 404, headers: NO_STORE })
   const owned = await ownedListing(svc, user.id, (link as { listing_id: string }).listing_id)
   if (!owned) return NextResponse.json({ error: 'not_owner' }, { status: 403, headers: NO_STORE })
-  const { data: l } = await svc.from('listings').select('address, unit, city, monthly_rent, bedrooms, bathrooms, sqft, property_type, available_date, is_test').eq('id', owned.id).maybeSingle()
+  const { data: l } = await svc.from('listings').select('address, unit, city, monthly_rent, bedrooms, bathrooms, sqft, property_type, available_date, is_test, listed_by').eq('id', owned.id).maybeSingle()
   if (!l) return NextResponse.json({ error: 'not_found' }, { status: 404, headers: NO_STORE })
   const url = shortLink(siteUrl(), (link as { code: string }).code)
   const svg = posterSvg(l as PosterListing, url, lang, await qrPath(url))

@@ -30,7 +30,13 @@ type Row = {
   mls_number: string | null
   created_at: string
   landlord_id: string
+  /** 代客发布: the agent's declaration behind this listing, when an agent published it for a landlord client */
+  representation_id: string | null
 }
+
+/** 代客发布 (2026-12-08): what the agent declared — shown to the reviewer next to the listing it is attached to. */
+type Declaration = { id: string; address: string; unit: string | null; client_name: string; agreement_at: string; agreement_expires_at: string; agent_legal_name: string; reco_number: string | null; brokerage_name: string; created_at: string }
+const sameAddress = (a: string, b: string) => a.trim().toLowerCase().replace(/\s+/g, ' ') === b.trim().toLowerCase().replace(/\s+/g, ' ')
 
 export default function AdminVerifyPage() {
   const { lang } = useT()
@@ -53,16 +59,24 @@ export default function AdminVerifyPage() {
       .then(({ data }) => setAdminRole(data?.role ?? null))
   }, [auth.loading, auth.user])
 
+  const [decls, setDecls] = useState<Map<string, Declaration>>(new Map())
   const load = useCallback(async () => {
     setLoading(true)
     let q = supabase
       .from('listings')
-      .select('id,slug,address,unit,city,neighborhood,monthly_rent,bedrooms,property_type,source,verification_status,images,mls_number,created_at,landlord_id')
+      .select('id,slug,address,unit,city,neighborhood,monthly_rent,bedrooms,property_type,source,verification_status,images,mls_number,created_at,landlord_id,representation_id')
       .order('created_at', { ascending: false })
       .limit(100)
     if (tab === 'pending') q = q.eq('verification_status', 'pending')
     const { data } = await q
     setRows((data || []) as Row[])
+    // The declarations behind represented listings (admins may read them all: RLS on listing_representations).
+    const repIds = ((data || []) as Row[]).map((r) => r.representation_id).filter((x): x is string => !!x)
+    if (repIds.length) {
+      const { data: reps } = await supabase.from('listing_representations')
+        .select('id, address, unit, client_name, agreement_at, agreement_expires_at, agent_legal_name, reco_number, brokerage_name, created_at').in('id', repIds)
+      setDecls(new Map(((reps ?? []) as Declaration[]).map((d) => [d.id, d])))
+    } else setDecls(new Map())
     setLoading(false)
   }, [tab])
 
@@ -184,6 +198,24 @@ export default function AdminVerifyPage() {
                     ${r.monthly_rent?.toLocaleString() ?? '—'}/mo · {r.bedrooms ?? '—'}B · {r.property_type || '—'} · {[r.neighborhood, r.city].filter(Boolean).join(', ')}
                     {r.mls_number ? ` · MLS ${r.mls_number}` : ''} · {new Date(r.created_at).toLocaleDateString()}
                   </div>
+                  {r.representation_id && (() => {
+                    const d = decls.get(r.representation_id)
+                    return (
+                      <div className="mt-1.5 rounded-lg border border-agent/30 bg-white px-3 py-2 text-[12px] leading-relaxed text-body-2" data-testid="verify-representation">
+                        <span className="mr-1.5 rounded-full bg-agent/10 px-2 py-[2px] text-[11px] font-semibold text-agent">{zh ? '代客发布' : 'Listed for a client'}</span>
+                        {d ? (
+                          <>
+                            {zh ? '经纪 ' : 'Agent '}<b>{d.agent_legal_name}</b>{d.reco_number ? ` · RECO ${d.reco_number}` : ''} · <b>{d.brokerage_name}</b>
+                            {' · '}{zh ? '房东客户 ' : 'landlord client '}{d.client_name}
+                            {' · '}{zh ? '代理协议 ' : 'agreement '}{d.agreement_at} – {d.agreement_expires_at}
+                            {' · '}{zh ? '声明的地址 ' : 'declared address '}{d.address}{d.unit ? ` · ${d.unit}` : ''}
+                            {!sameAddress(d.address, r.address) && <span className="ml-1.5 font-semibold text-danger" data-testid="verify-representation-mismatch">{zh ? '与房源现在的地址不一致' : 'differs from the listing’s address now'}</span>}
+                            <div className="mt-0.5 text-[11.5px] text-body-3">{zh ? '经纪自己声明：与这位房东签有有效的书面代理协议、业主已书面同意刊登。Stayloop 没有看过这两份文件。' : 'The agent’s own declaration: a written representation agreement in force, and the owner’s written consent to advertise. Stayloop has not seen either document.'}</div>
+                          </>
+                        ) : (zh ? '声明没有读到' : 'the declaration could not be read')}
+                      </div>
+                    )
+                  })()}
                 </div>
                 <div className="flex items-center gap-2">
                   {r.slug && (

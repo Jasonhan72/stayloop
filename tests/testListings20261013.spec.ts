@@ -29,8 +29,8 @@ describe('the badge is rendered everywhere a listing appears', () => {
     expect((read('app/listings/[slug]/page.tsx').match(/data-testid="test-listing-badge"/g) || []).length).toBe(2)
   })
   it('the column travels through the search API, the similar-card columns and the AI search', () => {
-    expect(read('app/api/listings/search/route.ts')).toMatch(/display_avm,is_test'/)
-    expect(read('app/api/listings/[slug]/route.ts')).toMatch(/source, brokerage, is_test`/)
+    expect(read('app/api/listings/search/route.ts')).toMatch(/display_avm,is_test,listed_by'/)
+    expect(read('app/api/listings/[slug]/route.ts')).toMatch(/source, brokerage, is_test, listed_by`/)
     expect(read('lib/agent/listingSearch.ts')).toMatch(/verification_status,is_test,/)
     expect(read('lib/agent/types.ts')).toContain('is_test?: boolean')
   })

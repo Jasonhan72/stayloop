@@ -36,6 +36,7 @@ import { sendLeaseInvitation, leaseSendPreflight, buildLeaseInvite, type LeaseFo
 import { decisionNoticeFooter, guidelineFor, n1DeadlineFor } from '@/lib/ontario/rules'
 import { decisionNoticeFooterFor } from '@/lib/provinces/rules'
 import { listingProvince } from '@/lib/listingDisplay'
+import { listedByLine, parseListedBy } from '@/lib/listings/listedBy'
 import { leaseProvince, unitTermsOf } from '@/lib/provinces/lease'
 import { rentAmount } from '@/lib/agent/chatCopy'
 import { notifyUser } from '@/lib/push/notify'
@@ -1343,12 +1344,20 @@ async function executeShowingRequest(admin: Admin, userId: string, action: Actio
   const landlordIds = (landlordRows ?? []).map((r: { id: string }) => r.id)
   const { data: listing } = await admin
     .from('listings')
-    .select('id, address, unit, landlord_id, is_active, status')
+    .select('id, address, unit, landlord_id, is_active, status, listed_by')
     .eq('id', intent.listing_id)
     .maybeSingle()
   if (!listing || !landlordIds.includes(listing.landlord_id as string)) {
     return NextResponse.json({ executed: false, reason: 'listing is not yours' }, { status: 403 })
   }
+  // 代客发布 (2026-12-08): on a represented listing the one answering is the listing agent, and the
+  // mail says so — by registered name with the brokerage — instead of speaking as the landlord.
+  const lb = parseListedBy((listing as { listed_by?: unknown }).listed_by)
+  const whoZh = lb ? '挂牌经纪' : '房东'
+  const whoEn = lb ? 'the listing agent' : 'the landlord'
+  const WhoEn = lb ? 'The listing agent' : 'The landlord'
+  const repZh = lb ? `\n这套房由挂牌经纪 ${listedByLine(lb, true)} 代表房东出租。` : ''
+  const repEn = lb ? `\nThis home is listed by ${listedByLine(lb, false)}, acting for the landlord.` : ''
   // Off the market: "the landlord agreed to arrange a viewing" would be false (C7).
   if (listing.is_active === false || listing.status === 'archived') {
     return expireCard(admin, action.id, { reason: 'listing_inactive', listing_id: listing.id })
@@ -1380,23 +1389,23 @@ async function executeShowingRequest(admin: Admin, userId: string, action: Actio
   const body = isShowing
     ? `${tenant?.full_name || ''} 你好，
 
-你对 ${addr} 的看房请求房东已经收到并同意安排。` +
+你对 ${addr} 的看房请求${whoZh}已经收到并同意安排。` +
       (moveIn ? `你填写的期望入住日期：${moveIn}。` : '') +
-      (questions.length ? `\n你的提问房东也已收到，会在对话里回答：\n${questionText}\n` : '') +
+      (questions.length ? `\n你的提问${whoZh}也已收到，会在对话里回答：\n${questionText}\n` : '') +
       `
-请直接与房东约定时间。${contact}
+请直接与${whoZh}约定时间。${contact}${repZh}
 
 ` +
       `Hi ${tenant?.full_name || ''},
 
-The landlord has received your showing request for ${addr} and agreed to arrange a viewing.` +
+${WhoEn} has received your showing request for ${addr} and agreed to arrange a viewing.` +
       (moveIn ? ` Your preferred move-in date: ${moveIn}.` : '') +
       (questions.length ? ` Your question${questions.length > 1 ? 's were' : ' was'} received too and will be answered in the conversation.` : '') +
       `
-Please arrange the time directly with the landlord. ${contactEn}`
+Please arrange the time directly with ${whoEn}. ${contactEn}${repEn}`
     : `${tenant?.full_name || ''} 你好，
 
-你关于 ${addr} 的提问房东已经收到。${contact}
+你关于 ${addr} 的提问${whoZh}已经收到。${contact}${repZh}
 
 你的问题：
 ${questionText}
@@ -1404,22 +1413,22 @@ ${questionText}
 ` +
       `Hi ${tenant?.full_name || ''},
 
-The landlord has received your question${questions.length > 1 ? 's' : ''} about ${addr}. ${contactEn}`
+${WhoEn} has received your question${questions.length > 1 ? 's' : ''} about ${addr}. ${contactEn}${repEn}`
   const subject = isShowing
     ? `看房请求已确认 · ${addr} / Showing request accepted`
-    : `房东已收到你的提问 · ${addr} / Your question was received`
+    : `${whoZh}已收到你的提问 · ${addr} / Your question was received`
   if (preview) return PREVIEW({ subject, body, to })
   if (!(await claimExecution(admin, action.id))) return afterLostClaim(admin, action.id)
   const { html, text } = renderAgentMessageEmail({ subject, body })
   const token = th ? await replyTokenFor(admin, th.id, to, { kind: 'tenant', userId: tenantAuth, label: tenant?.full_name || null }) : null
-  const result = await sendEmail({ to, subject, html, text, replyTo: token ? replyAddress(token) : undefined, fromName: '房东 经 Stayloop' })
+  const result = await sendEmail({ to, subject, html, text, replyTo: token ? replyAddress(token) : undefined, fromName: `${whoZh} 经 Stayloop` })
   if (!result.ok) {
     await releaseClaim(admin, action.id, result.error)
     return NextResponse.json({ executed: false, reason: result.error || 'send failed' }, { status: 502 })
   }
   const acceptedIds = open.map((r) => r.id)
   await admin.from('showing_intents').update({ status: 'accepted' }).in('id', acceptedIds)
-  if (th) await postSystemMessage(admin, th.id, { body: isShowing ? '房东同意安排看房，请在这里约定时间 / The landlord agreed to arrange a viewing — pick a time here' : '房东已收到提问，会在这里回复 / The landlord received the question and will answer here', meta: { intent_id: intent.id, intent_ids: acceptedIds, action_id: action.id } })
+  if (th) await postSystemMessage(admin, th.id, { body: isShowing ? `${whoZh}同意安排看房，请在这里约定时间 / ${WhoEn} agreed to arrange a viewing — pick a time here` : `${whoZh}已收到提问，会在这里回复 / ${WhoEn} received the question and will answer here`, meta: { intent_id: intent.id, intent_ids: acceptedIds, action_id: action.id } })
   // The landlord's receipt names the prospect, never their address (relay).
   // One role word (executedText translates it), never a mixed-language string.
   const shownTo = tenant?.full_name || '咨询的租客'
@@ -1458,7 +1467,7 @@ async function executeSendDecision(admin: Admin, userId: string, action: ActionR
   if (!decision) return NextResponse.json({ executed: false, reason: 'decision missing' }, { status: 422 })
   const { data: app } = await admin
     .from('applications')
-    .select('id, first_name, last_name, email, status, decision_notified_at, listing:listings(id, address, unit, landlord_id, city, postal_code, province)')
+    .select('id, first_name, last_name, email, status, decision_notified_at, listing:listings(id, address, unit, landlord_id, city, postal_code, province, listed_by)')
     .eq('id', appId)
     .maybeSingle()
   if (!app) return NextResponse.json({ executed: false, reason: 'application not found' }, { status: 404 })
@@ -1487,7 +1496,15 @@ async function executeSendDecision(admin: Admin, userId: string, action: ActionR
   const reason = typeof m.reason === 'string' ? m.reason.replace(/<[^>]*>/g, '').trim().slice(0, 600) : ''
   // Relay (消息系统 A 期): no personal address — the applicant replies to this email and it lands in the application conversation.
   void callerEmail
-  const contact = '有问题直接回复这封邮件，回复会进这份申请的对话记录，房东会看到。 / Questions? Reply to this email — it goes into this application’s conversation and the landlord sees it.'
+  // 代客发布 (2026-12-08): the decision is the landlord's; on a represented listing the notice says who
+  // is passing it on (registered name + brokerage), and never promises a signing link — a lease on such
+  // a listing is prepared as a draft and signed with the landlord, not sent from Stayloop.
+  const lb = parseListedBy((listing as { listed_by?: unknown }).listed_by)
+  const contact = lb
+    ? '有问题直接回复这封邮件，回复会进这份申请的对话记录，挂牌经纪会看到。 / Questions? Reply to this email — it goes into this application’s conversation and the listing agent sees it.'
+    : '有问题直接回复这封邮件，回复会进这份申请的对话记录，房东会看到。 / Questions? Reply to this email — it goes into this application’s conversation and the landlord sees it.'
+  const viaZh = lb ? `这封通知由挂牌经纪 ${listedByLine(lb, true)} 代表房东发出。\n` : ''
+  const viaEn = lb ? `This notice is sent by ${listedByLine(lb, false)}, the listing agent acting for the landlord.\n` : ''
   const province = listingProvince(listing)
   const inOntario = province === 'ON'
   const footer = inOntario
@@ -1496,7 +1513,11 @@ async function executeSendDecision(admin: Admin, userId: string, action: ActionR
   const noticeRule = inOntario ? 'CRA-10-7-notice' : `${province}-decision-notice`
   let subject: string
   let body: string
-  if (decision === 'approved' && !inOntario) {
+  if (decision === 'approved' && lb) {
+    // A represented listing: the lease is drafted here and signed with the landlord, so no signing link is promised.
+    subject = `申请已录取 · ${addr} / Your application was approved`
+    body = `${name} 你好，\n\n${viaZh}关于 ${addr} 的租房申请，房东已决定录取你。接下来挂牌经纪会和你联系签订租约，请留意这个邮箱。\n${contact}\n\nHi ${name},\n\n${viaEn}Good news — the landlord has approved your application for ${addr}. The listing agent will be in touch about signing the lease; watch this inbox.\n\n${footer}`
+  } else if (decision === 'approved' && !inOntario) {
     // Stayloop drafts and e-signs only Ontario's standard lease; elsewhere the landlord signs on their province's form.
     subject = `申请已录取 · ${addr} / Your application was approved`
     body = `${name} 你好，\n\n关于 ${addr} 的租房申请，房东已决定录取你。接下来房东会和你联系签订租约，请留意这个邮箱。\n${contact}\n\nHi ${name},\n\nGood news — the landlord has approved your application for ${addr}. The landlord will be in touch about signing the lease; watch this inbox.\n\n${footer}`
@@ -1505,10 +1526,10 @@ async function executeSendDecision(admin: Admin, userId: string, action: ActionR
     body = `${name} 你好，\n\n关于 ${addr} 的租房申请，房东已决定录取你。接下来房东会通过 Stayloop 把安省标准租约发到这个邮箱，请留意签署链接。\n${contact}\n\nHi ${name},\n\nGood news — the landlord has approved your application for ${addr}. The Ontario standard lease will follow to this address through Stayloop; watch for the signing link.\n\n${footer}`
   } else if (decision === 'needs_more') {
     subject = `申请需要补充材料 · ${addr} / Your application needs more information`
-    body = `${name} 你好，\n\n关于 ${addr} 的租房申请，房东需要你补充以下材料后才能继续：\n${reason || '（房东未填写具体项目，请直接回复询问）'}\n${contact}\n\nHi ${name},\n\nBefore the landlord can continue with your application for ${addr}, they need the following:\n${reason || '(not specified — reply to ask)'}\n\n${footer}`
+    body = `${name} 你好，\n\n${viaZh}关于 ${addr} 的租房申请，房东需要你补充以下材料后才能继续：\n${reason || '（房东未填写具体项目，请直接回复询问）'}\n${contact}\n\nHi ${name},\n\n${viaEn}Before the landlord can continue with your application for ${addr}, they need the following:\n${reason || '(not specified — reply to ask)'}\n\n${footer}`
   } else {
     subject = `申请结果 · ${addr} / Your application decision`
-    body = `${name} 你好，\n\n很遗憾，关于 ${addr} 的租房申请，房东这次没有选择你。${reason ? `房东给出的理由：${reason}` : ''}\n${contact}\n\nHi ${name},\n\nWe are sorry — the landlord did not select your application for ${addr} this time.${reason ? ` The landlord's stated reason: ${reason}` : ''}\n\n${footer}`
+    body = `${name} 你好，\n\n${viaZh}很遗憾，关于 ${addr} 的租房申请，房东这次没有选择你。${reason ? `房东给出的理由：${reason}` : ''}\n${contact}\n\nHi ${name},\n\n${viaEn}We are sorry — the landlord did not select your application for ${addr} this time.${reason ? ` The landlord's stated reason: ${reason}` : ''}\n\n${footer}`
   }
   if (preview) return PREVIEW({ subject, body, to })
   // (The per-user send cap is bumped once in POST for every mail executor.)
@@ -1516,7 +1537,7 @@ async function executeSendDecision(admin: Admin, userId: string, action: ActionR
   const { html, text } = renderAgentMessageEmail({ subject, body })
   const appThread = await ensureThread(admin, 'application', app.id, { title: addr, createdBy: userId })
   const appToken = appThread ? await replyTokenFor(admin, appThread.id, to, { kind: 'tenant', userId: null, label: name === 'there' ? null : name }) : null
-  const result = await sendEmail({ to, subject, html, text, replyTo: appToken ? replyAddress(appToken) : undefined, fromName: '房东 经 Stayloop' })
+  const result = await sendEmail({ to, subject, html, text, replyTo: appToken ? replyAddress(appToken) : undefined, fromName: lb ? '挂牌经纪 经 Stayloop' : '房东 经 Stayloop' })
   if (!result.ok) {
     await releaseClaim(admin, action.id, result.error)
     return NextResponse.json({ executed: false, reason: result.error || 'send failed' }, { status: 502 })
@@ -1531,7 +1552,7 @@ async function executeSendDecision(admin: Admin, userId: string, action: ActionR
   // 节点 4: a copy of the decision notice in the application thread; the email is the notice.
   {
     const th = await ensureThread(admin, 'application', app.id, { title: addr, createdBy: userId })
-    if (th) await postSystemMessage(admin, th.id, { kind: 'formal_copy', senderKind: 'landlord', senderId: userId, actingRole: 'landlord', senderLabel: '房东 · 决定通知 / Landlord · decision notice', body: `${subject}\n\n${body}`, meta: { notice: 'decision', decision, sent_to: to, rule: noticeRule } })
+    if (th) await postSystemMessage(admin, th.id, { kind: 'formal_copy', senderKind: 'landlord', senderId: userId, actingRole: 'landlord', senderLabel: lb ? '挂牌经纪 · 决定通知 / Listing agent · decision notice' : '房东 · 决定通知 / Landlord · decision notice', body: `${subject}\n\n${body}`, meta: { notice: 'decision', decision, sent_to: to, rule: noticeRule } })
   }
   const executionResult = { ok: true, kind: 'email', email_id: result.id, sent_to: to, decision }
   return finalizeExecution(admin, userId, action, 'executed_send_decision', executionResult, { application_id: app.id, decision, sent_to: to, email_id: result.id, reason_given: !!reason })
@@ -1554,6 +1575,11 @@ async function executeSendLease(admin: Admin, userId: string, action: ActionRow,
     .eq('id', leaseId)
     .maybeSingle<LeaseForSend>()
   if (!lease || !lease.landlord_id || !landlordIds.includes(lease.landlord_id)) return NextResponse.json({ executed: false, reason: 'lease not found or not yours' }, { status: 403 })
+  // 代客发布 (2026-12-08): a lease on a represented listing is a draft the landlord signs in person — never sent from here.
+  {
+    const { data: rep } = await admin.from('lease_documents').select('representation_id').eq('id', lease.id).maybeSingle<{ representation_id: string | null }>()
+    if (rep?.representation_id) return expireCard(admin, action.id, { reason: 'represented_lease_is_draft_only', lease_id: lease.id })
+  }
   const pre = leaseSendPreflight(lease)
   // 409 = signed, ended or not a signable record any more: the card is spent.
   if (!pre.ok) return pre.status === 409 ? expireCard(admin, action.id, { reason: pre.error, lease_id: lease.id }) : NextResponse.json({ executed: false, reason: pre.error }, { status: pre.status })

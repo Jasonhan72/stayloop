@@ -187,6 +187,8 @@ const REASON_TEXT: Record<string, Bi> = {
   'listing not found or not yours': { zh: '找不到这套房源，或者它不是你的', en: 'the listing could not be found, or it is not yours' },
   nothing_posted: { zh: '这套房源外面已经没有记录在案的帖子了，不用再撤', en: 'no outside ads are recorded for this listing any more — nothing left to pull' },
   listing_inactive: { zh: '房源已下架', en: 'the listing is no longer active' },
+  // 代客发布 2026-12-08: a lease on a listing an agent published for a landlord is never sent from the agent's account.
+  represented_lease_is_draft_only: { zh: '这是代客发布房源上的租约：只起草，由房东本人签字，不从这里发出', en: 'this lease is on a listing published for a landlord client: it is a draft the landlord signs in person, and is not sent from here' },
   ticket_closed: { zh: '这张报修单已经关闭', en: 'this repair ticket is already closed' },
   quote_changed: { zh: '报价在你批准之后变了，请先看新的报价', en: 'the quote changed after you approved it — review the new one first' },
   quote_expired: { zh: '报价已过有效期', en: 'the quote has expired' },

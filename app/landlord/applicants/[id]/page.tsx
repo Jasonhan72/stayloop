@@ -25,6 +25,7 @@ import { notifyPendingChanged } from '@/lib/agent/pendingCount'
 import type { PendingAction } from '@/lib/agent/types'
 import { inUndoWindow, noticeConfirmedSent, noticeControls, noticeDecisionOf, noticeReasonText, pickNoticeCards, type NoticeDecision, type NoticeRow } from '../noticeState'
 import { listingProvince } from '@/lib/listingDisplay'
+import { loadRepresentationsOf } from '@/lib/agentListings/represent'
 import { humanRights, rulesFor } from '@/lib/provinces/rules'
 
 const UNDO_MS = 60_000 // same window as the to-do page (lib/agent/useAgentSession.ts)
@@ -85,7 +86,7 @@ type AppDetail = {
   decision_notified_at: string | null
   decision_reason: string | null
   files: ApplicationFile[] | null
-  listing: { address: string | null; unit: string | null; monthly_rent: number | null; city?: string | null; postal_code?: string | null; province?: string | null } | null
+  listing: { address: string | null; unit: string | null; monthly_rent: number | null; city?: string | null; postal_code?: string | null; province?: string | null; representation_id?: string | null } | null
 }
 
 // The decision wording follows the listing's province (2026-10-02 · 「外省的要查外省的法规，不要用安省
@@ -115,6 +116,15 @@ function RealApplicantDetail({ id }: { id: string }) {
   const aiName = useAIName()
   const { user, loading: authLoading } = useAuth()
   const [app, setApp] = useState<AppDetail | null | 'missing'>(null)
+  // 代客发布 (2026-12-08): the landlord client's name when the application is on a home listed for them.
+  const [repClient, setRepClient] = useState('')
+  const repIdOfApp = app && app !== 'missing' ? app.listing?.representation_id ?? null : null
+  useEffect(() => {
+    if (!repIdOfApp) { setRepClient(''); return }
+    let on = true
+    void loadRepresentationsOf(supabase, [repIdOfApp]).then((m) => { if (on) setRepClient(m.get(repIdOfApp)?.client_name ?? '') })
+    return () => { on = false }
+  }, [repIdOfApp])
   // A failed read is not a missing application (code review 2026-11-15 S3-30): own screen, with a retry.
   const [loadFailed, setLoadFailed] = useState(false)
   const [reloadTick, setReloadTick] = useState(0)
@@ -161,7 +171,7 @@ function RealApplicantDetail({ id }: { id: string }) {
       const { data, error } = await supabase
         .from('applications')
         .select(
-          'id, first_name, last_name, ai_extracted_name, monthly_income, employer_name, job_title, ai_score, ai_summary, ai_dimension_notes, doc_authenticity_score, payment_ability_score, court_records_score, stability_score, behavior_signals_score, info_consistency_score, ltb_records_found, status, created_at, archived_at, decision_notified_at, decision_reason, files, viewed_at, listing:listings(address, unit, monthly_rent, city, postal_code, province)',
+          'id, first_name, last_name, ai_extracted_name, monthly_income, employer_name, job_title, ai_score, ai_summary, ai_dimension_notes, doc_authenticity_score, payment_ability_score, court_records_score, stability_score, behavior_signals_score, info_consistency_score, ltb_records_found, status, created_at, archived_at, decision_notified_at, decision_reason, files, viewed_at, listing:listings(address, unit, monthly_rent, city, postal_code, province, representation_id)',
         )
         .eq('id', id)
         .maybeSingle()
@@ -579,6 +589,14 @@ function RealApplicantDetail({ id }: { id: string }) {
             <div className="font-mono text-[11.5px] text-body-3">
               {zh ? `申请 · ${unitLabel} · ${daysAgo(app.created_at, true)}` : `Application · ${unitLabel} · ${daysAgo(app.created_at, false)}`}
             </div>
+            {app.listing?.representation_id && (
+              <div className="mt-1.5 max-w-[560px] text-[12px] leading-relaxed text-body-2" data-testid="applicant-represented-note">
+                <span className="mr-1.5 rounded-full bg-agent/10 px-2 py-[2px] text-[11px] font-semibold text-agent">{zh ? `代客${repClient ? ` · ${repClient}` : ''}` : `For a client${repClient ? ` · ${repClient}` : ''}`}</span>
+                {zh
+                  ? '这套房是你代房东客户发布的：录取与否由房东决定，发给申请人的通知会写明是你（注册名和经纪公司）代表房东发出；租约在这里只起草，由房东本人签字。'
+                  : 'You listed this home for a landlord client: the landlord decides, notices to the applicant say they come from you (registered name and brokerage) acting for the landlord, and the lease is only drafted here — the landlord signs it.'}
+              </div>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">

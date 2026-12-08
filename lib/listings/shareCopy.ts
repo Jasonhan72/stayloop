@@ -4,6 +4,7 @@
 // every post links back to the Stayloop listing page, where viewing, questions and applications
 // stay (message relay, application tracking, screening).
 import { amenityLabel } from '@/lib/listingInsights'
+import { listedByLine, parseListedBy } from '@/lib/listings/listedBy'
 import { AMENITY_VOCAB } from '@/lib/listings/quickDraft'
 
 export type ShareFacts = {
@@ -22,6 +23,18 @@ export type ShareFacts = {
   utilities_included?: string[] | null
   pet_policy?: string | null
   is_test?: boolean | null
+  /** 代客发布: the stored listings.listed_by — a registered agent listing the home for the landlord */
+  listed_by?: unknown
+}
+
+/**
+ * 代客发布 (2026-12-08): the post is then the agent's own advertisement on another channel, so it
+ * names the agent with the employing brokerage (O. Reg. 567/05 s.12.1). Empty for a landlord's own home.
+ */
+export function shareListerLine(f: Pick<ShareFacts, 'listed_by'>, lang: 'zh' | 'en'): string {
+  const lb = parseListedBy(f.listed_by)
+  if (!lb) return ''
+  return lang === 'zh' ? `挂牌经纪：${listedByLine(lb, true)}` : `Listed by ${listedByLine(lb, false)}`
 }
 
 const TYPE: Record<string, { zh: string; en: string }> = {
@@ -72,6 +85,8 @@ export function buildSharePost(f: ShareFacts, lang: 'zh' | 'en', url: string): s
   if (ut.length) lines.push((zh ? '租金包含：' : 'Included: ') + ut.join(zh ? '、' : ', '))
   const d = firstParagraph(f.description, lang)
   if (d) lines.push('', d)
+  const by = shareListerLine(f, lang)
+  if (by) lines.push('', by)
   lines.push('', zh ? `看房、提问、申请都在这里：${url}` : `Viewings, questions and applications: ${url}`)
   return lines.join('\n')
 }

@@ -107,7 +107,7 @@ describe('/landlord/leases/new · a home outside Ontario gets the province card,
 describe('/landlord/applicants/[id] · decision copy follows the listing province', () => {
   const page = read('app/landlord/applicants/[id]/page.tsx')
   it('reads the province with the listing and keeps every Ontario string', () => {
-    expect(page).toContain('listing:listings(address, unit, monthly_rent, city, postal_code, province)')
+    expect(page).toContain('listing:listings(address, unit, monthly_rent, city, postal_code, province, representation_id)')
     expect(page).toContain("const code = listing ? listingProvince(listing) : 'ON'")
     // Ontario literals (also pinned by threeRoleFilm / siteTest specs)
     expect(page).toContain('`批准后我会给${applicantWhoSp}发录取通知（发到 TA 申请时填写的邮箱），并说明租约随后送达。信里固定带《消费者报告法》s.10(7) 与 OHRC 声明。`')
@@ -159,7 +159,7 @@ describe('send_decision executor · the footer and rule follow the listing provi
   const route = read('app/api/agent/execute/route.ts')
   const fn = between(route, 'async function executeSendDecision(', '\n}\n')
   it('reads the province from the application’s listing and branches on it', () => {
-    expect(fn).toContain("listing:listings(id, address, unit, landlord_id, city, postal_code, province)")
+    expect(fn).toContain("listing:listings(id, address, unit, landlord_id, city, postal_code, province, listed_by)")
     expect(fn).toContain('const province = listingProvince(listing)')
     expect(fn).toContain("? `${decisionNoticeFooter('zh')}\\n\\n${decisionNoticeFooter('en')}`")
     expect(fn).toContain(": `${decisionNoticeFooterFor(province, 'zh')}\\n\\n${decisionNoticeFooterFor(province, 'en')}`")

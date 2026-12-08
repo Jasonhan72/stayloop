@@ -3,6 +3,7 @@
 // first" on imported and quick-entered leases, which have no terms document:
 // sending always failed with a raw English 422 and signing stamped a landlord
 // signature on nothing, after which the guard froze the row for good.
+import { repProblemText } from '@/lib/agentListings/represent'
 
 export type LeaseLike = {
   status: string | null
@@ -67,6 +68,8 @@ export function leaseIsRecordOnly(l: LeaseLike): boolean {
 /** Route errors the landlord can act on, in words (the page used to print the route's English string). */
 export function leaseActionErrorText(error: string | null | undefined, zh: boolean): string {
   const e = String(error || '')
+  // 代客发布 (2026-12-08): a lease on a listing published for a landlord client is the agent's draft.
+  if (/represented_lease_is_draft_only/.test(e)) return repProblemText('represented_lease_is_draft_only', zh) ?? e
   if (/terms incomplete|lease_no_terms/.test(e)) {
     return zh ? '这份租约没有完整的条款文档（导入或快速录入的记录），不能在线发送或签署。请用「起草这份租约的标准租约」生成一份可签署的租约。' : 'This lease has no full terms document (an imported or quick-entered record), so it cannot be sent or signed online. Use “Draft a standard lease for this tenancy” to make a signable one.'
   }

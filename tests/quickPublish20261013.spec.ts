@@ -59,7 +59,7 @@ describe('wiring', () => {
   })
   it('the page publishes through the shared gate, drafts copy deterministically and asks the TRESA disclosure', () => {
     const p = read('app/dashboard/listings/quick/page.tsx')
-    expect(p).toContain('publishListing(supabase, row(slug)')
+    expect(p).toContain('publishListing(supabase, row(slug, repId)')
     expect(p).toContain('buildListingRow(')
     expect(p).toContain('draftListingCopy({')
     expect(p).toContain('<RegistrantDisclosureModal')

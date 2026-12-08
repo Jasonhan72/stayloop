@@ -40,8 +40,8 @@ describe('8.25 / 8.07 reliability notice + copyright on every listing page', () 
     expect(notice).toMatch(/被认为可靠，但不保证准确/)
     expect(notice).toMatch(/deemed reliable but is not guaranteed accurate/)
     // 2026-10-13: no MLS feed, no Realtor.ca reads — the notice names landlords as the only source and carries no MLS line
-    expect(notice).toMatch(/来源：房东在 Stayloop 直接发布的房源/)
-    expect(notice).toMatch(/Sources: listings published directly by landlords on Stayloop/)
+    expect(notice).toMatch(/来源：房东，或代表房东的持牌经纪，在 Stayloop 直接发布的房源/)
+    expect(notice).toMatch(/Sources: listings published directly on Stayloop by landlords, or by registered agents acting for them/)
     expect(notice.replace(/^\/\/.*$/gm, '')).not.toMatch(/MLS|Realtor\.ca|SPONSOR/)
     expect(read('components/listings/ListingDataNotice.tsx')).toContain('data-testid="listing-data-notice"')
   })
@@ -279,7 +279,7 @@ describe('public listing reads go through rate-limited server routes', () => {
     for (const heavy of ['description', 'price_history', 'broker_phone', 'transit']) expect(search.match(/CARD_COLUMNS = '([^']+)'/)![1]).not.toContain(heavy)
   })
   it('the detail route hides private columns, withholds the address, honours the owner preview and feed staleness', () => {
-    expect(detailRoute).toContain("const PRIVATE_COLUMNS = ['broker_phone', 'realtor_check', 'management_company'] as const")
+    expect(detailRoute).toContain("const PRIVATE_COLUMNS = ['broker_phone', 'realtor_check', 'management_company', 'representation_id'] as const")
     expect(detailRoute).toContain("!owner && out.display_address === false ? withheld(out) : out")
     // 2026-11-16 (code review S3-18, tail): verified only — the Realtor.ca branch is gone here too
     expect(detailRoute).toContain("const publiclyVisible = l.verification_status === 'verified' && l.display_internet !== false && !stale")

@@ -26,6 +26,7 @@ type LeaseRow = {
   landlord_signature: { name: string } | null
   tenant_signature: { name: string } | null
   landlord_id: string | null
+  representation_id?: string | null
 }
 
 function adminClient() {
@@ -84,7 +85,7 @@ export async function POST(req: Request) {
     if (visible) {
       const { data } = await admin
         .from('lease_documents')
-        .select('id, status, terms, tenant_name, tenant_email, unit_label, sign_token, landlord_signature, tenant_signature, landlord_id')
+        .select('id, status, terms, tenant_name, tenant_email, unit_label, sign_token, landlord_signature, tenant_signature, landlord_id, representation_id')
         .eq('id', visible.id)
         .maybeSingle<LeaseRow>()
       lease = data
@@ -98,6 +99,11 @@ export async function POST(req: Request) {
       const ownsLandlordSide = (mine ?? []).some((l: { id: string }) => l.id === lease!.landlord_id)
       if (!ownsLandlordSide) {
         return NextResponse.json({ error: 'not the landlord on this lease' }, { status: 403 })
+      }
+      // 代客发布 (2026-12-08): the account on the landlord side of a represented lease is the agent's.
+      // An agent does not sign for the landlord — the draft is printed and the landlord signs it.
+      if (lease.representation_id) {
+        return NextResponse.json({ error: 'represented_lease_is_draft_only', detail: 'the landlord signs this lease in person; the listing agent cannot sign for them' }, { status: 409 })
       }
     }
   } else {

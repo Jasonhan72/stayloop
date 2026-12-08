@@ -9,6 +9,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import { humanRights, type ProvinceCode } from '@/lib/provinces'
+import { listerWord, representsLandlordNote, type ListedBy } from '@/lib/listings/listedBy'
 
 export type ShowingKind = 'showing' | 'question'
 
@@ -49,6 +50,7 @@ export function ShowingRequestModal({
   signedIn,
   onClose,
   province,
+  listedBy,
 }: {
   zh: boolean
   kind: ShowingKind
@@ -59,6 +61,9 @@ export function ShowingRequestModal({
   /** The listing's province (lib/listingDisplay listingProvince). Ontario (or none) keeps the OHRC
    *  sentence; elsewhere the province's own human-rights law is named (2026-10-02). */
   province?: ProvinceCode | null
+  /** 代客发布 (2026-12-08): set when a registered agent lists the home for the landlord — the request
+   *  goes to that agent, and every sentence here says so instead of 「房东」. */
+  listedBy?: ListedBy | null
 }) {
   const [moveIn, setMoveIn] = useState('')
   const [message, setMessage] = useState('')
@@ -70,7 +75,9 @@ export function ShowingRequestModal({
   const isShowing = kind === 'showing'
   // Outside Ontario: that province's human-rights law and its protected grounds (verified facts), never OHRC.
   const hr = province && province !== 'ON' ? humanRights(province, zh ? 'zh' : 'en') : null
-  const title = isShowing ? (zh ? '预约看房' : 'Request a viewing') : (zh ? '向房东提问' : 'Ask the landlord')
+  const who = listerWord(listedBy, zh)
+  const Who = listerWord(listedBy, zh, true)
+  const title = isShowing ? (zh ? '预约看房' : 'Request a viewing') : (zh ? `向${who}提问` : `Ask ${who}`)
 
   async function submit() {
     setError(null)
@@ -122,8 +129,8 @@ export function ShowingRequestModal({
         {!signedIn ? (
           <div className="mt-5 rounded-xl border border-line-divider bg-surface-chip p-4 text-[13.5px] leading-relaxed text-body-2">
             {zh
-              ? '登录后再提交（Google 或邮箱 + 密码）：房东在「消息」里回复你，你会收到提醒；双方都看不到对方的私人邮箱。'
-              : 'Sign in first (Google or email + password): the landlord replies under Messages and you get a reminder; neither side sees the other’s personal email.'}
+              ? `登录后再提交（Google 或邮箱 + 密码）：${who}在「消息」里回复你，你会收到提醒；双方都看不到对方的私人邮箱。`
+              : `Sign in first (Google or email + password): ${who} replies under Messages and you get a reminder; neither side sees the other’s personal email.`}
             <div className="mt-3">
               <Link href={`/login?next=${encodeURIComponent(typeof window !== 'undefined' ? window.location.pathname : '/listings')}`} className="sl-btn-primary !px-5 !py-2 !text-[13.5px]">{zh ? '登录后继续 →' : 'Sign in to continue →'}</Link>
             </div>
@@ -132,8 +139,8 @@ export function ShowingRequestModal({
           <div className="mt-5 rounded-xl border border-success/30 bg-success/5 p-4 text-[13.5px] leading-relaxed text-body-2">
             {done.delivered
               ? (zh
-                  ? <>已发给房东{done.merged ? '（并入了你和这套房源的同一段对话）' : ''}。房东会在「消息」里的这段对话回复你，你也会收到提醒；双方都看不到对方的私人邮箱。{done.threadId && <> <Link href={`/messages?t=${done.threadId}`} className="font-semibold text-brand">打开对话 →</Link></>}</>
-                  : <>Sent to the landlord{done.merged ? ' (added to your existing conversation about this listing)' : ''}. They reply in this conversation under Messages, and you get a reminder; neither side sees the other&apos;s personal email.{done.threadId && <> <Link href={`/messages?t=${done.threadId}`} className="font-semibold text-brand">Open conversation →</Link></>}</>)
+                  ? <>已发给{who}{done.merged ? '（并入了你和这套房源的同一段对话）' : ''}。{who}会在「消息」里的这段对话回复你，你也会收到提醒；双方都看不到对方的私人邮箱。{done.threadId && <> <Link href={`/messages?t=${done.threadId}`} className="font-semibold text-brand">打开对话 →</Link></>}</>
+                  : <>Sent to {who}{done.merged ? ' (added to your existing conversation about this listing)' : ''}. They reply in this conversation under Messages, and you get a reminder; neither side sees the other&apos;s personal email.{done.threadId && <> <Link href={`/messages?t=${done.threadId}`} className="font-semibold text-brand">Open conversation →</Link></>}</>)
               : showingUndeliveredText(done.reason, zh)}
             <div className="mt-3 text-right">
               <button type="button" onClick={onClose} className="sl-btn-secondary !px-5 !py-2 !text-[13.5px]">{zh ? '好' : 'OK'}</button>
@@ -161,14 +168,15 @@ export function ShowingRequestModal({
                   : (zh ? '例如：水电网包含在租金里吗？车位另收费吗？' : 'e.g. are utilities included? Is parking extra?')}
               />
             </label>
+            {listedBy && <p className="rounded-lg border border-line-divider bg-surface-chip px-3 py-2 text-[12px] leading-relaxed text-body-2" data-testid="showing-represented-note">{representsLandlordNote(listedBy, zh)}</p>}
             <p className="text-[11.5px] leading-relaxed text-body-3">
               {hr
                 ? (zh
-                    ? `房东只会看到你的姓名和这里写的内容，看不到你的邮箱。看房与提问不需要、也不应提供受${hr.law}保护的个人信息，例如${hr.examples}。`
-                    : `The landlord sees only your name and what you write here — not your email. You need not — and should not — share information about any ground protected by ${hr.law}, for example ${hr.examples}.`)
+                    ? `${who}只会看到你的姓名和这里写的内容，看不到你的邮箱。看房与提问不需要、也不应提供受${hr.law}保护的个人信息，例如${hr.examples}。`
+                    : `${Who} sees only your name and what you write here — not your email. You need not — and should not — share information about any ground protected by ${hr.law}, for example ${hr.examples}.`)
                 : zh
-                ? '房东只会看到你的姓名和这里写的内容，看不到你的邮箱。按 OHRC 租房政策，看房与提问不需要、也不应提供家庭状况、国籍、收入来源等受保护信息。'
-                : 'The landlord sees only your name and what you write here — not your email. Under OHRC housing policy you need not — and should not — share protected information such as family status, nationality or source of income.'}
+                ? `${who}只会看到你的姓名和这里写的内容，看不到你的邮箱。按 OHRC 租房政策，看房与提问不需要、也不应提供家庭状况、国籍、收入来源等受保护信息。`
+                : `${Who} sees only your name and what you write here — not your email. Under OHRC housing policy you need not — and should not — share protected information such as family status, nationality or source of income.`}
             </p>
             {error && <div className="rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-[12.5px] text-danger">{error}</div>}
             <div className="flex justify-end gap-2">

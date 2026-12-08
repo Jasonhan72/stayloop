@@ -18,6 +18,8 @@ import ThreadPanel from '@/components/threads/ThreadPanel'
 import MessageButton from '@/components/messages/MessageButton'
 import { useRealtorListings } from '@/lib/messages/realtorListings'
 import { effectiveProvince, rulesFor } from '@/lib/provinces'
+import { useListedBy } from '@/lib/listings/useListedBy'
+import { listerWord, representsLandlordNote } from '@/lib/listings/listedBy'
 
 const OWNER: Record<string, { zh: string; en: string }> = {
   viewed: { zh: '房东', en: 'the landlord' },
@@ -54,9 +56,23 @@ export default function TenantApplicationPage({ params }: { params: Promise<{ id
   // Outside Ontario the page names no Ontario lease or statute (2026-10-02 · 「外省的要查外省的法规，
   // 不要用安省的法规和说法」): the province's own adverse-decision right, else its privacy-law access right.
   const rules = app ? rulesFor(effectiveProvince({ address: app.listing_address })) : null
-  const next = (key: string) => rules && key === 'lease'
+  // 代客发布 (2026-12-08): a registered agent listed this home for the landlord. The applicant deals with
+  // that agent, and the lease does not arrive as a Stayloop signing link — said here as on the listing page.
+  const listers = useListedBy(app?.listing_id ? [app.listing_id] : [])
+  const listedBy = app?.listing_id ? listers.get(app.listing_id) ?? null : null
+  const who = listerWord(listedBy, zh)
+  const REP_NEXT: Record<string, { zh: string; en: string }> = {
+    viewed: { zh: '等挂牌经纪打开你的申请。', en: 'Waiting for the listing agent to open your application.' },
+    screened: { zh: '挂牌经纪已查看，通常接下来会发起筛查（你不会看到分数，只会看到进度）。', en: 'The listing agent opened it; a screening usually follows (you see progress, never a score).' },
+    lease: { zh: '已录取。挂牌经纪会和你联系签订租约；租约由房东本人签字，不在 Stayloop 上在线签署。', en: 'Approved. The listing agent will be in touch about the lease; the landlord signs it in person, not online on Stayloop.' },
+  }
+  const next = (key: string) => listedBy && REP_NEXT[key]
+    ? (zh ? REP_NEXT[key].zh : REP_NEXT[key].en)
+    : rules && key === 'lease'
     ? (zh ? '已录取。房东会和你联系签订租约。' : 'Approved. The landlord will be in touch about signing the lease.')
     : (zh ? NEXT[key].zh : NEXT[key].en)
+  const ownerOf = (key: string) => listedBy && (key === 'viewed' || key === 'screened') ? { zh: '挂牌经纪', en: 'the listing agent' } : OWNER[key]
+  const stepLabel = (st: TrackStep) => listedBy && st.key === 'viewed' ? { zh: '挂牌经纪已查看', en: 'Listing agent opened it' } : st.label
   return (
     <WorkspaceShell role="tenant" hideAside>
       <div className="mx-auto max-w-[760px]">
@@ -80,8 +96,11 @@ export default function TenantApplicationPage({ params }: { params: Promise<{ id
             </div>
             {/* 找得到人 2026-09-30: the way to reach this landlord, up front. Two-party
                 conversation (applicant ↔ the listing's landlord), in the message centre. */}
+            {listedBy && (
+              <p className="mt-3 rounded-xl border border-line-divider bg-white px-4 py-2.5 text-[12.5px] leading-relaxed text-body-2" data-testid="application-represented-note">{representsLandlordNote(listedBy, zh)}</p>
+            )}
             {!noLandlordAccount && <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-              <MessageButton target={{ kind: 'application', ref: app.id }} label={zh ? '发消息给房东' : 'Message the landlord'} zh={zh} variant="primary" testId="application-message-landlord" />
+              <MessageButton target={{ kind: 'application', ref: app.id }} label={zh ? `发消息给${who}` : `Message ${who}`} zh={zh} variant="primary" testId="application-message-landlord" />
               <a href="#application-thread" className="text-[12.5px] font-semibold text-brand underline-offset-2 hover:underline">{zh ? '或在本页下方的对话里回复 ↓' : 'or reply in the conversation below ↓'}</a>
             </div>}
 
@@ -92,9 +111,9 @@ export default function TenantApplicationPage({ params }: { params: Promise<{ id
                   <li key={s.key} className="flex items-start gap-3 text-[13.5px]">
                     <span className={'mt-[3px] flex h-4 w-4 flex-none items-center justify-center rounded-full text-[10px] ' + (s.state === 'done' ? 'bg-success text-white' : s.state === 'current' ? 'bg-brand text-white' : s.state === 'bad' ? 'bg-danger text-white' : 'border border-line-strong text-transparent')}>{s.state === 'done' ? '✓' : s.state === 'bad' ? '✕' : '·'}</span>
                     <span className={s.state === 'current' ? 'font-bold' : s.state === 'todo' ? 'text-body-3' : ''}>
-                      {zh ? s.label.zh : s.label.en}
+                      {zh ? stepLabel(s).zh : stepLabel(s).en}
                       {s.when && <span className="ml-2 font-mono text-[11px] text-body-3">{s.when}</span>}
-                      {s.state === 'current' && OWNER[s.key] && <span className="ml-2 rounded-full bg-brand/10 px-2 py-[1px] text-[11px] font-bold text-brand">{zh ? `轮到${OWNER[s.key].zh}` : `with ${OWNER[s.key].en}`}</span>}
+                      {s.state === 'current' && ownerOf(s.key) && <span className="ml-2 rounded-full bg-brand/10 px-2 py-[1px] text-[11px] font-bold text-brand">{zh ? `轮到${ownerOf(s.key).zh}` : `with ${ownerOf(s.key).en}`}</span>}
                     </span>
                   </li>
                 ))}
@@ -118,7 +137,9 @@ export default function TenantApplicationPage({ params }: { params: Promise<{ id
               <div className="rounded-2xl border border-line-divider bg-white p-5">
                 <div className="font-mono text-[10.5px] font-bold uppercase tracking-eyebrowLg text-body-3">{zh ? '材料' : 'MATERIALS'}</div>
                 <div className="mt-2 text-[22px] font-extrabold">{app.files_count ?? 0}<span className="ml-1 text-[13px] font-semibold text-body-3">{zh ? '份已提交' : 'submitted'}</span></div>
-                <p className="mt-1 text-[12.5px] text-body-3">{zh ? '材料只有该房源的房东能查看，每次查看都留痕。要补充材料，在下方与房东的对话里说明并附上文件。' : 'Only this listing’s landlord can open them, and every view is logged. To add documents, attach them in the conversation with the landlord below.'}</p>
+                <p className="mt-1 text-[12.5px] text-body-3">{listedBy
+                  ? (zh ? '材料只有这套房的挂牌经纪能在 Stayloop 上查看，每次查看都留痕。要补充材料，在下方与挂牌经纪的对话里说明并附上文件。' : 'Only this home’s listing agent can open them on Stayloop, and every view is logged. To add documents, attach them in the conversation with the listing agent below.')
+                  : zh ? '材料只有该房源的房东能查看，每次查看都留痕。要补充材料，在下方与房东的对话里说明并附上文件。' : 'Only this listing’s landlord can open them, and every view is logged. To add documents, attach them in the conversation with the landlord below.'}</p>
               </div>
               <div className="rounded-2xl border border-line-divider bg-white p-5">
                 <div className="font-mono text-[10.5px] font-bold uppercase tracking-eyebrowLg text-body-3">{zh ? '租约与在管租约' : 'LEASE & TENANCY'}</div>
@@ -131,18 +152,20 @@ export default function TenantApplicationPage({ params }: { params: Promise<{ id
                     </div>
                   </>
                 ) : (
-                  <p className="mt-2 text-[12.5px] text-body-3">{zh ? '录取后房东会从这份申请起草租约，进度会显示在这里。' : 'After approval the landlord drafts the lease from this application; it shows up here.'}</p>
+                  <p className="mt-2 text-[12.5px] text-body-3">{listedBy
+                    ? (zh ? '录取后挂牌经纪会和你联系签订租约。这份租约由房东本人签字，不在 Stayloop 上在线签署。' : 'After approval the listing agent will be in touch about the lease. The landlord signs it in person; it is not signed online on Stayloop.')
+                    : zh ? '录取后房东会从这份申请起草租约，进度会显示在这里。' : 'After approval the landlord drafts the lease from this application; it shows up here.'}</p>
                 )}
               </div>
             </section>
             {noLandlordAccount ? (
               <p className="mt-4 rounded-2xl border border-line-divider bg-white p-5 text-[12.5px] text-body-3" data-testid="application-realtor-note">{zh ? '这套房源来自 Realtor.ca，在 Stayloop 上没有房东账号，所以这里没有对话；请联系房源页上的挂牌经纪。' : 'This listing comes from Realtor.ca and has no landlord account on Stayloop, so there is no conversation here; contact the listing brokerage shown on the listing page.'}</p>
             ) : <section id="application-thread" className="mt-4 scroll-mt-24 rounded-2xl border border-line-divider bg-white p-5" data-testid="application-thread">
-              <div className="font-mono text-[10.5px] font-bold uppercase tracking-eyebrowLg text-body-3">{zh ? '与房东的对话' : 'THREAD WITH THE LANDLORD'}</div>
-              <p className="mt-1 text-[12.5px] text-body-3">{zh ? '补充材料、问进度都在这里；房东发出的决定通知会留一份副本（正式通知以邮件为准）。' : 'Ask about progress or add context here; a copy of any decision notice lands here (the email is the notice).'}</p>
-              <div className="mt-3"><ThreadPanel kind="application" refId={app.id} viewer="tenant" zh={zh} title={zh ? '申请对话' : 'Application thread'} /></div>
+              <div className="font-mono text-[10.5px] font-bold uppercase tracking-eyebrowLg text-body-3">{listedBy ? (zh ? '与挂牌经纪的对话' : 'THREAD WITH THE LISTING AGENT') : zh ? '与房东的对话' : 'THREAD WITH THE LANDLORD'}</div>
+              <p className="mt-1 text-[12.5px] text-body-3">{listedBy ? (zh ? '补充材料、问进度都在这里；决定通知会留一份副本（正式通知以邮件为准）。' : 'Ask about progress or add context here; a copy of any decision notice lands here (the email is the notice).') : zh ? '补充材料、问进度都在这里；房东发出的决定通知会留一份副本（正式通知以邮件为准）。' : 'Ask about progress or add context here; a copy of any decision notice lands here (the email is the notice).'}</p>
+              <div className="mt-3"><ThreadPanel kind="application" refId={app.id} viewer="tenant" zh={zh} title={zh ? '申请对话' : 'Application thread'} landlordIsAgent={!!listedBy} /></div>
             </section>}
-            <p className="mt-4 text-[11.5px] text-body-3">{zh ? '「房东已查看」「筛查已发起」来自房东的真实操作；筛查结果只有房东能看到，决定以邮件通知为准。' : '"Landlord opened it" and "screening started" reflect the landlord’s real actions; only the landlord sees the screening result; the decision arrives by e-mail.'}</p>
+            <p className="mt-4 text-[11.5px] text-body-3">{listedBy ? (zh ? '「挂牌经纪已查看」「筛查已发起」来自挂牌经纪的真实操作；筛查结果由挂牌经纪交给房东，你不会看到分数，决定以邮件通知为准。' : '"Listing agent opened it" and "screening started" reflect the listing agent’s real actions; the agent passes the screening result to the landlord, you never see a score, and the decision arrives by e-mail.') : zh ? '「房东已查看」「筛查已发起」来自房东的真实操作；筛查结果只有房东能看到，决定以邮件通知为准。' : '"Landlord opened it" and "screening started" reflect the landlord’s real actions; only the landlord sees the screening result; the decision arrives by e-mail.'}</p>
           </>
         )}
       </div>

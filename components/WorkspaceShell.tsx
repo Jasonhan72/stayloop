@@ -15,7 +15,7 @@ import { LiveRowsProvider, useLiveRowsTotal } from '@/lib/liveRows'
 import { SampleBanner } from './SampleNotice'
 import { supabase } from '@/lib/supabase'
 import { roleStorageKey, useAuth } from '@/lib/useAuth'
-import { assistantItems, GearIcon, PhoneTabs, PlusIcon, RAIL_BY_ROLE, type RailItem, type WorkspaceRole } from './workspace/rail'
+import { assistantItems, GearIcon, PhoneTabs, PlusIcon, RAIL_BY_ROLE, useRailItems, type RailItem, type WorkspaceRole } from './workspace/rail'
 import { useUnreadMessages } from '@/lib/messages/unread'
 import { ProviderRail } from './provider/ProviderNav'
 import { useHomeHref } from '@/lib/useHomeHref'
@@ -436,7 +436,7 @@ function Rail({ role }: { role: WorkspaceRole }) {
   const path = usePathname() || ''
   const { lang } = useI18n()
   const en = lang === 'en'
-  const items = RAIL_BY_ROLE[role]
+  const items = useRailItems(role, RAIL_BY_ROLE[role])
   const auth = useAuth()
   // 待办 badge = cards waiting on this hat (same shared fetch as the phone tabs).
   const [pendingCount, setPendingCount] = useState(0)

@@ -46,7 +46,7 @@ describe('T6-D2 · the tenant signing token is not client-readable', () => {
   })
   it('/api/lease/send checks ownership with the user client and reads the token with service role', () => {
     const src = read('app/api/lease/send/route.ts')
-    expect(src).toMatch(/await sb\s*\.from\('lease_documents'\)\s*\.select\('id, landlord_id, status, terms, tenant_email'\)/)
+    expect(src).toMatch(/await sb\s*\.from\('lease_documents'\)\s*\.select\('id, landlord_id, status, terms, tenant_email, representation_id'\)/)
     expect(src).toMatch(/await adminSb\s*\.from\('lease_documents'\)\s*\.select\('[^']*sign_token/)
   })
   it('the landlord lease page no longer shows the tenant link', () => {
