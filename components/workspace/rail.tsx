@@ -80,6 +80,12 @@ export const RAIL_BY_ROLE: Record<WorkspaceRole, RailItem[]> = {
     { key: 'clients',   href: '/agent/clients',    icon: <UsersIcon />,   label: { zh: '客户', en: 'Clients' } , desc: { zh: '客户表、委托与代客筛查', en: 'Clients, delegations and screening for clients' }, group: 'pages' },
     { key: 'tasks',     href: '/agent/tasks',      icon: <TaskIcon />,    label: { zh: '任务', en: 'Tasks' } , desc: { zh: '客户表生成的待跟进事项', en: 'Follow-ups generated from your client book' }, group: 'pages' },
     { key: 'checklist', href: '/agent/checklist',  icon: <ChecklistIcon />, label: { zh: '核对清单', en: 'Checklist' } , desc: { zh: '要约与租约要点的确定性核对', en: 'Deterministic check of offer and lease points' }, group: 'pages' },
+    // 2026-12-08 (user:「经纪的角色不能发布新房源」→「加入口」): this workspace had no way to the listing pages.
+    // Publishing stays a landlord-hat action — the entry leads to the landlord's 房源管理, which shows the hat's
+    // door (/landlord/become) to an agent who has not turned it on and asks for the TRESA s.32 disclosure at
+    // publish. It says 自己的 because that is all an agent can publish today: a client's unit is published from
+    // the landlord's own account. Reword it when publishing for a client exists.
+    { key: 'own-listing', href: '/dashboard',      icon: <HomeIcon />,    label: { zh: '自己的房源', en: 'My own rental' } , desc: { zh: '自己有房出租时，在房东身份下发布和管理', en: 'Renting out your own unit: publish and manage it under the landlord hat' }, group: 'pages' },
     // 日历 and 佣金 left the rail on 2026-11-17: both pages are a one-line empty state (the commission engine is
     // frozen, the calendar is a demo). The pages stay reachable by address; they come back when they are real.
     // 2026-11-17: the RECO status and the public-profile switch had no entry from the workspace.
@@ -172,7 +178,9 @@ export function PhoneTabs({ role, items }: { role: WorkspaceRole; items: RailIte
                 )
               }
               const pages = items.filter((it) => it.group === 'pages')
-              const hasListings = pages.some((it) => it.key === 'listings')
+              // The hat already has a tile for its own listings (the landlord's 房源, the agent's 自己的房源): the
+              // public browse page is then named 浏览房源 with its own icon, so two house tiles never sit side by side.
+              const hasListings = pages.some((it) => it.href === '/dashboard')
               return (
                 <>
                   <div className={cap}>{zh ? '消息 · 找人' : 'Messages · find people'}</div>

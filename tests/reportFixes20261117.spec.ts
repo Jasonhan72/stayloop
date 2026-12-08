@@ -95,7 +95,8 @@ describe('6 · the agent rail lists only pages with something on them', () => {
     const keys = RAIL_BY_ROLE.agent.map((x) => x.key)
     expect(keys).not.toContain('cal')
     expect(keys).not.toContain('earn')
-    expect(keys).toEqual(['msgs', 'find', 'clients', 'tasks', 'checklist', 'profile', 'audit'])
+    // 2026-12-08: 自己的房源 joined — a real page (the landlord's 房源管理), see tests/agentPublishEntry20261208.spec.ts
+    expect(keys).toEqual(['msgs', 'find', 'clients', 'tasks', 'checklist', 'own-listing', 'profile', 'audit'])
     const related = read('components/agent/RelatedPagesCard.tsx')
     expect(related).not.toMatch(/\/agent\/(calendar|earnings)/)
     const shell = read('components/WorkspaceShell.tsx')
