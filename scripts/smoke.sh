@@ -109,9 +109,10 @@ turn_probe "anon renewal turn: no listings, market card present" "$TMP/p2.json" 
 # the listings table. For two weeks anon had no SELECT on it and the turn kept
 # saying「库里没有符合条件的房源」while /listings showed the rows — this probe
 # asserts at least one Stayloop-sourced card comes back.
-# Until 2026-12-08 the question was pinned to a [TEST] listing in North York.
-# The test listings are off the shelf now, so the question is built from what
-# the public library holds at this moment: one GET of /api/listings/search
+# Until 2026-12-08 the question was pinned to one particular listing in North
+# York. No probe should depend on a single listing staying on the shelf, so
+# the question is built from what the public library holds at this moment: one
+# GET of /api/listings/search
 # gives a city and a bedroom count that some public listing satisfies. An
 # empty library skips the probe — nothing to find is not a broken read.
 SEARCH_NAME="anon home search: finds Stayloop listings in the library"
