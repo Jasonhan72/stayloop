@@ -4,7 +4,7 @@
 #   bash scripts/smoke.sh                      # probes https://www.stayloop.ai
 #   bash scripts/smoke.sh https://preview.url  # probes a preview deploy
 #
-# All probes are READ-ONLY: GETs on public pages plus at most TWO anonymous
+# All probes are READ-ONLY: GETs on public pages plus at most THREE anonymous
 # /api/agent/turn calls (the anon lane is limited to 15/hour per IP — do not
 # add more turn probes, and re-runs within the hour may see 429 → SKIP).
 set -u
@@ -105,14 +105,34 @@ print("market keys=%s" % ",".join(sorted(d["market"].keys()))[:80])
 '
 turn_probe "anon renewal turn: no listings, market card present" "$TMP/p2.json" "$ASSERT_RENEWAL"
 
-cat > "$TMP/p3.json" <<EOF
-{"role":"tenant","agentName":"Luna","message":"帮我找北约克 North York、预算不限的 2 房，尽快入住。","memories":[],"workflow":$WORKFLOW,"history":[],"lang":"zh"}
-EOF
 # Home-search lane (2026-10-27 incident): the Stayloop read must actually reach
 # the listings table. For two weeks anon had no SELECT on it and the turn kept
 # saying「库里没有符合条件的房源」while /listings showed the rows — this probe
-# asserts at least one Stayloop-sourced card comes back for a query the test
-# data always satisfies (North York, 2 beds, no budget; [TEST] rows stay until launch).
+# asserts at least one Stayloop-sourced card comes back.
+# Until 2026-12-08 the question was pinned to a [TEST] listing in North York.
+# The test listings are off the shelf now, so the question is built from what
+# the public library holds at this moment: one GET of /api/listings/search
+# gives a city and a bedroom count that some public listing satisfies. An
+# empty library skips the probe — nothing to find is not a broken read.
+SEARCH_NAME="anon home search: finds Stayloop listings in the library"
+BUILD_SEARCH='
+import io, json, sys
+src, out, workflow, with_beds, any_beds = sys.argv[1:6]
+try:
+    items = json.loads(io.open(src, encoding="utf-8").read()).get("items") or []
+except Exception:
+    print("err"); sys.exit(0)
+items = [i for i in items if i.get("source") == "stayloop" and (i.get("city") or "").strip()]
+if not items:
+    print("empty"); sys.exit(0)
+it = items[0]
+city = "".join(ch for ch in it["city"].strip() if ch.isalnum() or ch in " -.")[:40]
+beds = it.get("bedrooms")
+msg = (with_beds % (city, beds)) if isinstance(beds, int) and beds >= 1 else (any_beds % city)
+body = {"role": "tenant", "agentName": "Luna", "message": msg, "memories": [], "workflow": json.loads(workflow), "history": [], "lang": "zh"}
+io.open(out, "w", encoding="utf-8").write(json.dumps(body, ensure_ascii=False))
+print("ok")
+'
 ASSERT_SEARCH='
 import json, sys
 d = json.loads(open(sys.argv[1]).read())
@@ -122,7 +142,15 @@ own = [l for l in ls if l.get("source") == "stayloop"]
 assert own, "home search returned no Stayloop listing (%d cards) — is the listings read still reaching the table?" % len(ls)
 print("stayloop cards=%d first=%s" % (len(own), (own[0].get("address") or "")[:40]))
 '
-turn_probe "anon home search: finds Stayloop listings in the library" "$TMP/p3.json" "$ASSERT_SEARCH"
+SEARCH_STATE="err"
+if curl -sS -o "$TMP/library.json" --max-time 30 "$BASE/api/listings/search?v=$(date +%s)" 2>"$TMP/err"; then
+  SEARCH_STATE=$(python3 -c "$BUILD_SEARCH" "$TMP/library.json" "$TMP/p3.json" "$WORKFLOW" "帮我找 %s、预算不限的 %d 房，尽快入住。" "帮我找 %s、预算不限的房源，户型不限，尽快入住。" 2>/dev/null || echo err)
+fi
+case "$SEARCH_STATE" in
+  ok)    turn_probe "$SEARCH_NAME" "$TMP/p3.json" "$ASSERT_SEARCH" ;;
+  empty) skip "$SEARCH_NAME" "no public listing in the library right now" ;;
+  *)     bad "$SEARCH_NAME" "could not read /api/listings/search" ;;
+esac
 
 echo "──────────────────────────────────────"
 echo "SUMMARY: $PASS passed, $FAIL failed, $SKIP skipped (base: $BASE)"

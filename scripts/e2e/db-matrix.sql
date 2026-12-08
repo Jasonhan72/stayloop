@@ -26,7 +26,7 @@
 --   LEASE 46b558d0-0028-42dd-9964-0f1b88829c20（L 的，signed_both，tenant_email = T）
 --   S_L 筛查 10121e42-98a8-418c-9feb-33c338bc633d（L）· S_A c2c1de6c-c02e-4171-8034-e7af9a4c9c60（A）
 --   APP 申请 a8eb88f1-f0f4-4d54-ad9b-568cf9578e65（T → L 的房源 LST）
---   LST 房源 8657c40d-fde6-4b40-af47-fb0f46f52cbb（L，verified，已下架）· LST_PUB 0ca3a060-82f8-4248-81b4-633f6313eeff（muse-landlord，在架）
+--   LST 房源 8657c40d-fde6-4b40-af47-fb0f46f52cbb（L，verified，已下架）· LST_PUB 0ca3a060-82f8-4248-81b4-633f6313eeff（muse-landlord；2026-12-08 起和其他测试房源一起归档了，本脚本在事务里临时把它放回在架，结束时随事务回滚）
 --   INV 邀请 6732fdb6-a6c6-4eb1-af6b-1a60f5bc097a（HH，已接受）
 --   TH_TEN 6eca91f3-efc7-4cbe-addd-cace22f08fb0（tenancy）· TH_WO 3c1f0531-1b8e-467b-9c1e-b0a87a6dfe8a（work_order）· TH_SUP ffaec93e-38c8-4dab-aa41-e775109df6b1（L 的客服对话）
 --   WO 963e805b-091d-4fa9-b2fa-a31d7744fd72（L · 服务商 P · HH）
@@ -67,10 +67,17 @@ begin
   end;
 end $fn$;
 
+-- ---------------------------------------------------------------- fixture set-up
+-- The public test listings were taken off the shelf on 2026-12-08 (user request). The probes that need
+-- one listing that is on the shelf (anon applications, a stranger reading a public row) use LST_PUB, so it
+-- goes back on the shelf for the length of this transaction and is rolled back with everything else.
+update listings set is_active = true, status = 'draft' where id = '0ca3a060-82f8-4248-81b4-633f6313eeff';
+
 -- ---------------------------------------------------------------- probes
 insert into probe(who, tbl, action, expected, sql) values
 -- fixture preconditions (service role) — a failure here means another tester changed the test accounts, not a bug
 ('service','fixture','newbie (muse-tenant) holds no landlord / agent / provider row','ok:0', $$select ((select count(*) from landlords where auth_id='492d2d59-8d13-4b06-b988-c67c142587bc') + (select count(*) from agent_profiles where auth_id='492d2d59-8d13-4b06-b988-c67c142587bc') + (select count(*) from service_providers where auth_id='492d2d59-8d13-4b06-b988-c67c142587bc'))::text$$),
+('service','fixture','LST_PUB is on the shelf inside this transaction (set-up above)','ok:1', $$select count(*)::text from listings where id='0ca3a060-82f8-4248-81b4-633f6313eeff' and is_active and verification_status='verified'$$),
 ('service','fixture','tenant-test holds no landlord row (hat-probes.sh assumes this)','ok:0', $$select count(*)::text from landlords where auth_id='dc734f3e-5bdc-4d32-8ba2-e15729c64956'$$),
 ('service','fixture','HH members are exactly L (landlord) + T (tenant)','ok:landlord:30d0c280,tenant:dc734f3e', $$select string_agg(role||':'||left(user_id::text,8), ',' order by role) from household_members where household_id='1c9abb72-c433-498b-942d-0d448fb8342f' and status='active'$$),
 ('service','fixture','rent period 2026-08-01 on LEASE not yet recorded (self_confirm probe needs a fresh period)','ok:0', $$select count(*)::text from rent_payments where lease_id='46b558d0-0028-42dd-9964-0f1b88829c20' and due_date='2026-08-01'$$),
