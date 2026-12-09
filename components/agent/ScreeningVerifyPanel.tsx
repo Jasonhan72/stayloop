@@ -50,6 +50,8 @@ export default function ScreeningVerifyPanel({ uid, screeningId, role, applicant
   const [refused, setRefused] = useState(false)
   /** back from the checkout: waiting for the payment to show on the screening */
   const [confirming, setConfirming] = useState(false)
+  /** the wait ended without the payment showing: the card offers to look again (and the unlock, still) */
+  const [unconfirmed, setUnconfirmed] = useState(false)
   const [needsLandlord, setNeedsLandlord] = useState(false)
   const [copied, setCopied] = useState(false)
   // the share sheet exists on phones; decided after mount
@@ -87,7 +89,7 @@ export default function ScreeningVerifyPanel({ uid, screeningId, role, applicant
       settleUnlockReturn(screeningId)
       setConfirming(false)
       if (paid) { await load(); if (alive.current) setNotice({ tone: 'ok', text: zh ? '付款已收到，这份筛查已解锁。' : 'Payment received: this screening is unlocked.' }) }
-      else setNotice({ tone: 'warn', text: zh ? '还没有确认到这笔付款。如果已经付了，通常一两分钟内到账，点「刷新」再看；没有付成就不会扣款。' : 'The payment has not shown up yet. If you paid, it usually arrives within a minute or two: press Refresh. If the payment did not go through, nothing was charged.' })
+      else { setUnconfirmed(true); setNotice({ tone: 'warn', text: zh ? '还没有确认到这笔付款。如果已经付了，通常一两分钟内到账，点「再检查一次」；没有付成就不会扣款。' : 'The payment has not shown up yet. If you paid, it usually arrives within a minute or two: press “Check again”. If the payment did not go through, nothing was charged.' }) }
     })()
     return () => { alive.current = false }
     // one read per screening; `zh` only words the notice
@@ -141,7 +143,18 @@ export default function ScreeningVerifyPanel({ uid, screeningId, role, applicant
     if (alive.current) setBusy(null)
   }
 
-  const refresh = async () => { if (busy) return; setBusy('refresh'); await load(); if (alive.current) setBusy(null) }
+  const refresh = async () => {
+    if (busy) return
+    setBusy('refresh')
+    const s = await load()
+    if (!alive.current) return
+    // looked again after a checkout whose payment had not shown: say which way it went
+    if (unconfirmed && s) {
+      if (s.access.can) { setUnconfirmed(false); setNotice({ tone: 'ok', text: zh ? '付款已收到，这份筛查已解锁。' : 'Payment received: this screening is unlocked.' }) }
+      else setNotice({ tone: 'warn', text: zh ? '还是没有确认到这笔付款。没有付成就不会扣款；已经付了的话，稍后再检查一次。' : 'Still no sign of the payment. Nothing is charged for a payment that did not go through; if you did pay, check again a little later.' })
+    }
+    setBusy(null)
+  }
 
   const live = link && !link.spent ? link : null
   const url = live ? verifyUrl(live.token) : null
@@ -191,6 +204,11 @@ export default function ScreeningVerifyPanel({ uid, screeningId, role, applicant
                 </button>
                 <Link href="/pricing" className="text-[12.5px] font-semibold text-brand underline-offset-2 hover:underline" data-testid="screening-chat-verify-pro">{zh ? `看 Pro（${PRO_PRICE_LABEL}/月，不限次数）→` : `See Pro (${PRO_PRICE_LABEL}/mo, unlimited) →`}</Link>
               </div>
+              {unconfirmed && (
+                <button type="button" className={`${BTN} mt-2`} onClick={refresh} disabled={!!busy} data-testid="screening-chat-verify-recheck">
+                  {busy === 'refresh' ? (zh ? '正在检查…' : 'Checking…') : (zh ? '再检查一次' : 'Check again')}
+                </button>
+              )}
               <p className="mt-2 text-[11.5px] leading-relaxed text-body-3">{zh ? '付款在 Stripe 完成，付完回到这段对话。' : 'Payment is made on Stripe; afterwards you come back to this conversation.'}</p>
             </>
           )}

@@ -30,6 +30,7 @@
 //   --checkout (with --tools, when the card offers the unlock) presses it and checks that Stripe's checkout
 //           opens. This creates a LIVE checkout session that nobody pays; then it comes back the way a paid
 //           checkout would and checks that the card waits for a payment instead of claiming one.
+//   SCREENING=<id> (with --tools) that screening instead of the newest — it must be this account's and named [TEST].
 //   --paid-sim (with --checkout) while the card waits, stamps the [TEST] screening unlocked with the service
 //           role — standing in for Stripe's webhook, which only a real payment triggers — checks that the card
 //           notices, and takes the stamp off again.
@@ -135,7 +136,7 @@ const DONE = Symbol('done')
 // Phase two: from a finished report into the conversation, and what the card offers there.
 async function toolsFlow() {
   if (gate?.tools !== true) { console.log('app_config.screening_chat.tools is not on: the card has no tools and the page offers no way in. Nothing to check.'); failed++; return }
-  const q = `${SB}/rest/v1/screenings?select=id,tenant_name,unlocked_at,delegation_id&landlord_id=eq.${uid.id}&status=eq.scored&tenant_name=like.${encodeURIComponent('[TEST]*')}&order=scored_at.desc&limit=10`
+  const q = `${SB}/rest/v1/screenings?select=id,tenant_name,unlocked_at,delegation_id&landlord_id=eq.${uid.id}&status=eq.scored&tenant_name=like.${encodeURIComponent('[TEST]*')}${/^[0-9a-f-]{36}$/.test(process.env.SCREENING || '') ? `&id=eq.${process.env.SCREENING}` : ''}&order=scored_at.desc&limit=10`
   const found = await (await fetch(q, { headers: SERVICE })).json()
   // A screening under a delegation that has ended is no longer the agent's to read: skip those.
   let scr = null
@@ -213,7 +214,7 @@ async function toolsFlow() {
           const told = await tid('screening-chat-verify-notice').waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false)
           const notice = told ? await tid('screening-chat-verify-notice').innerText() : ''
           check(told && /还没有确认到|has not shown up/.test(notice), 'unpaid: it says the payment has not shown, and offers the unlock again', notice.slice(0, 80))
-          check(await tid('screening-chat-verify-unlock').count() === 1, 'the unlock is still there')
+          check(await tid('screening-chat-verify-unlock').count() === 1 && await tid('screening-chat-verify-recheck').count() === 1, 'the unlock is still there, and so is the 「再检查一次」 the notice names')
         }
       }
     }

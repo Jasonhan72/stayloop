@@ -441,9 +441,18 @@ describe('no Pro access: the one-time unlock', () => {
     db.state = st({ access: NO })
     db.paid = false
     const { container } = scored()
-    await waitFor(() => expect(textOf(only(container, '[data-testid="screening-chat-verify-notice"]'))).toMatch(/还没有确认到这笔付款。如果已经付了，通常一两分钟内到账/))
+    await waitFor(() => expect(textOf(only(container, '[data-testid="screening-chat-verify-notice"]'))).toMatch(/还没有确认到这笔付款。如果已经付了，通常一两分钟内到账，点「再检查一次」/))
     expect(panel(container).dataset.state).toBe('locked')
     expect(all(container, '[data-testid="screening-chat-verify-unlock"]').length).toBe(1)
+    // the button the notice names is on the card — and it says which way a second look went
+    const again = only<HTMLButtonElement>(container, '[data-testid="screening-chat-verify-recheck"]')
+    fireEvent.click(again)
+    await waitFor(() => expect(textOf(only(container, '[data-testid="screening-chat-verify-notice"]'))).toMatch(/还是没有确认到这笔付款/))
+    db.state = st({ access: { can: true, via: 'unlocked', credits: 0, landlord: true } })
+    fireEvent.click(again)
+    await panelAt(container, 'create')
+    expect(textOf(only(container, '[data-testid="screening-chat-verify-notice"]'))).toBe('付款已收到，这份筛查已解锁。')
+    expect(all(container, '[data-testid="screening-chat-verify-recheck"]').length).toBe(0)
   })
 })
 
