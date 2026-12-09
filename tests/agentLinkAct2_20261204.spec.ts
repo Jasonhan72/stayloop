@@ -204,10 +204,10 @@ const LEAK = /private\.example|SECRET|416-555-01|storage_path|creds\/|h1\/wo|h1\
 
 describe('a scope of its own', () => {
   it('agreeing today grants it; a connection approved before has none of the four and is told how to get them', async () => {
-    expect(GRANT_SCOPES).toEqual(['stayloop', 'stayloop.ask', 'stayloop.act', 'stayloop.act.2'])
+    expect(GRANT_SCOPES).toEqual(['stayloop', 'stayloop.ask', 'stayloop.act', 'stayloop.act.2', 'stayloop.act.3'])
     expect(SCOPE_ACT2).toBe('stayloop.act.2')
     expect(ACT2_KINDS).toEqual(['dispatch_repair', 'approve_repair_quote', 'accept_repair_completion', 'confirm_rent_record'])
-    expect(ACT_KINDS.slice(4)).toEqual([...ACT2_KINDS])
+    expect(ACT_KINDS.slice(4, 8)).toEqual([...ACT2_KINDS])
     for (const session of [BASE, ACT1]) {
       const w = world()
       for (const call of [
@@ -240,7 +240,8 @@ describe('a scope of its own', () => {
     const sql = src('supabase/migrations/20261204_agent_link_act2.sql')
     expect(sql).toMatch(/v_sheet\.action in \('dispatch_repair', 'approve_repair_quote', 'accept_repair_completion', 'confirm_rent_record'\)\s+and not \('stayloop\.act\.2' = any \(coalesce\(v_link\.scopes, '\{\}'::text\[\]\)\)\)/)
     expect(sql).toContain("raise exception 'insufficient scope' using errcode = '42501'")
-    for (const k of ACT_KINDS) expect(sql, k).toContain(`'${k}'`)
+    // (the two listing actions came with a migration of their own: 20261208c, checked in agentLinkListings20261208)
+    for (const k of ACT_KINDS.slice(0, 8)) expect(sql, k).toContain(`'${k}'`)
   })
 
   it('whoami says which kind of connection this is', async () => {
@@ -251,7 +252,9 @@ describe('a scope of its own', () => {
     expect(JSON.stringify(one.cannot)).toMatch(/dispatch a repair, approve a quote, accept finished work or confirm a rent record \(this connection was approved before those were offered; connecting again adds them\)/)
     const two = await whoami(w.client, ACT2)
     expect(JSON.stringify(two.can)).toMatch(/dispatch_repair, approve_repair_quote, accept_repair_completion, confirm_rent_record → confirm_action/)
-    expect(JSON.stringify(two.cannot)).not.toMatch(/connecting again/)
+    // (it is told about the batch after this one — listings — and nothing else)
+    expect(JSON.stringify(two.cannot)).not.toMatch(/dispatch a repair|do anything on Stayloop/)
+    expect(JSON.stringify(two.cannot).match(/connecting again/g)).toHaveLength(1)
     expect(JSON.stringify(two.cannot)).toMatch(/sign anything/)
   })
 })
@@ -690,20 +693,20 @@ describe('where the rules are anchored in the source', () => {
     expect(sql).toContain('rp.tenant_id = (select auth.uid()) as recorded_by_me')
   })
 
-  it('what the person is told: the consent page, the settings page, the tools and the AI Agent say eight, and name the four', () => {
+  it('what the person is told: the consent page, the settings page, the tools and the AI Agent name the four (and, since 2026-12-08, say ten)', () => {
     const consent = src('app/oauth/authorize/page.tsx')
-    for (const must of ['它能替你做八件事，每件都要你先确认', '确认对方记的一期租金', '把一张报修派给 Stayloop 目录里已核验的服务商', '批准后租客会收到进入通知', '确认维修完工', '确认完工也撤不回', 'Stayloop 不经手资金', '上面八件以外的事', '以后开放的时候会再问你一次', 'you will be asked again when more opens']) expect(consent, must).toContain(must)
+    for (const must of ['它能替你做十件事，每件都要你先确认', '确认对方记的一期租金', '把一张报修派给 Stayloop 目录里已核验的服务商', '批准后租客会收到进入通知', '确认维修完工', '确认完工也撤不回', 'Stayloop 不经手资金', '上面十件以外的事', '以后开放的时候会再问你一次', 'you will be asked again when more opens']) expect(consent, must).toContain(must)
     expect(consent).not.toMatch(/四件事|four things|派单这些现在都不行/)
     expect(src('components/settings/ConnectedAgents.tsx')).toContain('agent-link-first-batch')
-    // the section's own introduction names all eight (it still said four when the page was first looked at)
-    expect(src('components/settings/ConnectedAgents.tsx')).toContain('替你办八件事：发消息、报修、记租金、发租金提醒，把报修派给服务商、批准维修报价、确认维修完工、确认对方记的租金')
-    expect(src('components/settings/ConnectedAgents.tsx')).toContain('do eight things for you')
+    // the section's own introduction names them all (it still said four when the page was first looked at)
+    expect(src('components/settings/ConnectedAgents.tsx')).toContain('替你办十件事：发消息、报修、记租金、发租金提醒，把报修派给服务商、批准维修报价、确认维修完工、确认对方记的租金')
+    expect(src('components/settings/ConnectedAgents.tsx')).toContain('do ten things for you')
     expect(src('components/settings/ConnectedAgents.tsx')).not.toMatch(/替你发消息、报修、记租金、发租金提醒——/)
     expect(src('lib/agentLink/server.ts')).toContain('canAct2: (l.scopes ?? []).includes(SCOPE_ACT2)')
-    expect(src('app/privacy/page.tsx')).toMatch(/它还能替你做八件事[^。]*租客报修时写的说明会原样转给对方/)
-    expect(src('app/stayloop-api/page.tsx')).toContain('它能替你做八件事')
-    expect(src('public/llms.txt')).toMatch(/`dispatch_repair`[^.]*`approve_repair_quote`, `accept_repair_completion` and `confirm_rent_record`/)
-    expect(src('lib/agent/productModules.ts')).toContain('还能替他做八件事')
+    expect(src('app/privacy/page.tsx')).toMatch(/它还能替你做十件事[^。]*租客报修时写的说明会原样转给对方/)
+    expect(src('app/stayloop-api/page.tsx')).toContain('它能替你做十件事')
+    expect(src('public/llms.txt')).toMatch(/`dispatch_repair`[^.]*`approve_repair_quote`, `accept_repair_completion`, `confirm_rent_record`/)
+    expect(src('lib/agent/productModules.ts')).toContain('还能替他做十件事')
     // the tools
     expect(ACTION_TOOL_NAMES).toEqual([...ACT_KINDS, 'confirm_action', 'cancel_action'])
     const by = new Map(PERSONAL_TOOLS.map((t) => [t.name, t]))
@@ -712,12 +715,13 @@ describe('where the rules are anchored in the source', () => {
     expect(by.get('approve_repair_quote')!.description).toMatch(/notice of entry/)
     for (const n of ['get_repair', 'list_repair_providers']) expect(by.get(n)!.annotations, n).toMatchObject({ readOnlyHint: true })
     expect(by.get('list_repair_providers')!.description).toMatch(/not a ranking, not a recommendation/)
-    expect(PERSONAL_INSTRUCTIONS).toMatch(/Eight things can be done/)
+    expect(PERSONAL_INSTRUCTIONS).toMatch(/Ten things can be done/)
     expect(PERSONAL_INSTRUCTIONS).toMatch(/Choosing a repair provider, and deciding that a quote or a finished job is acceptable, is the account holder’s call/)
     // the AI Agent, asked by a connection: it names the tools the connection has, and still picks nobody
     const base = { userId: 'u', linkId: 'l', agentName: 'Muse', facts: '{}' }
     const eight = linkedAgentAddendum({ ...base, canAct: true, canAct2: true })
-    for (const t of ACT_KINDS) expect(eight, t).toContain(t)
+    for (const t of ACT_KINDS.slice(0, 8)) expect(eight, t).toContain(t)
+    expect(eight).not.toMatch(/publish_listing_for_client|set_listing_on_shelf/)
     expect(eight).toMatch(/你不替他选，也不点名推荐哪一家/)
     const four = linkedAgentAddendum({ ...base, canAct: true })
     expect(four).toContain('send_rent_reminder')

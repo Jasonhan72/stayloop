@@ -209,6 +209,7 @@ export function auditActionLabel(action: string, lang: Lang, metadata?: Record<s
   const via = viaRaw && typeof viaRaw === 'object' ? (typeof viaRaw.name === 'string' && viaRaw.name.trim() ? viaRaw.name.trim().slice(0, 60) : 'agent') : ''
   const rentDue = typeof m.due_date === 'string' ? m.due_date : ''
   const rentLate = m.status === 'late'
+  const listingAt = typeof m.address === 'string' && m.address.trim() ? [m.address.trim(), typeof m.unit === 'string' && m.unit.trim() ? `#${m.unit.trim()}` : ''].filter(Boolean).join(' ').slice(0, 120) : ''
   const map: Record<string, { zh: string; en: string }> = {
     turn: { zh: '和你对话了一轮', en: 'A conversation turn' },
     agent_turn: { zh: '和你对话了一轮', en: 'A conversation turn' },
@@ -235,6 +236,11 @@ export function auditActionLabel(action: string, lang: Lang, metadata?: Record<s
     executed_thread_message: { zh: `发出消息${to ? ` · ${to}` : ''}`, en: `Message sent${to ? ` · ${to}` : ''}` },
     executed_record_rent: { zh: `记了一期租金${rentDue ? ` · ${rentDue} 到期的一期` : ''}${rentLate ? '（记为迟付）' : ''}`, en: `Rent payment recorded${rentDue ? ` · the period due ${rentDue}` : ''}${rentLate ? ' (as late)' : ''}` },
     executed_confirm_rent: { zh: `确认了对方记的一期租金${rentDue ? ` · ${rentDue} 到期的一期` : ''}`, en: `Rent record confirmed${rentDue ? ` · the period due ${rentDue}` : ''}` },
+    // 第五期 (2026-12-08): a registered agent's listing for a landlord client, and a listing taken off the market or put back.
+    executed_listing_publish: { zh: `代客发布了一套房源${listingAt ? ` · ${listingAt}` : ''}（等加照片和核验）`, en: `Home listed for a landlord client${listingAt ? ` · ${listingAt}` : ''} (awaiting photos and review)` },
+    executed_listing_shelf: m.on_shelf === true
+      ? { zh: `房源重新上架${listingAt ? ` · ${listingAt}` : ''}`, en: `Listing put back on the market${listingAt ? ` · ${listingAt}` : ''}` }
+      : { zh: `房源下架${listingAt ? ` · ${listingAt}` : ''}`, en: `Listing taken off the market${listingAt ? ` · ${listingAt}` : ''}` },
     pending_action_rejected: { zh: '你拒绝了一张待批卡', en: 'You rejected a card' },
     approval_undone: { zh: '你在 60 秒内撤销了一次批准', en: 'You undid an approval within 60 s' },
     executed_maintenance_request: ticketEmailed

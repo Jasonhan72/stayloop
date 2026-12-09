@@ -1,11 +1,13 @@
 // 个人 agent 的连接 · 「做」 — acting for the account, always in two steps.
 //
-// A connected agent can do eight things for the account. The first batch (第三期, scope
+// A connected agent can do ten things for the account. The first batch (第三期, scope
 // stayloop.act): post a message into a conversation, file a repair request, record a rent period
 // as paid, send a rent-due reminder. The second (第四期, scope stayloop.act.2 — a connection has
 // it only if its owner agreed to the page that lists it): offer a repair to a verified provider,
 // approve a repair quote, accept finished repair work, confirm a rent period the other party
-// recorded. None of them happens in one call:
+// recorded. The third (第五期, 2026-12-08, scope stayloop.act.3, the same way): a registered agent
+// publishes a landlord client's home — the two statements are made on the sheet — and one of the
+// account's own listings goes off the market or back on it. None of them happens in one call:
 //
 //   1. The action tool builds a CONFIRMATION SHEET — what will happen, to whom, the exact content,
 //      in Stayloop's words, not the agent's — and stores it (agent_link_confirmations) for ten
@@ -31,20 +33,27 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { afterResponse } from '@/lib/afterResponse'
 import { executionReasonText } from '@/lib/agent/chatCopy'
-import { hasDiscriminatoryRefusal, hasUnfilledTemplate } from '@/lib/agent/guardrail'
+import { hasDiscriminatoryRefusal, hasUnfilledTemplate, listingCopyExcludesPeople } from '@/lib/agent/guardrail'
 import { ENTRY_PERMISSIONS, isEmergencyMaintenance, MAINTENANCE_CATEGORIES } from '@/lib/agent/maintenanceTriage'
+import { declaredWhere, REPRESENTATION_BASIS, representationRecordNote, representationStatements } from '@/lib/agentListings/represent'
 import { escapeHtml, sendEmail } from '@/lib/email'
 import { checkPaidOn, ledgerStart, rentLedger, torontoDate } from '@/lib/household/ledger'
 import { openPeriods, paidOnNote } from '@/lib/household/rentRecord'
 import { rentSchedule } from '@/lib/household/schedule'
+import { draftListingCopy } from '@/lib/listingCopy'
+import { addressProvinceEvidence, matchExistingListing } from '@/lib/listingPublish'
+import { listedByLine, listedByName, parseListedBy } from '@/lib/listings/listedBy'
+import { PROPERTY_TYPES } from '@/lib/listings/quickDraft'
 import { TRADES, type Trade } from '@/lib/marketplace/trades'
+import { checkListingCompliance } from '@/lib/ontario/rules'
 import { notifyUser } from '@/lib/push/notify'
 import { underHourlyLimit } from '@/lib/rateLimit'
 import { stripNul } from '@/lib/screening/jsonSafe'
 import { LINK_LIMITS } from './config'
 import { markLinkedExec, type LinkedExec } from './linkedExec'
 import { LINK_THREAD_PARTIES, THREAD_MESSAGE_MAX } from './linkExecutors'
-import { SCOPE_ACT, SCOPE_ACT2 } from './oauth'
+import { listingsRaw } from './listingLink'
+import { SCOPE_ACT, SCOPE_ACT2, SCOPE_ACT3 } from './oauth'
 import { getThread, LinkToolError, providerNameRaw, REPAIR_TRADES, repairRaw, resolveRole, tenanciesRaw, whoRaw, type Household, type LinkRole } from './read'
 import type { LinkSession } from './server'
 import { sha256Hex } from './tokens'
@@ -55,10 +64,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DAY = /^\d{4}-\d{2}-\d{2}$/
 const CJK = /[㐀-鿿]/
 
-export const ACT_KINDS = ['send_message', 'report_repair', 'record_rent_payment', 'send_rent_reminder', 'dispatch_repair', 'approve_repair_quote', 'accept_repair_completion', 'confirm_rent_record'] as const
+export const ACT_KINDS = ['send_message', 'report_repair', 'record_rent_payment', 'send_rent_reminder', 'dispatch_repair', 'approve_repair_quote', 'accept_repair_completion', 'confirm_rent_record', 'publish_listing_for_client', 'set_listing_on_shelf'] as const
 export type ActKind = (typeof ACT_KINDS)[number]
 /** The second batch (第四期): offered later, under a scope of its own. agent_link_act checks the same list at the moment of confirming. */
 export const ACT2_KINDS: readonly ActKind[] = ['dispatch_repair', 'approve_repair_quote', 'accept_repair_completion', 'confirm_rent_record']
+/** The third batch (第五期): listings. A scope of its own again; agent_link_act checks this list too. */
+export const ACT3_KINDS: readonly ActKind[] = ['publish_listing_for_client', 'set_listing_on_shelf']
 
 /** The card a sheet becomes at the moment it is confirmed. */
 export type CardDraft = { action_type: string; title: string; summary: string | null; recipient_label: string | null; risk_level: 'low' | 'medium' | 'high'; metadata: Obj }
@@ -141,6 +152,14 @@ function requireAct2(s: LinkSession): void {
   }
 }
 
+/** The third batch needs the first batch's scope and its own (not the second's: they are separate things to agree to). */
+function requireAct3(s: LinkSession): void {
+  requireAct(s)
+  if (!s.scopes.includes(SCOPE_ACT3)) {
+    throw new LinkToolError('insufficient_scope', 'This connection was approved before these actions were offered (publishing a landlord client’s home as a registered agent, taking a listing off the market or putting it back), so it does not have them. Ask the account holder to connect Stayloop again (remove the connection and add it back) and agree on the consent page — or to do this themselves on stayloop.ai.')
+  }
+}
+
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g
 /** Free text exactly as it will be kept: line ends normalised, control characters out, outer blank space off. Never cut. */
@@ -211,6 +230,24 @@ function whyNot(reason: string | null | undefined, zh: boolean): string {
     not_recorded: { zh: '这一期还没有人记过', en: 'nothing is recorded for that period yet' },
     self_confirm: { zh: '这一期是这个账号自己记的，只有对方能确认', en: 'the account recorded that period itself; only the other party can confirm it' },
     already_confirmed: { zh: '这一期已经确认过了', en: 'that period is already confirmed' },
+    // the third batch: listings
+    registration_not_live: { zh: '这个账号的 RECO 注册现在不是核验有效的状态，所以不能代客发布（核验进度在 Stayloop 的「认证与主页」里看）', en: 'the account’s RECO registration is not verified on Stayloop right now, so it cannot publish for a client (the account holder sees where that stands under Verification & page in Stayloop)' },
+    client_not_found: { zh: '这个账号的客户簿里没有这位客户', en: 'that client is not in this account’s client book' },
+    client_not_landlord: { zh: '这位客户在客户簿里登记的是租客，代客发布只能选房东客户', en: 'that client is recorded as a tenant; only a landlord client’s home can be published' },
+    agreement_dates_missing: { zh: '客户簿里这位客户还没有填代理协议的签署日和到期日（账号持有人在 Stayloop 的「客户」里补上）', en: 'the representation agreement’s signing and expiry dates are not on file for that client (the account holder adds them under Clients in Stayloop)' },
+    agreement_not_started: { zh: '客户簿里这份代理协议的签署日还没到', en: 'the representation agreement on file for that client has not started yet' },
+    agreement_expired: { zh: '客户簿里这份代理协议已经到期（续签后由账号持有人在 Stayloop 的「客户」里更新到期日）', en: 'the representation agreement on file for that client has expired (after renewing it, the account holder updates the expiry date under Clients in Stayloop)' },
+    represented_ontario_only: { zh: '代客发布只支持安省的房源：RECO 注册只在安省有效', en: 'publishing for a client is for Ontario homes only: a RECO registration covers Ontario' },
+    agent_listings_closed: { zh: '代客发布还没有对这个账号开放', en: 'publishing for a client is not open to this account yet' },
+    listing_exists: { zh: '这个账号下已经有同一地址、同一单元的房源', en: 'this account already has a listing for that address and unit' },
+    statements_changed: { zh: '这两项声明的措辞在这份确认单之后改过', en: 'the wording of the two statements changed after that sheet was made' },
+    invalid_listing: { zh: '确认单上的房源资料不完整', en: 'the listing on that sheet is not complete' },
+    no_landlord_record: { zh: '没能为这个账号开通房东身份来存放这套房源', en: 'a landlord record to hold the listing could not be opened for this account' },
+    listing_not_found: { zh: '这个账号下没有这套房源', en: 'no listing with that id belongs to this account' },
+    listing_archived: { zh: '这套房源已经删除；要先在 Stayloop 的房源管理页恢复', en: 'that listing was deleted; it is restored on the listings page in Stayloop first' },
+    already_on_shelf: { zh: '这套房源已经是上架状态', en: 'that listing is already on the market' },
+    already_off_shelf: { zh: '这套房源已经是下架状态', en: 'that listing is already off the market' },
+    insufficient_scope: { zh: '这条连接没有房源这一批的权限，重新连接一次才有', en: 'this connection does not have the listing actions; connecting again adds them' },
   }
   const hit = own[code]
   if (hit) return zh ? hit.zh : hit.en
@@ -822,6 +859,242 @@ export async function prepareRentConfirm(admin: SupabaseClient, s: LinkSession, 
   })
 }
 
+// ── ⑨ a landlord client's home, published by a registered agent (代客发布) ─────────────────────────
+
+const TYPE_WORD: Record<string, { zh: string; en: string }> = {
+  condo: { zh: '公寓（共管）', en: 'condo' }, apartment: { zh: '公寓（出租楼）', en: 'apartment' }, house: { zh: '独立屋', en: 'house' },
+  townhouse: { zh: '联排', en: 'townhouse' }, basement: { zh: '地下室单元', en: 'basement unit' }, room: { zh: '单间', en: 'room' },
+}
+
+function wholeIn(raw: unknown, min: number, max: number, field: string, required = true): number | null {
+  if (raw == null || raw === '') {
+    if (required) throw new LinkToolError('invalid_input', `${field} is required.`)
+    return null
+  }
+  const n = typeof raw === 'number' ? raw : NaN
+  if (!Number.isInteger(n) || n < min || n > max) throw new LinkToolError('invalid_input', `${field} must be a whole number between ${min} and ${max}.`)
+  return n
+}
+
+/**
+ * A registered agent publishes a landlord client's home. The sheet carries the two statements the
+ * publish page asks for, word for word: the account holder's yes to the sheet is the declaration
+ * (the user's decision, 2026-12-08). Stayloop then writes the declaration and the listing itself.
+ */
+export async function prepareListingPublish(admin: SupabaseClient, s: LinkSession, args: Obj, deps: ActDeps = {}): Promise<Obj> {
+  requireAct3(s)
+  const clientId = uuid(args.client_id)
+  if (!clientId) throw new LinkToolError('invalid_input', 'client_id is required: the id of a landlord client from list_landlord_clients.')
+  const address = oneLine(args.address, 300, 'address')
+  if (address.length < 3) throw new LinkToolError('invalid_input', 'address is too short: give the street address as it should be shown.')
+  const unit = oneLine(args.unit, 40, 'unit', false) || null
+  const city = oneLine(args.city, 80, 'city')
+  const postal = oneLine(args.postal_code, 12, 'postal_code', false) || null
+  const rent = wholeIn(args.monthly_rent, 100, 100_000, 'monthly_rent') as number
+  const beds = wholeIn(args.bedrooms, 0, 20, 'bedrooms') as number
+  const baths = typeof args.bathrooms === 'number' && args.bathrooms >= 0 && args.bathrooms <= 20 && Number.isInteger(args.bathrooms * 2) ? args.bathrooms : null
+  if (baths == null) throw new LinkToolError('invalid_input', 'bathrooms is required: a number in steps of 0.5 (1, 1.5, 2 …).')
+  if (typeof args.property_type !== 'string' || !(PROPERTY_TYPES as readonly string[]).includes(args.property_type)) throw new LinkToolError('invalid_input', `property_type must be one of: ${PROPERTY_TYPES.join(', ')}.`)
+  const type = args.property_type
+  const sqft = wholeIn(args.sqft, 50, 50_000, 'sqft', false)
+  const available = args.available_date == null || args.available_date === '' ? null : (typeof args.available_date === 'string' && DAY.test(args.available_date) && Number.isFinite(Date.parse(args.available_date)) ? args.available_date : undefined)
+  if (available === undefined) throw new LinkToolError('invalid_input', 'available_date must be a date (YYYY-MM-DD), or left out.')
+  const titleIn = oneLine(args.title, 120, 'title', false) || null
+  const descIn = cleanText(args.description, 4000, 'description', false) || null
+  const zh = langZh(args.lang, `${titleIn ?? ''} ${descIn ?? ''}`)
+
+  // A RECO registration covers Ontario: an address that says another province is refused before anything else.
+  const says = addressProvinceEvidence(address, city, postal)
+  if (says && says !== 'ON') throw new LinkToolError('invalid_input', `Stayloop cannot prepare this: ${whyNot('represented_ontario_only', false)}.`)
+
+  // The words the public will read. Left out, Stayloop writes them from the facts above and nothing else (the publish page does the same).
+  const drafted = draftListingCopy({ address, unit: unit ?? undefined, city, property_type: type, bedrooms: beds, bathrooms: baths, sqft, monthly_rent: rent })
+  const title = titleIn ?? drafted.title.slice(0, 120)
+  const description = descIn ?? drafted.description
+  const copy = `${title}\n${description}`
+  if (hasUnfilledTemplate(copy)) throw new LinkToolError('invalid_input', 'The title or description still has a placeholder in 【 】. Fill it in, or leave the description out and Stayloop writes one from the facts.')
+  if (listingCopyExcludesPeople(copy)) throw new LinkToolError('invalid_input', 'The title or description shuts people out on a ground the Human Rights Code protects (family status, place of origin, source of income and the like). Stayloop does not publish that. Describe the home, not who may live in it.')
+  const rules = checkListingCompliance({ monthly_rent: rent, title, description })
+  if (!rules.passed) {
+    throw new LinkToolError('invalid_input', `The title or description states something Ontario’s rental rules do not allow: ${rules.findings.filter((f) => f.severity === 'block').map((f) => `${f.message.en} (${f.statute})`).join(' ')} Take it out and call this tool again.`)
+  }
+
+  const acct = await accountOf(admin, s)
+  // One listing per home: say which listing already stands, so the agent can point the account holder at it.
+  const raw = await listingsRaw(admin, s.userId)
+  if (!raw) throw new LinkToolError('not_available', 'Stayloop could not read this account’s listings just now. Nothing was sent or recorded; try again.')
+  const existing = matchExistingListing(
+    raw.listings.map((l) => ({ id: l.id, slug: l.slug, address: l.address, unit: l.unit, status: l.status, is_active: l.is_active, verification_status: l.verification_status, source: l.source })),
+    address, unit,
+  )
+  if (existing) {
+    throw new LinkToolError('invalid_input', existing.archived
+      ? `This account already has a listing for that address and unit among its deleted listings (id ${existing.id}). It is restored on the listings page in Stayloop (${SITE}/dashboard), not published a second time.`
+      : `This account already has a listing for that address and unit (id ${existing.id}; list_listings shows where it stands). A home is not published twice: it is edited at ${SITE}/dashboard/listings/${existing.id}/edit, and set_listing_on_shelf takes it off the market or puts it back.`)
+  }
+  const client = raw.clients.find((c) => c.id === clientId) ?? null
+  // An id that is not in the client book is answered like every other id that is not theirs. (An account with no
+  // client book at all — not a registered agent, or not let in yet — is told that instead, by the dry run below.)
+  if (!client && raw.open && raw.registration) throw new LinkToolError('not_found', 'That client is not in this account’s client book. list_landlord_clients lists the landlord clients it has.')
+  const clientName = client?.name?.trim() || null
+
+  const where = declaredWhere(address, unit, zh)
+  const shortWhere = [address, unit ? `#${unit}` : ''].filter(Boolean).join(' ')
+  const card: CardDraft = {
+    action_type: 'listing_publish',
+    title: `代客发布房源 · ${shortWhere} / Home listed for a client · ${shortWhere}`.slice(0, 300),
+    summary: `${shortWhere} · ${money(rent)}/月${clientName ? ` · 房东客户 ${clientName}` : ''} / ${shortWhere} · ${money(rent)}/mo${clientName ? ` · landlord client ${clientName}` : ''}`,
+    recipient_label: shortWhere.slice(0, 200),
+    risk_level: 'high',
+    metadata: {
+      client_id: clientId, address, unit, city, postal_code: postal, monthly_rent: rent, bedrooms: beds, bathrooms: baths,
+      property_type: type, sqft, available_date: available, title, description, basis_version: REPRESENTATION_BASIS,
+    },
+  }
+  return openSheet(admin, s, deps, {
+    action: 'publish_listing_for_client', role: 'landlord', who: acct.who, zh, card,
+    build: (p) => {
+      // who lists it, for whom and under which agreement — as the dry run read them, a moment ago
+      const f = (p.facts ?? {}) as Obj
+      const by = parseListedBy({ kind: 'agent', ...((f.listed_by ?? {}) as Obj), slug: null })
+      const client = (f.client ?? {}) as Obj
+      if (!by || typeof client.name !== 'string') throw new LinkToolError('not_available', 'Stayloop could not prepare this just now. Nothing was sent or recorded; try again.')
+      const say = representationStatements(where, zh)
+      const t = TYPE_WORD[type] ?? { zh: type, en: type }
+      const lines = zh
+        ? [
+            '这套房会以下面的署名公开。署名来自你的 RECO 注册资料，在这里改不了：',
+            listedByName(by, true),
+            by.brokerage,
+            ...(by.reco_number ? [`RECO 注册号 ${by.reco_number}`] : []),
+            '',
+            `房东客户（不公开）：${client.name} · 代理协议 ${client.agreement_at} 至 ${client.agreement_expires_at}`,
+            '',
+            '房源',
+            `地址：${where}，${city}${postal ? ` ${postal}` : ''}`,
+            `月租：${money(rent)}`,
+            `户型：${beds} 卧 · ${baths} 卫 · ${t.zh}`,
+            ...(sqft ? [`面积：约 ${sqft} 平方英尺`] : []),
+            ...(available ? [`可入住：${available}`] : []),
+            `标题：${title}`,
+            descIn ? '描述：' : '描述（没有给描述，这一段是 Stayloop 只按上面几项写的）：',
+            description,
+            '',
+            '你确认这份确认单，就是以经纪本人的身份作出下面两项声明：',
+            `1. ${say.agreement}`,
+            `2. ${say.consent}`,
+          ]
+        : [
+            'The home will be shown publicly under the name below. It comes from your RECO registration and cannot be changed here:',
+            listedByName(by, false),
+            by.brokerage,
+            ...(by.reco_number ? [`RECO registration ${by.reco_number}`] : []),
+            '',
+            `Landlord client (not shown publicly): ${client.name} · agreement ${client.agreement_at} to ${client.agreement_expires_at}`,
+            '',
+            'The listing',
+            `Address: ${where}, ${city}${postal ? ` ${postal}` : ''}`,
+            `Monthly rent: ${money(rent)}`,
+            `Layout: ${beds} bed · ${baths} bath · ${t.en}`,
+            ...(sqft ? [`Size: about ${sqft} sq ft`] : []),
+            ...(available ? [`Available: ${available}`] : []),
+            `Title: ${title}`,
+            descIn ? 'Description:' : 'Description (none was given; Stayloop wrote this from the facts above and nothing else):',
+            description,
+            '',
+            'By confirming this sheet you, as the registered agent, make these two statements:',
+            `1. ${say.agreement}`,
+            `2. ${say.consent}`,
+          ]
+      const notes: string[] = [
+        zh
+          ? `这两项声明是你本人作出的，不是 ${s.clientName} 替你作出的：两件事都属实才确认。`
+          : `These two statements are yours, not ${s.clientName}’s: confirm only if both are true.`,
+        representationRecordNote(zh),
+        zh
+          ? '确认后房源立刻建好，但还不会公开：照片不能从这里传，要你在 Stayloop 这套房的编辑页加上；有了照片，再经 Stayloop 人工核验通过，才会出现在公开目录里。'
+          : 'The listing is created the moment you confirm, but it is not public yet: photos cannot be sent through here, so you add them on the listing’s edit page in Stayloop; once it has photos and Stayloop has reviewed it by hand, it appears in the public catalogue.',
+        ...(f.opens_landlord_record === true
+          ? [zh
+              ? '这个账号还没有房东身份。确认后会开通（代客的房源在房东工作台里管理）；开通不收费，新开通的带 30 天 Pro 试用。'
+              : 'This account has no landlord role yet. Confirming opens one (a client’s listing is managed in the landlord workspace); it is free, and a new one starts with a 30-day Pro trial.']
+          : []),
+        zh
+          ? '这两项声明记下后不能删改；房源本身可以随时下架。'
+          : 'Once recorded, the two statements cannot be edited or deleted; the listing itself can be taken off the market at any time.',
+      ]
+      return {
+        title: zh ? '代客发布一套房源' : 'Publish a home for a landlord client',
+        to: zh ? `${where}，${city}` : `${where}, ${city}`,
+        as: zh ? `持牌经纪（${listedByLine(by, true)}）` : `registered agent (${listedByLine(by, false)})`,
+        content: lines.join('\n'), notes, irreversible: false,
+      }
+    },
+  })
+}
+
+// ── ⑩ one of the account's own listings, off the market or back on it ────────────────────────────
+
+export async function prepareListingShelf(admin: SupabaseClient, s: LinkSession, args: Obj, deps: ActDeps = {}): Promise<Obj> {
+  requireAct3(s)
+  const id = uuid(args.listing_id)
+  if (!id) throw new LinkToolError('invalid_input', 'listing_id is required: the id of one of the account’s own listings, from list_listings.')
+  if (typeof args.on_market !== 'boolean') throw new LinkToolError('invalid_input', 'on_market is required: true puts the listing on the market, false takes it off.')
+  const on = args.on_market
+  const zh = langZh(args.lang, '')
+  const acct = await accountOf(admin, s)
+  const raw = await listingsRaw(admin, s.userId)
+  if (!raw) throw new LinkToolError('not_available', 'Stayloop could not read this account’s listings just now. Nothing was sent or recorded; try again.')
+  const l = raw.listings.find((x) => x.id === id)
+  if (!l) throw new LinkToolError('not_found', 'No listing with that id belongs to this account. list_listings shows the ones it has.')
+  const shortWhere = [String(l.address ?? '').trim(), l.unit ? `#${l.unit}` : ''].filter(Boolean).join(' ') || '—'
+  const card: CardDraft = {
+    action_type: 'listing_shelf',
+    title: (on ? `房源重新上架 · ${shortWhere} / Listing back on the market · ${shortWhere}` : `房源下架 · ${shortWhere} / Listing off the market · ${shortWhere}`).slice(0, 300),
+    summary: null,
+    recipient_label: shortWhere.slice(0, 200),
+    risk_level: 'medium',
+    metadata: { listing_id: id, on_shelf: on },
+  }
+  return openSheet(admin, s, deps, {
+    action: 'set_listing_on_shelf', role: 'landlord', who: acct.who, zh, card,
+    build: (p) => {
+      // where the listing stands, as the dry run read it
+      const f = (p.facts ?? {}) as Obj
+      const place = [String(f.address ?? '').trim(), f.unit ? `#${f.unit}` : ''].filter(Boolean).join(' ') || shortWhere
+      const client = typeof f.client_name === 'string' && f.client_name.trim() ? f.client_name.trim() : null
+      const verified = f.verification_status === 'verified'
+      const photos = Number(f.photos) || 0
+      const notes: string[] = on
+        ? [
+            photos === 0
+              ? (zh ? '这套房还没有照片：没有照片的房源不会公开。照片在 Stayloop 这套房的编辑页加。' : 'This listing has no photos yet, and a listing without photos is not shown publicly. Photos are added on its edit page in Stayloop.')
+              : verified
+                ? (zh ? '这套房已经通过 Stayloop 的核验：确认后立刻重新出现在公开目录里。' : 'This listing has passed Stayloop’s review: it is back in the public catalogue the moment you confirm.')
+                : (zh ? '这套房还没有通过 Stayloop 的人工核验：确认后是「已上架、等核验」，核验通过才公开。' : 'This listing has not passed Stayloop’s review yet: after you confirm it is on the market and waiting for review, and becomes public once the review passes.'),
+            ...(client
+              ? [zh
+                  ? `这是替房东客户 ${client} 挂的房：重新上架时 Stayloop 会再核对你的 RECO 注册和这份代理协议现在是否有效。`
+                  : `This home is listed for the landlord client ${client}: putting it back makes Stayloop check again that your RECO registration and that agreement stand today.`]
+              : []),
+            zh ? '在架天数从重新上架这一天重新算。随时可以再下架。' : 'Days on the market count again from today. It can be taken off again at any time.',
+          ]
+        : [
+            zh ? '确认后这套房不再出现在公开目录和搜索里，别人也打不开它的房源页。' : 'After you confirm, this home no longer appears in the public catalogue or in search, and its listing page no longer opens for other people.',
+            zh ? '已经收到的申请和对话都还在；租客那边还没被确认的看房请求和提问会作废，对方会看到「房源已下架」。' : 'Applications and conversations already received stay as they are; showing requests and questions that were still waiting lapse, and the people who sent them are told the listing is off the market.',
+            zh ? '随时可以重新上架。' : 'It can be put back on the market at any time.',
+          ]
+      return {
+        title: on ? (zh ? '把一套房源重新上架' : 'Put a listing back on the market') : (zh ? '把一套房源下架' : 'Take a listing off the market'),
+        to: client ? (zh ? `${place}（房东客户：${client}）` : `${place} (landlord client: ${client})`) : place,
+        as: client ? (zh ? '挂牌经纪' : 'listing agent') : (zh ? ROLE_WORD.landlord.zh : ROLE_WORD.landlord.en),
+        content: on ? (zh ? `${place} → 重新上架` : `${place} → back on the market`) : (zh ? `${place} → 下架` : `${place} → off the market`),
+        notes, irreversible: false,
+      }
+    },
+  })
+}
+
 // ── confirming ───────────────────────────────────────────────────────────────────────────────────
 
 type SheetRow = {
@@ -842,7 +1115,7 @@ async function sheetOf(admin: SupabaseClient, s: LinkSession, raw: unknown): Pro
 function recordOf(action: ActKind, result: Obj | null | undefined): Obj {
   const r = result ?? {}
   const out: Obj = {}
-  for (const k of ['thread_id', 'message_id', 'ticket_id', 'work_order_id', 'household_id', 'due_date', 'paid_on', 'status'] as const) if (r[k] != null && typeof r[k] !== 'object') out[k] = r[k]
+  for (const k of ['thread_id', 'message_id', 'ticket_id', 'work_order_id', 'household_id', 'listing_id', 'due_date', 'paid_on', 'status'] as const) if (r[k] != null && typeof r[k] !== 'object') out[k] = r[k]
   if (action === 'report_repair' && r.email_error) out.email_to_landlord = 'not_sent'
   // approving a quote sends the tenant a notice of entry: say whether it actually went out
   if (action === 'approve_repair_quote' && typeof r.entry_notice_sent === 'boolean') out.entry_notice_to_tenant = r.entry_notice_sent ? 'sent' : 'not_sent'
@@ -850,6 +1123,15 @@ function recordOf(action: ActKind, result: Obj | null | undefined): Obj {
   const th = typeof out.thread_id === 'string' ? out.thread_id : null
   const repair = action === 'dispatch_repair' || action === 'approve_repair_quote' || action === 'accept_repair_completion'
   out.link = th ? `${SITE}/messages?t=${th}` : hh ? `${SITE}/h/${hh}${repair ? '?tab=maintenance' : ''}` : `${SITE}/settings#connected-agents`
+  // a listing: where the account holder goes next, and — for a new one — that it is not public yet
+  const listing = typeof out.listing_id === 'string' ? out.listing_id : null
+  if (action === 'publish_listing_for_client' && listing) {
+    out.public = false
+    if (r.opened_landlord_record === true) out.opened_landlord_role = true
+    out.link = `${SITE}/dashboard/listings/${listing}/edit`
+    out.next_step_for_account_holder = 'Add photos on the listing’s edit page in Stayloop (the link). A listing without photos is shown nowhere; once it has photos, Stayloop reviews it by hand before it becomes public.'
+  }
+  if (action === 'set_listing_on_shelf' && listing) out.link = `${SITE}/dashboard`
   return out
 }
 
@@ -862,6 +1144,8 @@ const DONE_WORD: Record<ActKind, { zh: string; en: string }> = {
   approve_repair_quote: { zh: '批准了一份维修报价', en: 'approved a repair quote' },
   accept_repair_completion: { zh: '确认了一张维修工单完工', en: 'accepted finished repair work' },
   confirm_rent_record: { zh: '确认了一笔租金记录', en: 'confirmed a rent record' },
+  publish_listing_for_client: { zh: '代客发布了一套房源', en: 'published a home for a landlord client' },
+  set_listing_on_shelf: { zh: '改了一套房源的上架状态', en: 'changed whether a listing is on the market' },
 }
 
 /** Push to the person's devices; when none of them got it, an email — so nothing done in their name goes unannounced. */
@@ -889,6 +1173,7 @@ export async function confirmAction(admin: SupabaseClient, s: LinkSession, args:
   const row = await sheetOf(admin, s, args.confirmation_id)
   // a sheet of the second batch is confirmed only by a connection that was asked about that batch (agent_link_act refuses it too)
   if (ACT2_KINDS.includes(row.action)) requireAct2(s)
+  if (ACT3_KINDS.includes(row.action)) requireAct3(s)
   const zh = row.sheet?.lang === 'zh'
   if (row.cancelled_at) throw new LinkToolError('confirmation_gone', 'That confirmation sheet was dropped and can no longer be confirmed. Nothing was sent or recorded. Call the action tool again for a new sheet and show it to the account holder.')
   if (row.confirmed_at) {
@@ -947,7 +1232,7 @@ export async function confirmAction(admin: SupabaseClient, s: LinkSession, args:
     }
     // which tenancy, period, ticket and work order it was about come from the card when the executor's own result does not name them
     const about = (row.card?.metadata ?? {}) as Obj
-    const result = { ok: true, ...recordOf(row.action, { household_id: about.household_id, due_date: about.due_date, ticket_id: about.ticket_id, work_order_id: about.work_order_id, ...(out.result ?? {}) }) }
+    const result = { ok: true, ...recordOf(row.action, { household_id: about.household_id, due_date: about.due_date, ticket_id: about.ticket_id, work_order_id: about.work_order_id, listing_id: about.listing_id, ...(out.result ?? {}) }) }
     await admin.from('agent_link_confirmations').update({ result, done_at: at }).eq('id', row.id)
 
     const notice: Notice = { action: row.action, agent: s.clientName, zh, sheetText: String(row.sheet?.text ?? ''), to: String(row.sheet?.to ?? ''), email: acct.email }

@@ -193,7 +193,7 @@ describe('the OAuth rules', () => {
     const pr = protectedResourceMetadata(ORIGIN)
     expect(pr.resource).toBe(`${ORIGIN}/api/mcp/me`)
     expect(pr.authorization_servers).toEqual([ORIGIN])
-    expect(wwwAuthenticate(ORIGIN)).toBe(`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/api/mcp/me", scope="stayloop stayloop.ask stayloop.act stayloop.act.2"`)
+    expect(wwwAuthenticate(ORIGIN)).toBe(`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/api/mcp/me", scope="stayloop stayloop.ask stayloop.act stayloop.act.2 stayloop.act.3"`)
     expect(wwwAuthenticate(ORIGIN, 'invalid_token')).toContain('error="invalid_token"')
     expect(redirectBack(REDIRECT, ORIGIN, { code: 'c', state: null })).toBe(`${REDIRECT}?code=c&iss=${encodeURIComponent(ORIGIN)}`)
   })
@@ -260,7 +260,7 @@ describe('authorization → tokens', () => {
 
     const code = await c.mint()
     const good = await c.exchange(code)
-    expect(good.ok && good.tokens).toMatchObject({ token_type: 'Bearer', expires_in: 3600, scope: 'stayloop stayloop.ask stayloop.act stayloop.act.2' })
+    expect(good.ok && good.tokens).toMatchObject({ token_type: 'Bearer', expires_in: 3600, scope: 'stayloop stayloop.ask stayloop.act stayloop.act.2 stayloop.act.3' })
     expect(c.db.agent_links).toHaveLength(1)
     // the database holds hashes, never a token
     const stored = JSON.stringify(c.db.oauth_tokens)
@@ -417,10 +417,10 @@ describe('what a tool hands over', () => {
 
 describe('the tool table', () => {
   it('the read tools only read, and take choices and ids — nothing an agent could write a sentence into', () => {
-    // the action tools (第三期, 第四期) are checked at the end of this file and in agentLinkAct2; everything else is still a read
+    // the action tools (第三期, 第四期, 第五期) are checked at the end of this file, in agentLinkAct2 and in agentLinkListings; everything else is still a read
     const reads = PERSONAL_TOOLS.filter((t) => !ACTION_TOOL_NAMES.includes(t.name))
-    expect(reads.length).toBe(14)
-    expect(PERSONAL_TOOLS.length).toBe(24)
+    expect(reads.length).toBe(15)
+    expect(PERSONAL_TOOLS.length).toBe(27)
     for (const t of reads) {
       expect(t.annotations, t.name).toMatchObject({ readOnlyHint: true, destructiveHint: false })
       expect(t.title, t.name).toBeTruthy()
@@ -435,10 +435,12 @@ describe('the tool table', () => {
     expect(PERSONAL_TOOL_NAMES.filter((n) => MCP_TOOL_NAMES.includes(n))).toEqual([])
     expect(reads.some((t) => /^(send|create|update|delete|approve|propose|record|sign|pay|report|confirm|cancel)/.test(t.name))).toBe(false)
     // nothing that signs, pays, deletes, approves a card, or touches the account itself is a tool at all.
-    // (第四期 added two two-step actions whose names begin with these verbs — a repair offered, a quote approved; they are the only ones.)
+    // (第四期 added two two-step actions whose names begin with these verbs — a repair offered, a quote approved. 第五期, 2026-12-08, added the
+    // one that publishes: a registered agent's listing for a landlord client, which the user asked for by name. They are the only ones.)
     const verbs = PERSONAL_TOOL_NAMES.filter((n) => /^(create|update|delete|approve|propose|sign|pay|decide|publish|dispatch)|password|subscription|disconnect/.test(n))
-    expect(verbs).toEqual(['dispatch_repair', 'approve_repair_quote'])
-    expect(PERSONAL_TOOL_NAMES.some((n) => /card|lease_sign|sign_|pay_|password|subscription|disconnect|delete|publish|decision/.test(n))).toBe(false)
+    expect(verbs).toEqual(['dispatch_repair', 'approve_repair_quote', 'publish_listing_for_client'])
+    expect(PERSONAL_TOOL_NAMES.filter((n) => /publish/.test(n))).toEqual(['publish_listing_for_client'])
+    expect(PERSONAL_TOOL_NAMES.some((n) => /card|lease_sign|sign_|pay_|password|subscription|disconnect|delete|decision/.test(n))).toBe(false)
   })
   it('a connection is served its account tools and the seven public ones', async () => {
     const s = personalSurface(reader(), SESSION, { sb: null })
@@ -725,15 +727,15 @@ describe('asking the AI Agent', () => {
     const c = await connected()
     const t = await c.exchange(await c.mint())
     if (!t.ok) throw new Error('setup')
-    expect(t.tokens.scope).toBe('stayloop stayloop.ask stayloop.act stayloop.act.2')
-    expect(await verifyAccess(c.client, t.tokens.access_token)).toMatchObject({ scopes: ['stayloop', 'stayloop.ask', 'stayloop.act', 'stayloop.act.2'] })
+    expect(t.tokens.scope).toBe('stayloop stayloop.ask stayloop.act stayloop.act.2 stayloop.act.3')
+    expect(await verifyAccess(c.client, t.tokens.access_token)).toMatchObject({ scopes: ['stayloop', 'stayloop.ask', 'stayloop.act', 'stayloop.act.2', 'stayloop.act.3'] })
     // a code minted before scopes were recorded, and a made-up scope, give read access and no more
     const old = await c.mint()
     const row = c.db.oauth_tokens.find((x) => x.kind === 'code' && !x.used_at)!
     row.grant_data = { ...(row.grant_data as Row), scopes: ['stayloop.admin', 'everything'] }
     const o = await c.exchange(old)
     expect(o.ok && o.tokens.scope).toBe('stayloop')
-    expect(GRANT_SCOPES).toEqual(['stayloop', 'stayloop.ask', 'stayloop.act', 'stayloop.act.2'])
+    expect(GRANT_SCOPES).toEqual(['stayloop', 'stayloop.ask', 'stayloop.act', 'stayloop.act.2', 'stayloop.act.3'])
     expect(src('app/oauth/authorize/page.tsx')).toContain('consent-ask')
     expect(src('app/oauth/authorize/page.tsx')).toMatch(/只回答和起草/)
   })
@@ -1105,8 +1107,8 @@ describe('acting for the account — never in one call', () => {
     await expect(prepareRepair(landlordOnly.client, ACT_SESSION, { title: 'x', description: 'y' }, landlordOnly.deps())).rejects.toMatchObject({ code: 'cross_role_forbidden' })
   })
 
-  it('the tools: reads unchanged, eight that prepare, one that carries out, one that drops', async () => {
-    expect(ACT_KINDS).toEqual(['send_message', 'report_repair', 'record_rent_payment', 'send_rent_reminder', 'dispatch_repair', 'approve_repair_quote', 'accept_repair_completion', 'confirm_rent_record'])
+  it('the tools: reads unchanged, ten that prepare, one that carries out, one that drops', async () => {
+    expect(ACT_KINDS).toEqual(['send_message', 'report_repair', 'record_rent_payment', 'send_rent_reminder', 'dispatch_repair', 'approve_repair_quote', 'accept_repair_completion', 'confirm_rent_record', 'publish_listing_for_client', 'set_listing_on_shelf'])
     expect(ACTION_TOOL_NAMES).toEqual([...ACT_KINDS, 'confirm_action', 'cancel_action'])
     const byName = new Map(PERSONAL_TOOLS.map((t) => [t.name, t]))
     for (const k of ACT_KINDS) {
@@ -1119,12 +1121,19 @@ describe('acting for the account — never in one call', () => {
     expect(byName.get('confirm_action')!.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true })
     expect(byName.get('record_rent_payment')!.title).toMatch(/cannot be undone/)
     expect(byName.get('record_rent_payment')!.inputSchema.required).toEqual(['tenancy_id', 'due_date', 'paid_on'])
-    // free text only where the action IS text, each with a ceiling; everything else is an id, a date or a choice
-    const free: Record<string, number> = { 'send_message.text': 4000, 'report_repair.title': 140, 'report_repair.description': 2000, 'report_repair.location': 120 }
+    // free text only where the action IS text, each with a ceiling; everything else is an id, a date, a choice — or, for a listing, a number
+    const free: Record<string, number> = {
+      'send_message.text': 4000, 'report_repair.title': 140, 'report_repair.description': 2000, 'report_repair.location': 120,
+      // 第五期: the listing a registered agent publishes for a client — its words are shown on the sheet in full
+      'publish_listing_for_client.address': 300, 'publish_listing_for_client.unit': 40, 'publish_listing_for_client.city': 80, 'publish_listing_for_client.postal_code': 12,
+      'publish_listing_for_client.title': 120, 'publish_listing_for_client.description': 4000,
+    }
+    const numbers = ['publish_listing_for_client.monthly_rent', 'publish_listing_for_client.bedrooms', 'publish_listing_for_client.bathrooms', 'publish_listing_for_client.sqft', 'set_listing_on_shelf.on_market']
     for (const t of PERSONAL_TOOLS.filter((x) => ACTION_TOOL_NAMES.includes(x.name))) {
       for (const [key, p] of Object.entries(t.inputSchema.properties ?? {})) {
         const cap = free[`${t.name}.${key}`]
         if (cap) expect(p.maxLength, `${t.name}.${key}`).toBe(cap)
+        else if (numbers.includes(`${t.name}.${key}`)) expect(['integer', 'number', 'boolean'], `${t.name}.${key}`).toContain(p.type)
         else expect(p.type === 'string' && (!!p.enum || !!p.pattern), `${t.name}.${key}`).toBe(true)
       }
     }
@@ -1272,7 +1281,7 @@ describe('acting for the account — never in one call', () => {
     expect(src('supabase/migrations/20261203d_agent_link_act_interrupted.sql')).toContain("a.metadata ? 'agent_link'")
 
     // what the person is told before agreeing, and where they see it afterwards
-    expect(GRANT_SCOPES).toEqual(['stayloop', 'stayloop.ask', 'stayloop.act', 'stayloop.act.2'])
+    expect(GRANT_SCOPES).toEqual(['stayloop', 'stayloop.ask', 'stayloop.act', 'stayloop.act.2', 'stayloop.act.3'])
     const consent = src('app/oauth/authorize/page.tsx')
     for (const must of ['consent-act', 'consent-act-list', '每件都要你先确认', 'Stayloop 不会再问你一遍', '算你办的', '记上或确认过的租金改不了', '一天最多办 50 件']) expect(consent, must).toContain(must)
     expect(consent).not.toContain('发消息、记租金这些现在都不行')

@@ -27,10 +27,17 @@ export const SCOPE_ACT = 'stayloop.act'
  */
 export const SCOPE_ACT2 = 'stayloop.act.2'
 /**
+ * The third batch (第五期, 2026-12-08): a registered agent publishing a landlord client's home
+ * (代客发布 — the two statements are made on the confirmation sheet), and taking one of the
+ * account's own listings off the market or putting it back. A scope of its own for the same reason:
+ * the page people agreed to before today did not list these.
+ */
+export const SCOPE_ACT3 = 'stayloop.act.3'
+/**
  * What agreeing on the consent page grants today — everything the page lists. A connection keeps
  * the scopes it was approved with: a capability added later needs the person to agree again.
  */
-export const GRANT_SCOPES = [SCOPE, SCOPE_ASK, SCOPE_ACT, SCOPE_ACT2] as const
+export const GRANT_SCOPES = [SCOPE, SCOPE_ASK, SCOPE_ACT, SCOPE_ACT2, SCOPE_ACT3] as const
 export const MCP_PATH = '/api/mcp/me'
 /** The same endpoint at an address a person can say and an agent would guess: stayloop.ai/mcp. */
 export const MCP_SHORT_PATH = '/mcp'

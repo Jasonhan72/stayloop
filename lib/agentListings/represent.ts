@@ -83,6 +83,31 @@ export async function agentListingsOpen(sb: SupabaseClient): Promise<boolean> {
   return !error && data === true
 }
 
+/** How the declared home is named inside the second statement: 「地址，单元 3」 / "address, unit 3". */
+export function declaredWhere(address: string, unit: string | null | undefined, zh: boolean): string {
+  const u = (unit ?? '').trim()
+  return [address.trim(), u ? (zh ? `单元 ${u}` : `unit ${u}`) : ''].filter(Boolean).join(zh ? '，' : ', ')
+}
+
+/**
+ * The two statements a registered agent makes when publishing a landlord client's home — one
+ * wording, used by the publish page's dialog (two checkboxes) and by the confirmation sheet a
+ * connected personal agent shows (lib/agentLink/listingLink.ts). REPRESENTATION_BASIS names this
+ * wording: change the text and the version together.
+ */
+export function representationStatements(where: string, zh: boolean): { agreement: string; consent: string } {
+  return zh
+    ? { agreement: '我的经纪公司与这位房东签有书面代理协议，现在有效。', consent: `业主已书面同意刊登这套房（${where}）的地址、租金和照片。` }
+    : { agreement: 'My brokerage has a written representation agreement with this landlord, and it is in force.', consent: `The owner has consented in writing to advertising this home (${where}): its address, rent and photos.` }
+}
+
+/** What Stayloop does with the two statements — the paragraph under them on the page, and a note on the sheet. */
+export function representationRecordNote(zh: boolean): string {
+  return zh
+    ? 'Stayloop 记录你的这两项声明和当时的注册资料，不替你保管协议原件。注册失效或协议到期时，这套房会自动下架。租约可以在 Stayloop 上起草，签字只能由房东本人完成。'
+    : 'Stayloop records these two statements and your registration as it stood; it does not keep the agreement itself. If the registration lapses or the agreement expires, the home comes off the market automatically. You can draft the lease on Stayloop; only the landlord signs it.'
+}
+
 /**
  * Record the agent's declaration for one home. The id is made here so nothing has to be read back;
  * who the agent is, the registration and the agreement dates are written by the database.

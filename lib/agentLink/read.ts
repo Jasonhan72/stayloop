@@ -16,7 +16,9 @@ import { rentSchedule } from '@/lib/household/schedule'
 import { repairDirectory, type DirectoryCredential, type DirectoryProvider, type DirectoryReview } from '@/lib/marketplace/directory'
 import { loadMarketplaceConfig, networkDispatchAllowed } from '@/lib/marketplace/server'
 import { isProfessionalTrade, providerEligible, tradeForCategory, TRADES, type Trade } from '@/lib/marketplace/trades'
-import { SCOPE_ACT, SCOPE_ACT2 } from './oauth'
+import { listedByLine, parseListedBy } from '@/lib/listings/listedBy'
+import { listingsRaw, type OwnListing } from './listingLink'
+import { SCOPE_ACT, SCOPE_ACT2, SCOPE_ACT3 } from './oauth'
 import type { LinkSession } from './server'
 
 export type LinkRole = 'tenant' | 'landlord'
@@ -92,10 +94,13 @@ export async function whoami(admin: SupabaseClient, s: LinkSession): Promise<Obj
     connection: { agent: s.clientName, returns_to: s.clientHost, recognised: s.verified },
     can: ['read what the account holder can see on Stayloop (tenancies, rent records, maintenance and repair work, messages, pending items, their own listings, applications)', 'search the homes publicly listed for rent on Stayloop', 'put questions to the account holder’s own Stayloop AI Agent, which answers and drafts only (ask_assistant)',
       ...(s.scopes.includes(SCOPE_ACT) ? ['do four things for the account holder, each only after they confirm a sheet Stayloop writes: send a message in one of their conversations, file a repair request, record a rent payment, send a rent-due reminder (send_message, report_repair, record_rent_payment, send_rent_reminder → confirm_action)'] : []),
-      ...(s.scopes.includes(SCOPE_ACT) && s.scopes.includes(SCOPE_ACT2) ? ['and four more, the same way: offer a repair to a provider Stayloop has verified, approve a repair quote, accept finished repair work, confirm a rent period the other party recorded (dispatch_repair, approve_repair_quote, accept_repair_completion, confirm_rent_record → confirm_action)'] : [])],
+      ...(s.scopes.includes(SCOPE_ACT) && s.scopes.includes(SCOPE_ACT2) ? ['and four more, the same way: offer a repair to a provider Stayloop has verified, approve a repair quote, accept finished repair work, confirm a rent period the other party recorded (dispatch_repair, approve_repair_quote, accept_repair_completion, confirm_rent_record → confirm_action)'] : []),
+      ...(s.scopes.includes(SCOPE_ACT) && s.scopes.includes(SCOPE_ACT3) ? ['and two about listings, the same way: as a registered agent, publish a landlord client’s home (the account holder makes two statements on the sheet), and take one of the account’s own listings off the market or put it back (list_landlord_clients, publish_listing_for_client, set_listing_on_shelf → confirm_action)'] : [])],
     cannot: [
       ...(s.scopes.includes(SCOPE_ACT) ? [] : ['do anything on Stayloop for the account holder (this connection was approved before that was offered; connecting again adds it)']),
       ...(s.scopes.includes(SCOPE_ACT) && !s.scopes.includes(SCOPE_ACT2) ? ['dispatch a repair, approve a quote, accept finished work or confirm a rent record (this connection was approved before those were offered; connecting again adds them)'] : []),
+      ...(s.scopes.includes(SCOPE_ACT) && !s.scopes.includes(SCOPE_ACT3) ? ['publish a listing or change whether one is on the market (this connection was approved before those were offered; connecting again adds them)'] : []),
+      'send photos (a listing’s photos are added on its page in Stayloop)',
       'sign anything', 'change the account, its password or its subscription', 'read applicants’ documents or screening reports', 'reach Stayloop’s admin pages'],
     manage_connection: page('/settings#connected-agents'),
     boundary: READ_BOUNDARY,
@@ -429,19 +434,100 @@ function pageOf<T>(rows: T[], args: Obj): { total: number; rows: T[] } {
   return { total: rows.length, rows: rows.slice(offset, offset + limit) }
 }
 
+/** Why a client's home cannot be listed, or a listing of theirs cannot stand, today — in words an agent can pass on. */
+const REP_WHY: Record<string, string> = {
+  registration_not_live: 'the account’s RECO registration is not verified on Stayloop right now',
+  client_not_landlord: 'this client is recorded as a tenant, not a landlord',
+  agreement_dates_missing: 'the representation agreement’s signing and expiry dates are not on file (the account holder adds them under Clients in Stayloop)',
+  agreement_not_started: 'the representation agreement on file has not started yet',
+  agreement_expired: 'the representation agreement on file has expired (after renewing it, the account holder updates the expiry date under Clients in Stayloop)',
+  agent_listings_closed: 'publishing for a client is not open to this account yet',
+}
+const repWhy = (code: string | null | undefined): string | null => (code ? REP_WHY[code] ?? 'it cannot stand right now' : null)
+
+function listingOut(l: OwnListing): Obj {
+  const by = parseListedBy(l.listed_by)
+  const photos = Number(l.photos) || 0
+  const active = l.is_active === true
+  const verified = l.verification_status === 'verified'
+  // what keeps it out of the public catalogue, in the order the account holder would fix it
+  const why = [
+    ...(active ? [] : ['it is off the market']),
+    ...(photos > 0 ? [] : ['it has no photos (they are added on its edit page in Stayloop)']),
+    ...(verified ? [] : [l.verification_status === 'pending' ? 'Stayloop has not reviewed it yet' : `Stayloop’s review stands at "${l.verification_status ?? 'unknown'}"`]),
+  ]
+  return {
+    id: l.id, address: str(l.address), unit: str(l.unit), city: str(l.city),
+    monthly_rent: num(l.monthly_rent), bedrooms: num(l.bedrooms), bathrooms: num(l.bathrooms), available_date: str(l.available_date),
+    public: why.length === 0,
+    active, verification: l.verification_status ?? null, photos,
+    ...(why.length ? { not_public_because: why } : {}),
+    // a home this account lists for a landlord client as a registered agent: whose, under what name, and whether it stands today
+    ...(l.representation
+      ? {
+          listed_for_client: {
+            client_id: l.representation.client_id, client_name: l.representation.client_name,
+            agreement_ends: l.representation.agreement_expires_at,
+            stands_today: !l.representation.problem,
+            ...(l.representation.problem ? { why_not: repWhy(l.representation.problem) } : {}),
+          },
+          shown_publicly_as: by ? listedByLine(by, false) : null,
+        }
+      : {}),
+    ...(l.is_test ? { test_listing: true } : {}),
+    link: page(`/dashboard/listings/${l.id}/edit`),
+  }
+}
+
 export async function listListings(admin: SupabaseClient, s: LinkSession, args: Obj): Promise<Obj> {
   const hats = (await whoRaw(admin, s)).hats
-  if (!hats.landlord) throw new LinkToolError('cross_role_forbidden', 'Listings belong to the landlord role, which this account does not have.')
-  const f = await run(admin, s, 'facts', { role: 'landlord' })
-  const { total, rows } = pageOf(arr(f.listings), args)
+  const raw = await listingsRaw(admin, s.userId)
+  if (!raw) throw new LinkToolError('not_available', 'Stayloop could not read this just now.')
+  // listings sit under the landlord role; a registered agent without one simply has none yet
+  if (!hats.landlord && !raw.registration) throw new LinkToolError('cross_role_forbidden', 'Listings belong to the landlord role, which this account does not have.')
+  const live = raw.listings.filter((l) => l.status !== 'archived')
+  const { total, rows } = pageOf(live, args)
+  const act3 = s.scopes.includes(SCOPE_ACT) && s.scopes.includes(SCOPE_ACT3)
   return {
     total,
-    listings: rows.map((l) => ({
-      id: l.id, address: str(l.address), unit: str(l.unit),
-      public: l.is_active === true && l.verification_status === 'verified',
-      active: l.is_active === true, verification: l.verification_status ?? null,
-      link: page(`/dashboard/listings/${l.id}/edit`),
+    listings: rows.map(listingOut),
+    note: act3
+      ? 'set_listing_on_shelf takes one of these off the market or puts it back (after the account holder confirms a sheet). Photos and edits are done on the listing’s page in Stayloop. A listing is public only when it is on the market, has photos and has passed Stayloop’s review.'
+      : 'A listing is public only when it is on the market, has photos and has passed Stayloop’s review. Changes are made on the listing’s page in Stayloop.',
+    boundary: READ_BOUNDARY,
+  }
+}
+
+/**
+ * The landlord clients in a registered agent's own client book, and whether a home can be published
+ * for each today. A name and two dates — never a client's email address or phone number.
+ */
+export async function listLandlordClients(admin: SupabaseClient, s: LinkSession, args: Obj): Promise<Obj> {
+  const raw = await listingsRaw(admin, s.userId)
+  if (!raw) throw new LinkToolError('not_available', 'Stayloop could not read this just now.')
+  const reg = raw.registration
+  const by = reg ? parseListedBy({ kind: 'agent', name: reg.legal_name, category: reg.category, brokerage: reg.brokerage_name, reco_number: reg.reco_number, slug: null }) : null
+  if (!reg || !by) throw new LinkToolError('cross_role_forbidden', 'This account has no agent registration on Stayloop, so it has no client book. Publishing for a client is for agents whose RECO registration Stayloop has verified.')
+  const { total, rows } = pageOf(raw.clients, args)
+  const act3 = s.scopes.includes(SCOPE_ACT) && s.scopes.includes(SCOPE_ACT3)
+  return {
+    registration: { shown_publicly_as: listedByLine(by, false), reco_number: by.reco_number, status: reg.status ?? null },
+    open_to_this_account: raw.open,
+    total,
+    clients: rows.map((c) => ({
+      id: c.id, name: str(c.name),
+      agreement_signed: str(c.representation_agreement_at)?.slice(0, 10) ?? null,
+      agreement_ends: str(c.representation_agreement_expires_at)?.slice(0, 10) ?? null,
+      can_publish_today: raw.open && !c.problem,
+      ...(c.problem ? { why_not: repWhy(c.problem) } : (!raw.open ? { why_not: repWhy('agent_listings_closed') } : {})),
+      listings: raw.listings.filter((l) => l.status !== 'archived' && l.representation?.client_id === c.id).map((l) => ({ id: l.id, address: str(l.address), unit: str(l.unit), active: l.is_active === true })),
     })),
+    note: [
+      'Clients, and the dates of their representation agreements, are added and changed by the account holder under Clients in Stayloop (' + page('/agent/clients') + '); nothing here changes them.',
+      act3
+        ? 'publish_listing_for_client prepares a sheet for one of these clients’ homes. Which client, and that the agreement and the owner’s consent stand, is for the account holder to say — never assume it.'
+        : 'This connection cannot publish for a client; the account holder does that on Stayloop, or connects Stayloop again to add it.',
+    ],
     boundary: READ_BOUNDARY,
   }
 }

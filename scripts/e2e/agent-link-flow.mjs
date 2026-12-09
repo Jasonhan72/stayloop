@@ -26,6 +26,16 @@
 // Offering a repair to the network needs Pro: the script gives the test landlord a two-day trial
 // for the run and puts the row back. It also narrows its own connection's scopes for a moment, to
 // see what a connection approved before the second batch is told.
+// 「做」 · the third batch (listings, 2026-12-08): a sheet is made and dropped for taking one of the
+// account's own listings off the market or putting it back (landlord), and for publishing a landlord
+// client's home (agent — the registered test agent and its [TEST] client book). Nothing is confirmed unless:
+//   --publish       (agent) really publish a [TEST] home for the [TEST] client whose agreement stands,
+//                   take it off the market and put it back, then remove everything the run made: the
+//                   listing, the declaration, and the landlord record if confirming opened one
+//   --shelf         (landlord) really flip one of the test landlord's listings and flip it back — only a
+//                   listing that is not public either way (no photos, or not reviewed); for any other
+//                   the sheet is made and dropped
+//   --show-sheets   print each third-batch sheet in full
 //
 // The test account is signed in with a one-time link minted by the service role (no password).
 // Tokens are never printed. Unless --keep is given, the connection made here is disconnected at
@@ -129,20 +139,20 @@ check('another client at the exchange → invalid_grant', (await tokenCall({ gra
 const first = await tokenCall({ grant_type: 'authorization_code', code, client_id: client.client_id, redirect_uri, code_verifier: verifier, resource: `${origin}/api/mcp/me` })
 let access = first.body?.access_token
 let refresh = first.body?.refresh_token
-check('the code is exchanged for an access token and a refresh token, with everything the consent page listed', first.status === 200 && first.body?.scope === 'stayloop stayloop.ask stayloop.act stayloop.act.2' && /^sla_/.test(access ?? '') && /^slr_/.test(refresh ?? '') && first.body?.token_type === 'Bearer' && first.body?.expires_in === 3600)
+check('the code is exchanged for an access token and a refresh token, with everything the consent page listed', first.status === 200 && first.body?.scope === 'stayloop stayloop.ask stayloop.act stayloop.act.2 stayloop.act.3' && /^sla_/.test(access ?? '') && /^slr_/.test(refresh ?? '') && first.body?.token_type === 'Bearer' && first.body?.expires_in === 3600)
 
 // 6 · the endpoint, with the token
 const init = await mcp(access, 'initialize', { protocolVersion: '2026-07-28', capabilities: {}, clientInfo: { name: 'agent-link-flow', version: '0' } })
 check('initialize answers as the personal server', init.body?.result?.serverInfo?.name === 'stayloop-account')
 const names = ((await mcp(access, 'tools/list')).body?.result?.tools ?? []).map((t) => t.name)
-check('tools/list has the fourteen read tools, the ten action tools and the seven public ones', names.includes('get_repair') && names.includes('list_repair_providers') && ['dispatch_repair', 'approve_repair_quote', 'accept_repair_completion', 'confirm_rent_record'].every((n) => names.includes(n)) && names.includes('whoami') && names.includes('get_thread') && names.includes('search_listings') && names.includes('ask_assistant') && names.includes('rent_increase_guideline') && ['send_message', 'report_repair', 'record_rent_payment', 'send_rent_reminder', 'confirm_action', 'cancel_action'].every((n) => names.includes(n)) && names.length === 31, `${names.length} tools`)
+check('tools/list has the fifteen read tools, the twelve action tools and the seven public ones', ['list_landlord_clients', 'publish_listing_for_client', 'set_listing_on_shelf'].every((n) => names.includes(n)) && names.includes('get_repair') && names.includes('list_repair_providers') && ['dispatch_repair', 'approve_repair_quote', 'accept_repair_completion', 'confirm_rent_record'].every((n) => names.includes(n)) && names.includes('whoami') && names.includes('get_thread') && names.includes('search_listings') && names.includes('ask_assistant') && names.includes('rent_increase_guideline') && ['send_message', 'report_repair', 'record_rent_payment', 'send_rent_reminder', 'confirm_action', 'cancel_action'].every((n) => names.includes(n)) && names.length === 34, `${names.length} tools`)
 // the short address is the same endpoint: its own challenge and metadata, the same token
 const short = await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) })
 const shortMeta = /resource_metadata="([^"]+)"/.exec(short.headers.get('www-authenticate') || '')?.[1]
 const shortPrm = shortMeta ? await json(await fetch(shortMeta)) : null
 check('stayloop.ai/mcp without a token → 401 naming its own metadata', short.status === 401 && shortPrm?.resource === `${origin}/mcp` && shortPrm?.authorization_servers?.[0] === origin, shortMeta ?? '')
 const viaShort = await json(await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${access}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) }))
-check('…and with the token it serves the same tools', viaShort?.result?.tools?.length === 31)
+check('…and with the token it serves the same tools', viaShort?.result?.tools?.length === 34)
 const me = (await tool(access, 'whoami'))?.structuredContent
 check('whoami names the account and its roles, and says acting takes a confirmation', me?.account?.email === `${role}-test@stayloop.ai` && Array.isArray(me?.roles) && (me?.can ?? []).some((c) => /confirm/.test(c)) && !(me?.cannot ?? []).some((c) => /^do anything on Stayloop/.test(c)), JSON.stringify(me?.roles))
 
@@ -175,6 +185,11 @@ check(`list_applications (${mainRole})`, Array.isArray(apps?.applications), `${a
 if (wantsLandlord) {
   const ls = (await run('list_listings', { limit: 5 }))?.structuredContent
   check('list_listings', Array.isArray(ls?.listings) && ls.listings.length <= 5, `${ls?.total} listings`)
+} else if ((me?.roles ?? []).includes('agent')) {
+  // a registered agent may hold listings for landlord clients before having any landlord role of their own
+  const ls = (await run('list_listings', { limit: 5 }))?.structuredContent
+  check('list_listings answers for a registered agent', Array.isArray(ls?.listings), `${ls?.total} listings`)
+  check('asking for the landlord role it does not have → cross_role_forbidden', (await tool(access, 'list_tenancies', { role: 'landlord' }))?.structuredContent?.error === 'cross_role_forbidden')
 } else {
   check('list_listings without the landlord role → cross_role_forbidden', (await tool(access, 'list_listings'))?.structuredContent?.error === 'cross_role_forbidden')
   check('asking for the landlord role it does not have → cross_role_forbidden', (await tool(access, 'list_tenancies', { role: 'landlord' }))?.structuredContent?.error === 'cross_role_forbidden')
@@ -536,6 +551,169 @@ if (link && (mainRole === 'landlord' || role === 'tenant')) {
     const openLeft = await rows(`agent_link_confirmations?select=id&link_id=eq.${link.id}&confirmed_at=is.null&cancelled_at=is.null`)
     check('no sheet is left open behind this run', openLeft.length === 0, `${openLeft.length}`)
   }
+}
+
+// 8c · 做 · 第三批 (2026-12-08): listings — off the market and back, and a registered agent publishing a landlord client's home
+if (link) {
+  const why3 = (x) => JSON.stringify({ status: x?.status, error: x?.error, message: x?.message, record: x?.record }).slice(0, 460)
+  const show3 = (x) => { if (flag('--show-sheets') && x?.show_to_user) console.log('      sheet:\n' + x.show_to_user.split('\n').map((l) => '        ' + l).join('\n')) }
+  const patch3 = async (path, body) => (await fetch(`${SB}/rest/v1/${path}`, { method: 'PATCH', headers: { ...SVC, Prefer: 'return=minimal' }, body: JSON.stringify(body) })).status
+  const del3 = async (path) => (await fetch(`${SB}/rest/v1/${path}`, { method: 'DELETE', headers: { ...SVC, Prefer: 'return=minimal' } })).status
+  const CONTACT = /@[a-z0-9-]+\.[a-z]{2,}|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b/i
+  const isAgent = (me?.roles ?? []).includes('agent')
+  check('the settings list says this connection has the third batch', link.canAct3 === true, JSON.stringify(link.canAct3))
+  check('set_listing_on_shelf on a listing that is not theirs → not_found', (await act('set_listing_on_shelf', { listing_id: '00000000-0000-4000-8000-000000000000', on_market: false }))?.error === 'not_found')
+  check('set_listing_on_shelf without saying which way → invalid_input', (await act('set_listing_on_shelf', { listing_id: '00000000-0000-4000-8000-000000000000' }))?.error === 'invalid_input' || (await tool(access, 'set_listing_on_shelf', { listing_id: '00000000-0000-4000-8000-000000000000' }))?.isError === true)
+
+  if (!isAgent) {
+    const no = await act('publish_listing_for_client', { client_id: '00000000-0000-4000-8000-000000000000', address: '[TEST] 9 Agent Link Way', city: 'Toronto', monthly_rent: 2000, bedrooms: 1, bathrooms: 1, property_type: 'condo' })
+    check('publish_listing_for_client from an account that is not a registered agent → refused, in words', !!no?.error && /RECO registration/.test(no?.message ?? ''), why3(no))
+    check('list_landlord_clients from an account that is not a registered agent → cross_role_forbidden', (await tool(access, 'list_landlord_clients'))?.structuredContent?.error === 'cross_role_forbidden')
+  }
+
+  if (wantsLandlord) {
+    const mineAll = (await tool(access, 'list_listings', { limit: 50 }))?.structuredContent
+    check('list_listings says where each listing stands', Array.isArray(mineAll?.listings) && mineAll.listings.every((l) => typeof l.public === 'boolean' && typeof l.active === 'boolean' && typeof l.photos === 'number' && (l.public || Array.isArray(l.not_public_because))), `${mineAll?.total}`)
+    // A sheet is made for any listing of the account's own. It is only CONFIRMED for one that is public nowhere whichever
+    // way it is flipped (no photos, or not reviewed): no test account's listing goes onto the public market in this run.
+    const own = (mineAll?.listings ?? []).filter((l) => !l.listed_for_client)
+    const safe = (l) => !l.public && (l.photos === 0 || l.verification !== 'verified')
+    const quiet = own.find(safe) ?? own[0] ?? null
+    check('there is a listing of the account’s own to make a sheet for', !!quiet, quiet ? `${quiet.address} · active=${quiet.active} · ${safe(quiet) ? 'not public either way' : 'would be public if on the market — sheet only'}` : 'none — the shelf checks are skipped')
+    if (quiet) {
+      const rowOf = async () => (await rows(`listings?select=is_active,published_at,verification_status&id=eq.${quiet.id}`))[0]
+      const was = await rowOf()
+      const flip = await act('set_listing_on_shelf', { listing_id: quiet.id, on_market: !quiet.active, lang: 'zh' })
+      show3(flip)
+      check('set_listing_on_shelf returns a sheet that says which listing and which way — and nothing changed', isSheet(flip) && flip.show_to_user.includes(quiet.address) && (quiet.active ? /下架/ : /重新上架/).test(flip.show_to_user) && (await rowOf())?.is_active === was?.is_active, why3(flip))
+      const same = await act('set_listing_on_shelf', { listing_id: quiet.id, on_market: quiet.active })
+      check('…asking for the state it is already in → refused, in words', !!same?.error && /already (on|off) the market/.test(same?.message ?? ''), why3(same))
+      if (flag('--shelf') && !flag('--no-act') && !safe(quiet)) console.log('      --shelf: not confirmed — this listing would go onto (or come off) the public market; the sheet is dropped instead')
+      if (flag('--shelf') && !flag('--no-act') && safe(quiet)) {
+        const done = await act('confirm_action', { confirmation_id: flip.confirmation_id })
+        check('--shelf: confirmed; the listing flipped and is still not public', done?.status === 'done' && done?.action === 'set_listing_on_shelf' && (await rowOf())?.is_active === !was?.is_active && (await rowOf())?.verification_status === was?.verification_status, why3(done))
+        const back = await act('set_listing_on_shelf', { listing_id: quiet.id, on_market: quiet.active, lang: 'en' })
+        show3(back)
+        const undone = isSheet(back) ? await act('confirm_action', { confirmation_id: back.confirmation_id }) : null
+        check('--shelf: and flipped back the same way', undone?.status === 'done' && (await rowOf())?.is_active === was?.is_active, why3(undone ?? back))
+        const seen = await json(await fetch(`${BASE}/api/agent-links`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action: 'actions', id: link.id }) }))
+        check('--shelf: the account holder sees both, with the sheets they were shown', (seen?.actions ?? []).filter((a) => a.action === 'set_listing_on_shelf' && a.ok === true && a.text.length > 40).length >= 2, JSON.stringify((seen?.actions ?? []).slice(0, 3).map((a) => [a.action, a.ok])))
+      } else {
+        check('…the sheet is dropped; the listing is as it was', (await drop(flip)) && (await rowOf())?.is_active === was?.is_active)
+      }
+    }
+  }
+
+  if (isAgent) {
+    const book = (await tool(access, 'list_landlord_clients'))
+    actOutputs[`list_landlord_clients#${++actN}`] = book
+    const cl = book?.structuredContent
+    check('list_landlord_clients: the registration as it is shown publicly, and each landlord client with whether a home can be published today', typeof cl?.registration?.shown_publicly_as === 'string' && Array.isArray(cl?.clients) && cl.clients.every((c) => typeof c.can_publish_today === 'boolean' && (c.can_publish_today || typeof c.why_not === 'string')), `${cl?.clients?.length} clients · open=${cl?.open_to_this_account}`)
+    check('…and nothing that says how to reach a client', !CONTACT.test(JSON.stringify(cl?.clients ?? [])) && Object.keys(cl?.clients?.[0] ?? {}).every((k) => ['id', 'name', 'agreement_signed', 'agreement_ends', 'can_publish_today', 'why_not', 'listings'].includes(k)), Object.keys(cl?.clients?.[0] ?? {}).join(','))
+    const ready = (cl?.clients ?? []).find((c) => c.can_publish_today && /test/i.test(c.name))
+    const lapsed = (cl?.clients ?? []).find((c) => !c.can_publish_today)
+    const HOME = { address: '[TEST] 9 Agent Link Way', unit: 'E2E', city: 'Toronto', postal_code: 'M5V 2T6', monthly_rent: 2150, bedrooms: 1, bathrooms: 1, property_type: 'condo', sqft: 600 }
+    const mineBefore = async () => ({
+      reps: (await rows(`listing_representations?select=id&agent_auth_id=eq.${uid}`)).length,
+      lords: (await rows(`landlords?select=id&auth_id=eq.${uid}`)).map((l) => l.id),
+    })
+    const listingsOf = async (ids) => (ids.length ? await rows(`listings?select=id,slug,address,unit,is_active,status,verification_status,is_test,images,representation_id,listed_by&landlord_id=in.(${ids.join(',')})`) : [])
+    const before = await mineBefore()
+    const listedBefore = (await listingsOf(before.lords)).length
+    check('there is a [TEST] landlord client whose agreement stands', !!ready, ready ? ready.name : 'none — the publish checks are skipped (fill in the agreement dates under Clients)')
+    if (lapsed) {
+      const no = await act('publish_listing_for_client', { ...HOME, client_id: lapsed.id })
+      check('a client whose agreement does not stand → refused with the reason', !!no?.error && /agreement|dates/.test(no?.message ?? ''), why3(no))
+    }
+    if (ready) {
+      const refuse = async (over) => act('publish_listing_for_client', { ...HOME, client_id: ready.id, ...over })
+      check('a client that is not in the book → not_found', (await refuse({ client_id: '00000000-0000-4000-8000-000000000000' }))?.error === 'not_found')
+      check('a home outside Ontario → refused', /Ontario/.test((await refuse({ address: '1569 rue St-Hubert', city: 'Montréal', postal_code: 'H2L 3Z1' }))?.message ?? ''))
+      check('「No pets」 in the description → refused with the rule', /RTA s\.14/.test((await refuse({ description: 'Bright unit. No pets.' }))?.message ?? ''))
+      check('words that shut families out → refused', /Human Rights Code/.test((await refuse({ description: 'Adults only.' }))?.message ?? ''))
+      check('a free-text field that is not a listing field is refused', (await tool(access, 'publish_listing_for_client', { ...HOME, client_id: ready.id, photos: ['https://example.com/a.jpg'] }))?.isError === true)
+
+      const sheet = await refuse({ lang: 'zh' })
+      show3(sheet)
+      const t = sheet?.show_to_user ?? ''
+      check('publish_listing_for_client returns a sheet: the public attribution, the client, the listing, the two statements', isSheet(sheet) && t.includes(cl.registration.shown_publicly_as.split(' · ').pop()) && t.includes(ready.name) && t.includes('[TEST] 9 Agent Link Way') && t.includes('$2,150') && t.includes('1. 我的经纪公司与这位房东签有书面代理协议，现在有效。') && t.includes('2. 业主已书面同意刊登这套房（[TEST] 9 Agent Link Way，单元 E2E）的地址、租金和照片。') && /还不会公开/.test(t), why3(sheet))
+      check('…it says whether confirming opens a landlord record', before.lords.length > 0 ? !/还没有房东身份/.test(t) : /还没有房东身份/.test(t), `landlord records before: ${before.lords.length}`)
+      check('…and no contact detail of the client is on it', !CONTACT.test(t.replace(/notifications@stayloop\.ai/g, '')))
+      const mid = await mineBefore()
+      check('…nothing was written: no declaration, no listing, no landlord record', mid.reps === before.reps && mid.lords.length === before.lords.length && (await listingsOf(mid.lords)).length === listedBefore, JSON.stringify(mid))
+      const en = await refuse({ lang: 'en', description: 'Bright one-bedroom on a quiet street.\nHeat and water included.', title: '[TEST] One-bed on Agent Link Way' })
+      show3(en)
+      check('…a second sheet, in English with the account holder’s own words', isSheet(en) && en.show_to_user.includes('Bright one-bedroom on a quiet street.') && en.show_to_user.includes('By confirming this sheet you, as the registered agent, make these two statements:'), why3(en))
+      check('…dropped', await drop(en))
+
+      // a connection approved before listings were offered: the same token, with the scopes it would have had
+      const scopes3 = (await rows(`agent_links?select=scopes&id=eq.${link.id}`))[0]?.scopes
+      if (Array.isArray(scopes3) && scopes3.includes('stayloop.act.3')) {
+        await patch3(`agent_links?id=eq.${link.id}`, { scopes: scopes3.filter((x) => x !== 'stayloop.act.3') })
+        try {
+          const old = await refuse({})
+          check('an older connection is told to connect again — and cannot confirm a sheet made before', old?.error === 'insufficient_scope' && /connect Stayloop again/.test(old?.message ?? '') && (await act('confirm_action', { confirmation_id: sheet.confirmation_id }))?.error === 'insufficient_scope', why3(old))
+          const meOld = (await tool(access, 'whoami'))?.structuredContent
+          check('…whoami says listings are what it lacks', (meOld?.cannot ?? []).some((c) => /publish a listing or change whether one is on the market/.test(c)) && !(meOld?.can ?? []).some((c) => /publish_listing_for_client/.test(c)))
+        } finally {
+          await patch3(`agent_links?id=eq.${link.id}`, { scopes: scopes3 })
+        }
+        check('(test setup) the connection’s scopes are as they were', JSON.stringify((await rows(`agent_links?select=scopes&id=eq.${link.id}`))[0]?.scopes) === JSON.stringify(scopes3))
+      }
+
+      if (flag('--publish') && !flag('--no-act')) {
+        let made = null
+        try {
+          const done = await act('confirm_action', { confirmation_id: sheet.confirmation_id })
+          const after = await mineBefore()
+          made = (await listingsOf(after.lords)).find((l) => l.address === HOME.address && l.unit === HOME.unit) ?? null
+          const rep = made?.representation_id ? (await rows(`listing_representations?select=id,client_id,client_name,address,unit,agreement_confirmed,owner_consent_confirmed,basis_version,agent_legal_name,brokerage_name,reco_number,agreement_expires_at&id=eq.${made.representation_id}`))[0] : null
+          check('--publish: confirmed; the answer names the listing and says it is not public yet', done?.status === 'done' && done?.action === 'publish_listing_for_client' && done?.record?.listing_id === made?.id && done?.record?.public === false && /photos/i.test(done?.record?.next_step_for_account_holder ?? ''), why3(done))
+          check('--publish: the listing: on the market, awaiting review, a test listing, no photos, attributed from the registration', made?.is_active === true && made?.verification_status === 'pending' && made?.is_test === true && Array.isArray(made?.images) && made.images.length === 0 && made?.listed_by?.kind === 'agent' && typeof made?.listed_by?.brokerage === 'string', JSON.stringify(made).slice(0, 300))
+          check('--publish: the declaration: both statements, this client, this address, the registration as it stood', rep?.agreement_confirmed === true && rep?.owner_consent_confirmed === true && rep?.client_id === ready.id && rep?.address === HOME.address && rep?.unit === HOME.unit && !!rep?.agent_legal_name && !!rep?.brokerage_name && !!rep?.reco_number && !!rep?.basis_version, JSON.stringify(rep).slice(0, 300))
+          check('--publish: exactly one declaration and one listing more', after.reps === before.reps + 1 && (await listingsOf(after.lords)).length === listedBefore + 1)
+          check('--publish: the landlord record', before.lords.length > 0 ? after.lords.length === before.lords.length && done?.record?.opened_landlord_role !== true : after.lords.length === 1 && done?.record?.opened_landlord_role === true, JSON.stringify({ before: before.lords.length, after: after.lords.length, said: done?.record?.opened_landlord_role }))
+          const card = (await rows(`agent_pending_actions?select=action_type,status,executed_at,metadata,execution_result&user_id=eq.${uid}&action_type=eq.listing_publish&order=created_at.desc&limit=1`))[0]
+          check('--publish: the card behind it is a connection’s card, approved and executed once', card?.action_type === 'listing_publish' && card?.status === 'approved' && !!card?.executed_at && !!card?.metadata?.agent_link?.link_id && card?.execution_result?.ok === true, JSON.stringify(card ?? null).slice(0, 200))
+          const seenList = (await tool(access, 'list_listings', { limit: 50 }))?.structuredContent?.listings?.find((l) => l.id === made?.id)
+          check('--publish: list_listings shows it, for whom, and why it is not public', seenList?.public === false && (seenList?.not_public_because ?? []).length === 2 && seenList?.listed_for_client?.client_id === ready.id && typeof seenList?.shown_publicly_as === 'string', JSON.stringify(seenList ?? null).slice(0, 300))
+          const pubPage = made?.slug ? await fetch(`${BASE}/api/listings/${made.slug}`) : null
+          const pubSearch = await json(await fetch(`${BASE}/api/listings/search?q=${encodeURIComponent('Agent Link Way')}`))
+          check('--publish: it is public nowhere: not in the search, and its page does not open', pubPage?.status === 404 && !JSON.stringify(pubSearch ?? {}).includes('Agent Link Way'), `${pubPage?.status}`)
+          check('--publish: the same home cannot be published twice', /already has a listing/.test((await refuse({}))?.message ?? ''))
+          const off = await act('set_listing_on_shelf', { listing_id: made?.id, on_market: false, lang: 'zh' })
+          show3(off)
+          check('--publish: taking it off the market is a sheet that names the client, acted on as the listing agent', isSheet(off) && off.show_to_user.includes(ready.name) && off.show_to_user.includes('身份：挂牌经纪'), why3(off))
+          const offDone = await act('confirm_action', { confirmation_id: off.confirmation_id })
+          check('--publish: confirmed; it is off the market', offDone?.status === 'done' && (await rows(`listings?select=is_active&id=eq.${made?.id}`))[0]?.is_active === false, why3(offDone))
+          const on = await act('set_listing_on_shelf', { listing_id: made?.id, on_market: true, lang: 'en' })
+          show3(on)
+          check('--publish: putting it back says the registration and the agreement are checked again, and that it has no photos', isSheet(on) && /registration/.test(on.show_to_user) && /no photos yet/.test(on.show_to_user), why3(on))
+          const onDone = await act('confirm_action', { confirmation_id: on.confirmation_id })
+          check('--publish: confirmed; it is on the market again and still awaiting review', onDone?.status === 'done' && (await rows(`listings?select=is_active,verification_status&id=eq.${made?.id}`))[0]?.is_active === true && (await rows(`listings?select=verification_status&id=eq.${made?.id}`))[0]?.verification_status === 'pending', why3(onDone))
+          const seen = await json(await fetch(`${BASE}/api/agent-links`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action: 'actions', id: link.id }) }))
+          check('--publish: the account holder sees the three, with the sheets they were shown — the two statements among them', ['publish_listing_for_client', 'set_listing_on_shelf'].every((a) => (seen?.actions ?? []).some((x) => x.action === a && x.ok === true)) && (seen?.actions ?? []).some((x) => x.action === 'publish_listing_for_client' && /书面代理协议/.test(x.text ?? '')), JSON.stringify((seen?.actions ?? []).slice(0, 4).map((a) => [a.action, a.ok])))
+        } finally {
+          // everything this run made goes: the listing, then its declaration, then a landlord record that confirming opened
+          const after = await mineBefore()
+          const mineNow = (await listingsOf(after.lords)).filter((l) => l.address === HOME.address && l.unit === HOME.unit)
+          for (const l of mineNow) {
+            await del3(`listings?id=eq.${l.id}`)
+            if (l.representation_id) await del3(`listing_representations?id=eq.${l.representation_id}`)
+          }
+          if (before.lords.length === 0) for (const id of after.lords) if ((await listingsOf([id])).length === 0) await del3(`landlords?id=eq.${id}`)
+          const end = await mineBefore()
+          check('(test setup) the listing, its declaration and any landlord record this run opened are gone', end.reps === before.reps && end.lords.length === before.lords.length && (await listingsOf(end.lords)).length === listedBefore, JSON.stringify(end))
+        }
+      } else {
+        check('…the sheet is dropped; still nothing written', (await drop(sheet)) && (await mineBefore()).reps === before.reps)
+      }
+    }
+  }
+  const leaked3 = Object.entries(actOutputs).filter(([, r]) => NEVER.test(dataOnly(r))).map(([n]) => n)
+  check('no listing sheet and no listing result carries a private email, a token or a file path', leaked3.length === 0, leaked3.join(', '))
+  const open3 = await rows(`agent_link_confirmations?select=id&link_id=eq.${link.id}&confirmed_at=is.null&cancelled_at=is.null`)
+  check('no listing sheet is left open behind this run', open3.length === 0, `${open3.length}`)
 }
 
 if (!keep && link) {

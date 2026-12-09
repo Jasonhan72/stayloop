@@ -51,6 +51,7 @@ import { matterOfRef } from '@/lib/matters/server'
 import { SUCCESSOR_STATUSES, latestIntentFor, renewalSkipReason, type LeaseSlot, type RenewalIntent } from '@/lib/agent/renewalStages'
 import { linkedExecOf } from '@/lib/agentLink/linkedExec'
 import { auditVia, cardLink, executeConfirmRent, executeRecordRent, executeThreadMessage, type ExecKit } from '@/lib/agentLink/linkExecutors'
+import { executeListingPublish, executeListingShelf } from '@/lib/agentLink/listingLink'
 import { previewLinkDecision, previewLinkDispatch, quoteSeen } from '@/lib/agentLink/repairLink'
 
 
@@ -1778,13 +1779,18 @@ async function runAction(admin: Admin, userId: string, callerEmail: string | nul
       return executeSendDecision(admin, userId, action, callerEmail, preview)
     case 'send_lease':
       return executeSendLease(admin, userId, action, preview)
-    // The three below run only for a card a connected personal agent's confirmation made (lib/agentLink/linkExecutors.ts).
+    // The ones below run only for a card a connected personal agent's confirmation made (lib/agentLink/linkExecutors.ts).
     case 'thread_message':
       return executeThreadMessage(admin, userId, callerEmail, action, preview, execKit(admin, userId, action))
     case 'record_rent':
       return executeRecordRent(admin, userId, action, preview, execKit(admin, userId, action))
     case 'confirm_rent':
       return executeConfirmRent(admin, userId, action, preview, execKit(admin, userId, action))
+    // 第五期 (2026-12-08): a landlord client's home published by a registered agent, and a listing taken off the market or put back (lib/agentLink/listingLink.ts).
+    case 'listing_publish':
+      return executeListingPublish(admin, userId, action, preview, execKit(admin, userId, action))
+    case 'listing_shelf':
+      return executeListingShelf(admin, userId, action, preview, execKit(admin, userId, action))
     default:
       if (preview) return NextResponse.json({ preview: null, reason: 'no_executor_for_type' })
       return expireCard(admin, action.id, { reason: 'no_executor_for_type' })

@@ -476,6 +476,30 @@ export function dropUnsaidDraftFacts<T extends { bathrooms?: number; bathrooms_h
   return { draft: out, flags }
 }
 
+const NO_KIDS = /(不(允许|接受|租)(有)?(小孩|孩子|儿童|家庭)|no\s+(children|kids|families)|not\s+suitable\s+for\s+(children|kids|families))/i
+// Excluding people on a protected ground is unlawful; MENTIONING one is not.
+// "适合有孩子的家庭" and "wheelchair accessible" are lawful — and useful — so
+// only exclusion-shaped phrasing is stripped.
+const EXCLUSION_SHAPED = new RegExp(
+  [
+    `(不|拒绝|谢绝|勿)\\s*(接受|租给|考虑|招|要)\\s*[^。；;\\n]{0,10}(种族|国籍|原籍|民族|宗教|信仰|残疾|残障|低保|社会援助|单亲|新移民|留学生)`,
+    `(仅限|只限|只租给|限)\\s*[^。；;\\n]{0,10}(本地|白人|华人|男性|女性|夫妻|无孩|未婚|已婚|基督|穆斯林)`,
+    `\\b(no|not)\\s+(newcomers?|immigrants?|students?|single\\s+parents?|welfare|social\\s+assistance)\\b`,
+    `\\b(adults?\\s+only|couples?\\s+only|professionals?\\s+only|men\\s+only|women\\s+only)\\b`,
+    `\\bmust\\s+be\\s+(christian|muslim|jewish|hindu|single|married)\\b`,
+  ].join('|'),
+  'i',
+)
+
+/**
+ * Listing copy that shuts people out on a ground the Human Rights Code protects (「不接受小孩」,
+ * "adults only"). Mentioning a ground is lawful — "great for families", "wheelchair accessible" —
+ * so only exclusion-shaped wording counts. The same two patterns sanitizeDraftListing strips with.
+ */
+export function listingCopyExcludesPeople(text: string): boolean {
+  return NO_KIDS.test(text) || EXCLUSION_SHAPED.test(text)
+}
+
 /** Draft-listing compliance — the draft card renders with an edit/publish CTA,
  *  so it must pass the same OHRC/RTA filters as replies: no "no pets"
  *  (void under RTA), no child/family-status exclusions, no protected-ground
@@ -548,20 +572,6 @@ export function sanitizeDraftListing<T extends { title?: string; description?: s
     if (text !== v) { if (text) (out as Record<string, unknown>)[field] = text; else delete (out as Record<string, unknown>)[field] }
   }
   const NO_PETS = /(禁止养宠|不(允许|得|可)养宠|no[\s-]?pets?\b|pets?\s+not\s+allowed)/i
-  const NO_KIDS = /(不(允许|接受|租)(有)?(小孩|孩子|儿童|家庭)|no\s+(children|kids|families)|not\s+suitable\s+for\s+(children|kids|families))/i
-  // Excluding people on a protected ground is unlawful; MENTIONING one is not.
-  // "适合有孩子的家庭" and "wheelchair accessible" are lawful — and useful — so
-  // only exclusion-shaped phrasing is stripped.
-  const EXCLUSION_SHAPED = new RegExp(
-    [
-      `(不|拒绝|谢绝|勿)\\s*(接受|租给|考虑|招|要)\\s*[^。；;\\n]{0,10}(种族|国籍|原籍|民族|宗教|信仰|残疾|残障|低保|社会援助|单亲|新移民|留学生)`,
-      `(仅限|只限|只租给|限)\\s*[^。；;\\n]{0,10}(本地|白人|华人|男性|女性|夫妻|无孩|未婚|已婚|基督|穆斯林)`,
-      `\\b(no|not)\\s+(newcomers?|immigrants?|students?|single\\s+parents?|welfare|social\\s+assistance)\\b`,
-      `\\b(adults?\\s+only|couples?\\s+only|professionals?\\s+only|men\\s+only|women\\s+only)\\b`,
-      `\\bmust\\s+be\\s+(christian|muslim|jewish|hindu|single|married)\\b`,
-    ].join('|'),
-    'i',
-  )
   for (const field of ['title', 'description', 'pet_policy'] as const) {
     const v = out[field]
     if (typeof v !== 'string' || !v) continue

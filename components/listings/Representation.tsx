@@ -13,7 +13,7 @@ import Link from 'next/link'
 import { supabase } from '@/lib/supabase'
 import { categoryLabel, isRegistrationLive, type AgentProfile } from '@/lib/agentProfile'
 import {
-  agentListingsOpen, clientProblem, declareRepresentation, loadLandlordClients, repProblemText, torontoToday, type LandlordClient,
+  agentListingsOpen, clientProblem, declaredWhere, declareRepresentation, loadLandlordClients, representationRecordNote, representationStatements, repProblemText, torontoToday, type LandlordClient,
 } from '@/lib/agentListings/represent'
 
 export type Representing = {
@@ -155,7 +155,7 @@ export function RepresentationDialog({ rep, address, unit, zh, onDone }: { rep: 
   const p = rep.profile
   const c = rep.client
   if (!rep.dialogOpen || !p || !c) return null
-  const where = [address.trim(), (unit ?? '').trim() ? (zh ? `单元 ${(unit ?? '').trim()}` : `unit ${(unit ?? '').trim()}`) : ''].filter(Boolean).join(zh ? '，' : ', ')
+  const say = representationStatements(declaredWhere(address, unit, zh), zh)
   async function confirm() {
     if (!c) return
     setBusy(true); setErr(null)
@@ -180,12 +180,10 @@ export function RepresentationDialog({ rep, address, unit, zh, onDone }: { rep: 
           {zh ? '房东客户：' : 'Landlord client: '}<b>{c.name}</b>{zh ? '（不公开）' : ' (not shown publicly)'}
           {c.representation_agreement_at && c.representation_agreement_expires_at ? (zh ? ` · 代理协议 ${c.representation_agreement_at} 至 ${c.representation_agreement_expires_at}` : ` · agreement ${c.representation_agreement_at} to ${c.representation_agreement_expires_at}`) : ''}
         </p>
-        <label className="mt-3 flex items-start gap-2 text-[13px] leading-relaxed"><input type="checkbox" className="mt-[4px]" checked={agreement} onChange={(e) => setAgreement(e.target.checked)} data-testid="representation-agreement" /><span>{zh ? '我的经纪公司与这位房东签有书面代理协议，现在有效。' : 'My brokerage has a written representation agreement with this landlord, and it is in force.'}</span></label>
-        <label className="mt-2 flex items-start gap-2 text-[13px] leading-relaxed"><input type="checkbox" className="mt-[4px]" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-testid="representation-consent" /><span>{zh ? `业主已书面同意刊登这套房（${where}）的地址、租金和照片。` : `The owner has consented in writing to advertising this home (${where}): its address, rent and photos.`}</span></label>
+        <label className="mt-3 flex items-start gap-2 text-[13px] leading-relaxed"><input type="checkbox" className="mt-[4px]" checked={agreement} onChange={(e) => setAgreement(e.target.checked)} data-testid="representation-agreement" /><span>{say.agreement}</span></label>
+        <label className="mt-2 flex items-start gap-2 text-[13px] leading-relaxed"><input type="checkbox" className="mt-[4px]" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-testid="representation-consent" /><span>{say.consent}</span></label>
         <p className="mt-3 text-[12px] leading-relaxed text-body-3">
-          {zh
-            ? 'Stayloop 记录你的这两项声明和当时的注册资料，不替你保管协议原件。注册失效或协议到期时，这套房会自动下架。租约可以在这里起草，签字只能由房东本人完成。'
-            : 'Stayloop records these two statements and your registration as it stood; it does not keep the agreement itself. If the registration lapses or the agreement expires, the home comes off the market automatically. You can draft the lease here; only the landlord signs it.'}
+          {representationRecordNote(zh)}
         </p>
         {err && <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12.5px] text-red-800" data-testid="representation-error">{err}</div>}
         <div className="mt-4 flex flex-wrap gap-2">
