@@ -141,8 +141,10 @@ describe('8.19 privacy policy names association audits', () => {
     // systems — Realtor.ca reads stopped on 2026-10-13 — and no longer promises records to boards.
     // 2026-12-03: the date moved again — section 3d (personal agents connected to an account) had been
     // rewritten four times since 11-15 without it; the user asked for the date to say so.
-    expect(privacy).toContain('最后更新 · 2026-12-03')
-    expect(privacy).toContain('Last updated · 2026-12-03')
+    // 2026-12-08: 3d changed again (ten things a connected agent can do; a registered agent's connection reads
+    // the names of landlord clients and their agreement dates). Asked at wrap-up, the user said: today.
+    expect(privacy).toContain('最后更新 · 2026-12-08')
+    expect(privacy).toContain('Last updated · 2026-12-08')
     expect(privacy).not.toContain('2026-11-15')
     expect(privacy).not.toMatch(/授权提供|is licensed from/)
     expect(privacy).toMatch(/不来自 MLS® 系统/)
