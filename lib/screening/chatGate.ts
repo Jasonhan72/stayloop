@@ -12,14 +12,17 @@
 //   landlord          holds the landlord hat
 //   agent_live        RECO registration verified by hand and still live
 //   verified_listing  at least one listing the account published itself passed the manual check
+//   tools             phase two's door (app_config.screening_chat.tools, migration 20261208g): on the card,
+//                     the applicant-verification link, the one-time unlock, and an agent's 「也记在客户名下」.
+//                     Closed, the card is phase one's and points at the full report
 //
 // Who may screen at all is a different, older rule (lib/screening/roleGate.ts: a landlord, or an agent
 // whose registration is live); this gate sits on top of it and never lets in anyone that rule keeps out.
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-export type ChatGateFacts = { open: boolean; registered: boolean; landlord: boolean; agent_live: boolean; verified_listing: boolean }
+export type ChatGateFacts = { open: boolean; registered: boolean; landlord: boolean; agent_live: boolean; verified_listing: boolean; tools: boolean }
 
-export const CLOSED_GATE: ChatGateFacts = { open: false, registered: false, landlord: false, agent_live: false, verified_listing: false }
+export const CLOSED_GATE: ChatGateFacts = { open: false, registered: false, landlord: false, agent_live: false, verified_listing: false, tools: false }
 
 export type ChatGateWhy =
   | 'closed' // the switch is off for this account: the conversation behaves as it did before this existed
@@ -29,14 +32,17 @@ export type ChatGateWhy =
   | 'no_verified_listing' // a landlord with no listing of their own that passed the check, and no live registration
   | null
 
-export type ChatGate = { open: boolean; eligible: boolean; why: ChatGateWhy }
+/** `tools` is only ever true on an eligible gate: nobody who may not screen in the conversation gets its extras. */
+export type ChatGate = { open: boolean; eligible: boolean; why: ChatGateWhy; tools: boolean }
+
+export const NO_GATE: ChatGate = { open: false, eligible: false, why: 'closed', tools: false }
 
 /** Only literal booleans count: a missing or malformed answer is a closed gate. */
 export function parseChatGateFacts(raw: unknown): ChatGateFacts {
   if (!raw || typeof raw !== 'object') return CLOSED_GATE
   const r = raw as Record<string, unknown>
   const b = (k: string) => r[k] === true
-  return { open: b('open'), registered: b('registered'), landlord: b('landlord'), agent_live: b('agent_live'), verified_listing: b('verified_listing') }
+  return { open: b('open'), registered: b('registered'), landlord: b('landlord'), agent_live: b('agent_live'), verified_listing: b('verified_listing'), tools: b('tools') }
 }
 
 /**
@@ -45,17 +51,18 @@ export function parseChatGateFacts(raw: unknown): ChatGateFacts {
  * agent turn). KYC is about the person, so either proof counts in either conversation.
  */
 export function chatGateFor(role: string, facts: ChatGateFacts): ChatGate {
-  if (!facts.open) return { open: false, eligible: false, why: 'closed' }
-  if (role !== 'landlord' && role !== 'agent') return { open: true, eligible: false, why: 'role' }
-  if (!facts.registered) return { open: true, eligible: false, why: 'unregistered' }
+  if (!facts.open) return NO_GATE
+  const no = (why: ChatGateWhy): ChatGate => ({ open: true, eligible: false, why, tools: false })
+  if (role !== 'landlord' && role !== 'agent') return no('role')
+  if (!facts.registered) return no('unregistered')
   if (role === 'agent') {
     // a live registration is both what lets an agent screen and the identity check
-    if (!facts.agent_live) return { open: true, eligible: false, why: 'agent_not_live' }
-    return { open: true, eligible: true, why: null }
+    if (!facts.agent_live) return no('agent_not_live')
+    return { open: true, eligible: true, why: null, tools: facts.tools }
   }
-  if (!facts.landlord) return { open: true, eligible: false, why: 'role' }
-  if (!(facts.agent_live || facts.verified_listing)) return { open: true, eligible: false, why: 'no_verified_listing' }
-  return { open: true, eligible: true, why: null }
+  if (!facts.landlord) return no('role')
+  if (!(facts.agent_live || facts.verified_listing)) return no('no_verified_listing')
+  return { open: true, eligible: true, why: null, tools: facts.tools }
 }
 
 /** The reason in words, for the card-less reply and for the card's own refusal. */

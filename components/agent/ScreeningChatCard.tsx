@@ -17,6 +17,13 @@
 //   result    the score, the tier the report gave, the four parts, what it flagged, and the way into the
 //             full report. Then the card asks the assistant — once — to go through the report
 //
+// Phase two (2026-12-08, behind app_config.screening_chat.tools — the `tools` prop):
+//   confirm   an agent with a landlord client's live delegation may also record the screening under that
+//             client (lib/screening/chatDelegation.ts). Never preselected; the database checks the stored
+//             delegation when the row is inserted, and nothing changes it afterwards
+//   result    「申请人本人核验」: the verification link, its three steps' status, and the one-time unlock
+//             when the account has no Pro access (ScreeningVerifyPanel.tsx)
+//
 // This is a form the person submits, not an approval card: the model proposes nothing here, cannot tick
 // the box and cannot press the button. It is told a card is below and, after scoring, is given the report.
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -36,6 +43,8 @@ import {
 } from '@/lib/screening/chatRun'
 import type { PreparedFile } from '@/lib/screening/prepareUpload'
 import { REPORT_FACT_COLUMNS, kindLabel, reportHeadline, type ReportHeadline, type ReportRow } from '@/lib/screening/reportFacts'
+import { readScreenDelegations, type ScreenDelegation } from '@/lib/screening/chatDelegation'
+import ScreeningVerifyPanel from './ScreeningVerifyPanel'
 
 type Step = 'loading' | 'pick' | 'reading' | 'ready' | 'running' | 'scored' | 'error'
 type Saved = { screeningId?: string; explained?: boolean }
@@ -83,7 +92,7 @@ const LABEL = 'mb-1 mt-3 block text-[12px] font-semibold text-body-2'
 const mb = (n: number) => (n < 100 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
 export default function ScreeningChatCard({
-  offer, role, attachments, carryId, fromMail = false, resultRef, onScored,
+  offer, role, attachments, carryId, fromMail = false, resultRef, onScored, tools = false,
 }: {
   offer: ScreeningOffer
   role: AgentRole
@@ -97,6 +106,9 @@ export default function ScreeningChatCard({
   resultRef?: string
   /** called once, when this card's screening is scored and nobody has gone through the report yet */
   onScored?: (screeningId: string) => void
+  /** phase two's door is open for this account (lib/screening/chatGate.ts `tools`): the verification link and the
+   *  unlock on the result, an agent's 「也记在客户名下」 before the start. Closed, the card points at the full report */
+  tools?: boolean
 }) {
   const { lang } = useT()
   const zh = lang === 'zh'
@@ -126,6 +138,9 @@ export default function ScreeningChatCard({
   const [screeningId, setScreeningId] = useState<string | null>(null)
   const [head, setHead] = useState<ReportHeadline | null>(null)
   const [elapsed, setElapsed] = useState(0)
+  /** an agent's landlord clients whose live delegation allows screening, and the one chosen ('' = the agent's own) */
+  const [delegations, setDelegations] = useState<ScreenDelegation[] | null>(null)
+  const [delegationId, setDelegationId] = useState('')
   const nameRef = useRef(''); useSyncRef(nameRef, name)
   const rentRef = useRef(''); useSyncRef(rentRef, rent)
 
@@ -232,6 +247,15 @@ export default function ScreeningChatCard({
     else setStep('pick')
   }, [uid, mine, offer.id, resultRef, given, follow, showResult, askOnce, waitFor, read, zh])
 
+  // An agent's delegations are read once the card has files to confirm — never for a landlord's conversation.
+  const wantsDelegations = tools && role === 'agent' && !!uid && step === 'ready' && delegations === null
+  useEffect(() => {
+    if (!wantsDelegations || !uid) return
+    let on = true
+    void readScreenDelegations(uid).then((list) => { if (on) setDelegations(list) })
+    return () => { on = false }
+  }, [wantsDelegations, uid])
+
   // Leaving the thread stops the card listening — never the run, which belongs to lib/screening/chatRun.ts.
   // (A card that is not on screen must not start the assistant's turn: it would land in whichever conversation is open.)
   useEffect(() => () => { unfollow.current?.(); unfollow.current = null; started.current = null }, [])
@@ -254,7 +278,11 @@ export default function ScreeningChatCard({
     const rentNum = Number(rent.replace(/[^\d.]/g, ''))
     void startChatRun(
       offer.id,
-      { authId: uid, files, kinds, applicantName: name, monthlyRent: Number.isFinite(rentNum) && rentNum > 0 ? rentNum : null, notes: uploadNotes(rejected.map((r) => r.name), convertedNoteLines(prepared)), noticeConfirmed: true },
+      {
+        authId: uid, files, kinds, applicantName: name, monthlyRent: Number.isFinite(rentNum) && rentNum > 0 ? rentNum : null, notes: uploadNotes(rejected.map((r) => r.name), convertedNoteLines(prepared)), noticeConfirmed: true,
+        // only a delegation the card itself listed for this agent; the database decides whether it still stands
+        delegationId: tools && role === 'agent' && (delegations ?? []).some((d) => d.id === delegationId) ? delegationId : null,
+      },
       (id) => writeSaved(uid, offer.id, { screeningId: id }),
     )
     setStep('running')
@@ -352,6 +380,26 @@ export default function ScreeningChatCard({
           <label htmlFor={`${fid}-rent`} className={LABEL}>{zh ? '月租（加元）' : 'Monthly rent (CAD)'}{tag(rentRead)}</label>
           <input id={`${fid}-rent`} className={INPUT} value={rent} onChange={(e) => { setRent(e.target.value); setRentRead(false) }} inputMode="numeric" placeholder={zh ? '填了才能算收入与租金的比例' : 'Needed to work out income against rent'} autoComplete="off" data-testid="screening-chat-rent" />
 
+          {role === 'agent' && tools && delegations && delegations.length > 0 && (
+            <div data-testid="screening-chat-delegation">
+              <label htmlFor={`${fid}-deleg`} className={LABEL}>{zh ? '报告记在谁名下' : 'Who the report is recorded under'}</label>
+              <select id={`${fid}-deleg`} className={INPUT} value={delegationId} onChange={(e) => setDelegationId(e.target.value)} data-testid="screening-chat-delegation-select">
+                <option value="">{zh ? '只记在我（经纪）名下' : 'Me (the agent) only'}</option>
+                {delegations.map((d) => <option key={d.id} value={d.id}>{zh ? `也记在客户 ${d.who} 名下（委托到 ${d.until}）` : `Also under my client ${d.who} (delegation until ${d.until})`}</option>)}
+              </select>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-body-3" data-testid="screening-chat-delegation-note">
+                {delegationId
+                  ? (zh ? '这位客户在自己的账号里也能看到这份报告。委托到期或被撤销之后，你就看不到它了，客户仍然看得到。开始以后不能改。' : 'This client will also be able to read the report in their own account. Once the delegation expires or is revoked you can no longer read it; the client still can. It cannot be changed after the start.')
+                  : (zh ? '可选。选了客户，客户在自己的账号里也能看到这份报告；这一项只由你来选，开始以后不能改。' : 'Optional. With a client chosen, they can also read the report in their own account. This is yours alone to choose, and it cannot be changed after the start.')}
+              </p>
+            </div>
+          )}
+          {role === 'agent' && tools && delegations && delegations.length === 0 && (
+            <p className="mt-3 text-[11.5px] leading-relaxed text-body-3" data-testid="screening-chat-agent-own">
+              {zh ? <>这次筛查记在你（经纪）名下。想让房东客户在自己的账号里也看到报告：在 <Link href="/agent/clients" className="font-semibold text-brand underline-offset-2 hover:underline">客户表</Link> 发起委托，客户确认后这里会多出一个选项。</> : <>This screening is recorded in your account. For a landlord client to see the report in theirs, propose a delegation from the <Link href="/agent/clients" className="font-semibold text-brand underline-offset-2 hover:underline">client table</Link>; once they confirm, an option appears here.</>}
+            </p>
+          )}
+
           <label className={`mt-4 flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 text-[12.5px] leading-relaxed text-ink ${noticed ? 'border-[#BBF7D0] bg-[#F0FDF4]' : 'border-[#D3E3EF] bg-[#F3F8FC]'}`} data-testid="screening-chat-notice">
             <input type="checkbox" checked={noticed} onChange={(e) => setNoticed(e.target.checked)} className="mt-[3px] h-4 w-4 flex-none accent-[#00ACE4]" data-testid="screening-chat-notice-box" />
             <span>
@@ -432,8 +480,11 @@ export default function ScreeningChatCard({
             </div>
           )}
           <CorrectionsNotice screeningId={screeningId} zh={zh} className="mt-3" />
+          {tools && (role === 'landlord' || role === 'agent') && <ScreeningVerifyPanel uid={uid} screeningId={screeningId} role={role} applicantName={head.name} zh={zh} />}
           <p className="mt-3 text-[11.5px] leading-relaxed text-body-3">
-            {zh ? '档位是报告给的参考，录取与否由你决定。深度核查、给申请人发核验链接、导出 PDF 都在完整报告里。' : 'The tier is the report’s reading, for reference: whether to accept is your decision. The deep check, the applicant verification link and the PDF export are in the full report.'}
+            {tools
+              ? (zh ? '档位是报告给的参考，录取与否由你决定。深度核查、导出 PDF 在完整报告里。' : 'The tier is the report’s reading, for reference: whether to accept is your decision. The deep check and the PDF export are in the full report.')
+              : (zh ? '档位是报告给的参考，录取与否由你决定。深度核查、给申请人发核验链接、导出 PDF 都在完整报告里。' : 'The tier is the report’s reading, for reference: whether to accept is your decision. The deep check, the applicant verification link and the PDF export are in the full report.')}
           </p>
           <Link href={reportHref} className="mt-3 inline-flex min-h-[40px] items-center rounded-lg px-4 text-[13.5px] font-bold text-white transition hover:brightness-95" style={{ background: '#00ACE4' }} data-testid="screening-chat-open">
             {zh ? '打开完整报告 →' : 'Open the full report →'}

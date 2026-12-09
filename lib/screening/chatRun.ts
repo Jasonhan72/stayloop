@@ -22,6 +22,7 @@ import { getSupabaseBrowser } from '@/lib/supabase'
 import { SCREENING_ROLE_DB_ERROR, SCREENING_ROLE_MESSAGE } from './roleGate'
 import { prepareUploads, type PreparedFile } from './prepareUpload'
 import { CHAT_SCREEN_MAX_FILES } from './chatCarry'
+import { DELEGATION_DB_ERROR, delegationEndedText } from './chatDelegation'
 
 export { CHAT_SCREEN_MAX_FILES } from './chatCarry'
 export const CHAT_CLASSIFY_BATCH = 3
@@ -173,6 +174,10 @@ export type RunInput = {
   notes: string | null
   /** the person ticked the s.11(3) box on the card — a run is never started without it */
   noticeConfirmed: true
+  /** an agent chose 「也记在客户名下」 on the card (lib/screening/chatDelegation.ts). The database checks the
+   *  stored delegation when the row is inserted and refuses one that is not the caller's, live and allowing
+   *  screening; nothing can change it afterwards. Absent = the screening is the person's own. */
+  delegationId?: string | null
 }
 
 type Run = { state: RunState; listeners: Set<(s: RunState) => void>; done: Promise<RunState> }
@@ -292,7 +297,8 @@ export function startChatRun(key: string, input: RunInput, onRow?: (screeningId:
         .from('screenings')
         .insert({
           landlord_id: input.authId,
-          delegation_id: null,
+          // the page's own rule: only a live delegation that allows screening is recorded (guard_screening_delegation decides)
+          delegation_id: input.delegationId || null,
           tenant_name: input.applicantName.trim() || null,
           monthly_rent: input.monthlyRent && input.monthlyRent > 0 ? input.monthlyRent : null,
           status: 'uploading',
@@ -302,6 +308,7 @@ export function startChatRun(key: string, input: RunInput, onRow?: (screeningId:
         .single()
       if (insertErr || !row) {
         if (insertErr?.message?.includes(SCREENING_ROLE_DB_ERROR)) throw new Error(`${SCREENING_ROLE_MESSAGE.zh} / ${SCREENING_ROLE_MESSAGE.en}`)
+        if (insertErr?.message?.includes(DELEGATION_DB_ERROR)) throw new Error(`${delegationEndedText(true)} / ${delegationEndedText(false)}`)
         throw new Error(insertErr?.message || 'Failed to create screening record')
       }
       const screeningId = row.id as string

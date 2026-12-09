@@ -11,7 +11,7 @@ import { pickLandlordRow } from '@/lib/billing/subscriptionState'
  * ID / bank / credit direct verification as they launch) — the industry's
  * "pay per report" door, without touching the Pro subscription.
  *
- * Body: { screening_id?: string, payer?: 'landlord' | 'tenant', tenant_email?: string }
+ * Body: { screening_id?: string, payer?: 'landlord' | 'tenant', tenant_email?: string, return_to?: 'landlord_chat' | 'agent_chat' }
  *   · payer 'landlord' (default): the signed-in landlord pays and is
  *     redirected to Stripe now. The unlock lands on `screening_id` when
  *     given, otherwise as a prepaid credit (landlords.unlock_credits).
@@ -19,6 +19,11 @@ import { pickLandlordRow } from '@/lib/billing/subscriptionState'
  *     applicant. The applicant pays; the unlock still lands on the
  *     landlord's screening (metadata carries landlord_id + screening_id).
  *     Checkout links expire after 24 h — the UI says so.
+ *
+ *   · return_to (2026-12-08, 对话里做租客筛查 · 第二期): the unlock was started from the screening card
+ *     in the AI conversation, so the checkout comes back to that conversation instead of the screening
+ *     page. One of two fixed same-site paths, chosen by name — never a URL from the caller — and only
+ *     with a screening_id. Fulfilment does not look at it.
  *
  * Fulfilment is in the webhook (checkout.session.completed, metadata.kind =
  * 'unlock'), guarded by the stripe_events ledger because crediting is an
@@ -41,7 +46,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = (await req.json().catch(() => ({}))) as {
-      screening_id?: string; payer?: string; tenant_email?: string
+      screening_id?: string; payer?: string; tenant_email?: string; return_to?: string
     }
     // Tenant-paid unlocks were removed 2026-09-13: RTA s.134(1)–(2) bars a
     // landlord, or anyone acting for one, from collecting any fee from a
@@ -83,9 +88,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'not configured' }, { status: 500 })
     }
     const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://www.stayloop.ai'
+    const chat = body.return_to === 'landlord_chat' ? '/landlord/agent' : body.return_to === 'agent_chat' ? '/agent/agent' : null
     const back = screeningId
-      ? `${siteUrl}/screening/app?screening=${screeningId}`
+      ? chat ? `${siteUrl}${chat}` : `${siteUrl}/screening/app?screening=${screeningId}`
       : `${siteUrl}/screening/app`
+    // Back in the conversation the card needs to know which screening was paid for; the screening page reads it from its own URL.
+    const paid = screeningId && chat ? `${back}?unlocked=1&screening=${screeningId}` : `${back}${back.includes('?') ? '&' : '?'}unlocked=1`
 
     const stripe = getStripe()
     const session = await stripe.checkout.sessions.create({
@@ -107,7 +115,7 @@ export async function POST(req: NextRequest) {
         payer,
       },
       allow_promotion_codes: true,
-      success_url: `${back}${back.includes('?') ? '&' : '?'}unlocked=1`,
+      success_url: paid,
       cancel_url: back,
       // 24 h for a link the landlord forwards to the applicant.
       ...(payer === 'tenant' ? { expires_at: Math.floor(Date.now() / 1000) + 24 * 3600 } : {}),

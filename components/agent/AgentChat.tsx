@@ -91,7 +91,8 @@ const SUGGESTIONS: Record<AgentRole, { key: string; icon: string; label: { zh: s
   ],
 }
 
-/** The screening a later reply went through, for the screening card at `i`: the first one before the next card. */
+/** The screening a later reply went through, for the screening card at `i`: the first one before the next card.
+ *  (A card that was opened on a finished screening carries its own reference on the same message.) */
 function screeningResultAfter(messages: ChatMessage[], i: number): string | undefined {
   for (let j = i + 1; j < messages.length; j++) {
     if (messages[j].screening) return undefined
@@ -580,8 +581,9 @@ export default function AgentChat({
                   attachments={messages[i - 1]?.role === 'user' ? messages[i - 1].attachments : undefined}
                   carryId={messages[i - 1]?.role === 'user' ? messages[i - 1].carryId : undefined}
                   fromMail={messages[i - 1]?.role === 'user' && carriesForwardedMail(messages[i - 1].text)}
-                  resultRef={screeningResultAfter(messages, i)}
+                  resultRef={m.screeningRef ?? screeningResultAfter(messages, i)}
                   onScored={explainScreening}
+                  tools={screenGate.tools}
                 />
               )}
             </div>

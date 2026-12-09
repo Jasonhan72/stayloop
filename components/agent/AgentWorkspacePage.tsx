@@ -35,6 +35,7 @@ import { useAgentSession } from '@/lib/agent/useAgentSession'
 import { useAssistantPanel } from '@/lib/agent/useAssistantPanel'
 import { AssistantAvatar, getStoredAvatar, setStoredAvatar } from '@/lib/agent/avatars'
 import { usePromptDeepLink } from '@/lib/agent/usePromptDeepLink'
+import { noteUnlockReturn, unlockReturnIn } from '@/lib/screening/chatVerify'
 import { useT } from '@/lib/i18n'
 import { useAuth } from '@/lib/useAuth'
 import { useHats } from '@/lib/useHats'
@@ -76,6 +77,15 @@ function AgentWorkspaceInner({ role }: { role: AgentRole }) {
   // 「交给 AI 助理」 in the panel's 收件 tab: the mail and its attachments go into the composer — not sent.
   const handOffMail = useCallback((d: MailHandoff) => setDraft({ text: d.text, attachments: d.attachments, nonce: Date.now() }), [])
   usePromptDeepLink(loading, sendMessage, prefill)
+  // Back from the one-time unlock's checkout, which the screening card in this conversation started
+  // (对话里做租客筛查 · 第二期): note which screening was paid for — its card waits for the payment to show
+  // instead of offering the unlock again — and drop the parameters.
+  useEffect(() => {
+    const paid = unlockReturnIn(window.location.search)
+    if (!paid) return
+    noteUnlockReturn(paid)
+    stripUrlParams(['unlocked', 'screening'])
+  }, [])
   const { lifecycle } = useLifecycle(role)
   const [panelOpen, setPanelOpen] = useAssistantPanel()
   // Conversation list (2026-10-04): an inline column from xl (remembered open /

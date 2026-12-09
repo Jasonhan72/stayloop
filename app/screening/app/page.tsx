@@ -19,6 +19,7 @@ import { registryLinks } from '@/lib/forensics/registry-links'
 import { RUBRIC_WEIGHTS } from '@/lib/screening/rubric'
 import { SCREENING_ROLE_DB_ERROR, SCREENING_ROLE_MESSAGE } from '@/lib/screening/roleGate'
 import ScreeningChatEntry from '@/components/screening/ChatEntry'
+import ScreeningChatContinue from '@/components/screening/ChatContinue'
 import type { CanLIIMatch, OntarioPortalMatch, CourtQuery, AiFlag, ScoreResult, V3DimKey } from '@/lib/screening-types'
 
 // ───────────────────────────────────────────────────────── Types ──
@@ -3691,6 +3692,7 @@ export default function ScreenPage() {
                 </svg>
                 {lang === 'zh' ? '再筛查一位申请人' : 'Screen another applicant'}
               </button>
+              <ScreeningChatContinue role={shellRole} screeningId={result.screening_id || viewingHistoryId} />
             </div>
 
             {/* Summary */}

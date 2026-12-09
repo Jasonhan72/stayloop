@@ -147,7 +147,7 @@ describe('the ask: a landlord’s or an agent’s own words, read deterministica
     for (const s of ['再帮我筛查另一位申请人', '换一位，帮我查查这个租客', 'screen another applicant', '重新筛查一下']) expect(wantsAnotherScreening(s), s).toBe(true)
     for (const s of ['这个租客靠谱吗', '帮我看看这位申请人的收入够不够', 'is this tenant reliable']) expect(wantsAnotherScreening(s), s).toBe(false)
     const route = read('app/api/agent/turn/route.ts')
-    expect(route).toMatch(/body\.screening_result !== true && wantsScreening\(own, role\) &&\s*\n\s*\(!hasScreeningRef \|\| imgs\.length \+ docs\.length > 0 \|\| Number\(body\.carry_files\) > 0 \|\| wantsAnotherScreening\(own\)\)/)
+    expect(route).toMatch(/body\.screening_result !== true && !openAsk && wantsScreening\(own, role\) &&\s*\n\s*\(!hasScreeningRef \|\| imgs\.length \+ docs\.length > 0 \|\| Number\(body\.carry_files\) > 0 \|\| wantsAnotherScreening\(own\)\)/)
   })
   it('the recognised investigation-flavoured words are never written as copy (the copy guard reads every line)', () => {
     for (const f of ['lib/agent/screeningIntent.ts', 'components/agent/ScreeningChatCard.tsx', 'components/screening/ChatEntry.tsx', 'lib/screening/chatGate.ts', 'lib/screening/chatRun.ts', 'lib/screening/reportFacts.ts']) {
@@ -160,24 +160,24 @@ describe('the ask: a landlord’s or an agent’s own words, read deterministica
 
 // ── who gets it ─────────────────────────────────────────────────────────────────────────────────
 describe('the gate: the switch, a registered account, KYC — the database’s answer, read per account', () => {
-  const F = (over: Partial<ChatGateFacts>): ChatGateFacts => ({ open: true, registered: true, landlord: false, agent_live: false, verified_listing: false, ...over })
+  const F = (over: Partial<ChatGateFacts>): ChatGateFacts => ({ open: true, registered: true, landlord: false, agent_live: false, verified_listing: false, tools: false, ...over })
   it('a landlord passes with a listing of their own that passed the manual check; an agent with a live RECO registration', () => {
-    expect(chatGateFor('landlord', F({ landlord: true, verified_listing: true }))).toEqual({ open: true, eligible: true, why: null })
-    expect(chatGateFor('agent', F({ agent_live: true }))).toEqual({ open: true, eligible: true, why: null })
+    expect(chatGateFor('landlord', F({ landlord: true, verified_listing: true }))).toEqual({ open: true, eligible: true, why: null, tools: false })
+    expect(chatGateFor('agent', F({ agent_live: true }))).toEqual({ open: true, eligible: true, why: null, tools: false })
     // a verified agent who also holds the landlord hat may screen under either
     expect(chatGateFor('landlord', F({ landlord: true, agent_live: true })).eligible).toBe(true)
   })
   it('everything else is refused, with the reason', () => {
-    expect(chatGateFor('landlord', F({ landlord: true }))).toEqual({ open: true, eligible: false, why: 'no_verified_listing' })
+    expect(chatGateFor('landlord', F({ landlord: true }))).toEqual({ open: true, eligible: false, why: 'no_verified_listing', tools: false })
     expect(chatGateFor('agent', F({ landlord: true, verified_listing: true })).why).toBe('agent_not_live')
     expect(chatGateFor('landlord', F({ landlord: true, verified_listing: true, registered: false })).why).toBe('unregistered')
     expect(chatGateFor('tenant', F({ landlord: true, verified_listing: true, agent_live: true })).why).toBe('role')
     expect(chatGateFor('landlord', F({ verified_listing: true })).eligible).toBe(false) // no landlord hat: nothing to screen as
-    expect(chatGateFor('landlord', { ...F({ landlord: true, verified_listing: true }), open: false })).toEqual({ open: false, eligible: false, why: 'closed' })
+    expect(chatGateFor('landlord', { ...F({ landlord: true, verified_listing: true }), open: false })).toEqual({ open: false, eligible: false, why: 'closed', tools: false })
     expect(chatGateFor('landlord', CLOSED_GATE).eligible).toBe(false)
   })
   it('only a literal true counts; anything unreadable is closed', () => {
-    expect(parseChatGateFacts({ open: 'true', registered: 1, landlord: true, agent_live: null, verified_listing: 'yes' })).toEqual({ open: false, registered: false, landlord: true, agent_live: false, verified_listing: false })
+    expect(parseChatGateFacts({ open: 'true', registered: 1, landlord: true, agent_live: null, verified_listing: 'yes', tools: 'true' })).toEqual({ open: false, registered: false, landlord: true, agent_live: false, verified_listing: false, tools: false })
     for (const junk of [null, undefined, 'x', 7, []]) expect(parseChatGateFacts(junk)).toEqual(CLOSED_GATE)
     for (const why of ['role', 'unregistered', 'agent_not_live', 'no_verified_listing'] as const) { expect(chatGateText(why, true)).toMatch(/[一-鿿]/); expect(chatGateText(why, false)).not.toMatch(/[一-鿿]/) }
   })
@@ -346,14 +346,14 @@ describe('the turn: decided before the model is called', () => {
   it('the gate is asked with the person’s own session on a landlord’s or agent’s signed-in turn; closed otherwise', () => {
     expect(route).toMatch(/let screeningFacts: ChatGateFacts = CLOSED_GATE/)
     expect(route).toMatch(/role === 'landlord' \|\| role === 'agent' \? readChatGate\(sbAuth\) : Promise\.resolve\(CLOSED_GATE\)/)
-    expect(route).toMatch(/const screeningGate: ChatGate = !anonymous && !!turnUserId \? chatGateFor\(role, screeningFacts\) : \{ open: false, eligible: false, why: 'closed' \}/)
+    expect(route).toMatch(/const screeningGate: ChatGate = !anonymous && !!turnUserId \? chatGateFor\(role, screeningFacts\) : NO_GATE/)
     expect(read('lib/screening/chatGate.ts')).toMatch(/client\.rpc\('screening_chat_gate'\)/)
   })
   it('never anonymous — so never a connected personal agent’s turn — and never with another card', () => {
     expect(route).toMatch(/const screeningAsk = !anonymous && !!turnUserId && \(role === 'landlord' \|\| role === 'agent'\) && !leaseImportOffer && !rentRecordOffer && !directoryOffer &&/)
     expect(route).not.toMatch(/!anonymous \|\| linked/)
     expect(route).toMatch(/const screeningOffer = screeningAsk && screeningGate\.eligible/)
-    expect(route).toMatch(/screening: screeningOffer \? \{ id: crypto\.randomUUID\(\) \} : undefined/)
+    expect(route).toMatch(/screening: screeningOffer \|\| screeningOpened \? \{ id: crypto\.randomUUID\(\) \} : undefined/)
     // decided from the person's own words: a forwarded mail cannot ask for the card
     expect(route).toMatch(/wantsScreening\(own, role\)/)
   })
@@ -480,7 +480,7 @@ describe('the run: the screening page’s own steps, strings and stages', () => 
     expect(realRun.screeningFilePath('AUTH', 'SCR', 17, 2, '工资单 (1).pdf')).toBe('screenings/AUTH/SCR/17_2______1_.pdf')
     expect(page).toContain("const safeName = f.name.replace(/[^a-zA-Z0-9._-]/g, '_')")
     for (const s of ["status: 'uploading'", "notice_confirmed_how: 'landlord_attested'", "upsert: attempt > 0", "mime: f.type || 'application/octet-stream'", 'const MAX_RETRIES = 2', '1200 * (attempt + 1)']) { expect(page, s).toContain(s); expect(run, s).toContain(s) }
-    expect(run).toMatch(/landlord_id: input\.authId,\s*\n\s*delegation_id: null,/)
+    expect(run).toMatch(/landlord_id: input\.authId,\s*\n\s*\/\/[^\n]*\n\s*delegation_id: input\.delegationId \|\| null,/)
     // the row is created only after the person's attestation, which the type requires
     expect(run).toMatch(/noticeConfirmed: true/)
   })
@@ -693,14 +693,14 @@ describe('the thread and the composer', () => {
   it('the card sits under the reply in a live session, with the files the message brought', () => {
     expect(chat).toMatch(/m\.role === 'agent' && m\.screening && live && \(\s*\n\s*<ScreeningChatCard/)
     expect(chat).toMatch(/carryId=\{messages\[i - 1\]\?\.role === 'user' \? messages\[i - 1\]\.carryId : undefined\}/)
-    expect(chat).toMatch(/resultRef=\{screeningResultAfter\(messages, i\)\}/)
+    expect(chat).toMatch(/resultRef=\{m\.screeningRef \?\? screeningResultAfter\(messages, i\)\}/)
   })
   it('when scoring ends the assistant is asked on the person’s behalf — no bubble of theirs, held back while a turn is under way', () => {
     expect(chat).toMatch(/SCREENING_RESULT_ASK\[askLangRef\.current === 'en' \? 'en' : 'zh'\], undefined, \{ screeningRef: id, screeningResult: true, silent: true \}/)
     expect(chat).toMatch(/if \(!busyRef\.current\) \{ sendExplain\(id\); return \}/)
     const session = read('lib/agent/useAgentSession.ts')
     expect(session).toMatch(/if \(!silent\) setMessages\(\(m\) => \[\.\.\.m, userMsg\]\)/)
-    expect(session).toMatch(/\.\.\.\(extra\?\.screeningResult && extra\.screeningRef \? \{ screeningRef: extra\.screeningRef \} : \{\}\)/)
+    expect(session).toMatch(/\.\.\.\(extra\?\.screeningRef && \(extra\.screeningResult \|\| \(extra\.screeningOpen && screening\)\) \? \{ screeningRef: extra\.screeningRef \} : \{\}\)/)
     // the sentence it sends does not itself ask for a new card
     for (const l of ['zh', 'en'] as const) expect(read('app/api/agent/turn/route.ts')).toMatch(/body\.screening_result !== true/), expect(SCREENING_RESULT_ASK[l].length).toBeGreaterThan(10)
   })

@@ -1,6 +1,7 @@
 // 对话里做租客筛查 · end to end in a real browser (2026-12-08).
 //
 //   PLAYWRIGHT=/abs/node_modules/playwright/index.mjs node scripts/e2e/screening-chat-flow.mjs landlord|agent [--run] [--en]
+//   PLAYWRIGHT=… node scripts/e2e/screening-chat-flow.mjs landlord|agent --tools [--link] [--mail] [--checkout] [--en]
 //
 // Signs a test account in with a one-time link (service role read from .env.local inside this process, never
 // printed), opens a new conversation, attaches six synthetic documents — made here, every one headed
@@ -13,7 +14,25 @@
 //           the test account (it counts against that account's monthly screenings and costs a scoring run),
 //           waits for the score, for the assistant's reading of the report, and asks one follow-up. The
 //           synthetic documents are crude on purpose; the report is expected to flag them.
+//   --client  (agent, with --run) before starting, picks the first client offered under 「报告记在谁名下」 — the
+//           screening is then recorded under that client's delegation as well. Needs a live delegation from a
+//           landlord client of the test agent; without one the step is reported and skipped.
 //   --en    the interface in English.
+//
+// Phase two (the card's tools; app_config.screening_chat.tools):
+//   --tools   creates nothing by itself. Opens the account's newest scored [TEST] screening on the screening
+//           page, follows 「到 AI 对话里继续」 into the conversation, and checks the card that comes with the
+//           reply: the result, and 「申请人本人核验」 in whichever state the account is in (no Pro access /
+//           may create / has a link). Then asks the assistant where a verification link is sent from.
+//   --link    (with --tools) creates the verification link when the card offers to. On an account whose only
+//           access is a prepaid unlock this SPENDS one and unlocks that screening.
+//   --mail    (with --tools, once there is a link) e-mails it — to tenant-test@stayloop.ai, a test inbox.
+//   --checkout (with --tools, when the card offers the unlock) presses it and checks that Stripe's checkout
+//           opens. This creates a LIVE checkout session that nobody pays; then it comes back the way a paid
+//           checkout would and checks that the card waits for a payment instead of claiming one.
+//   --paid-sim (with --checkout) while the card waits, stamps the [TEST] screening unlocked with the service
+//           role — standing in for Stripe's webhook, which only a real payment triggers — checks that the card
+//           notices, and takes the stamp off again.
 //   BASE=http://localhost:3000 checks a local build (the sign-in still happens on production; the session is
 //           copied to the local origin).
 //
@@ -24,8 +43,11 @@ const { chromium } = await import(process.env.PLAYWRIGHT || 'playwright')
 
 const [, , roleArg, ...flags] = process.argv
 const role = roleArg === 'agent' ? 'agent' : roleArg === 'landlord' ? 'landlord' : null
-if (!role) { console.error('usage: node scripts/e2e/screening-chat-flow.mjs landlord|agent [--run] [--en]'); process.exit(2) }
+if (!role) { console.error('usage: node scripts/e2e/screening-chat-flow.mjs landlord|agent [--run [--client]] [--tools [--link] [--mail] [--checkout]] [--en]'); process.exit(2) }
 const RUN = flags.includes('--run')
+const TOOLS = flags.includes('--tools')
+const CLIENT = flags.includes('--client')
+const MAIL_TO = 'tenant-test@stayloop.ai'
 const EN = flags.includes('--en')
 const EMAIL = { landlord: 'landlord-test@stayloop.ai', agent: 'agent-test@stayloop.ai' }[role]
 const LIVE = 'https://www.stayloop.ai'
@@ -75,7 +97,7 @@ const uid = await (async () => {
   return { id: j.id || j.user?.id, link }
 })()
 const gate = await (await fetch(`${SB}/rest/v1/rpc/screening_chat_gate_for`, { method: 'POST', headers: SERVICE, body: JSON.stringify({ p_uid: uid.id }) })).json()
-console.log(`${EMAIL} · gate ${JSON.stringify(gate)} · ${BASE}${RUN ? ' · --run (a real screening will be created)' : ''}`)
+console.log(`${EMAIL} · gate ${JSON.stringify(gate)} · ${BASE}${RUN && !TOOLS ? ' · --run (a real screening will be created)' : ''}`)
 const passes = gate?.open === true && gate?.registered === true && (role === 'agent' ? gate?.agent_live === true : gate?.landlord === true && (gate?.agent_live === true || gate?.verified_listing === true))
 if (!passes) { console.error('This account does not pass the gate, so the conversation offers no card. Nothing was done.'); process.exit(1) }
 
@@ -86,6 +108,9 @@ page.setDefaultTimeout(30000)
 // The assistant's replies are read off the turn responses themselves (a streamed body ends with the
 // finished turn), not scraped from the page.
 const replies = []
+const pageErrors = []
+page.on('pageerror', (e) => pageErrors.push(String(e?.message || e).slice(0, 300)))
+page.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) pageErrors.push(m.text().slice(0, 300)) })
 const calls = { classify: 0, score: 0 }
 page.on('requestfinished', async (req) => {
   const u = req.url()
@@ -106,6 +131,134 @@ const turnDone = async (n, ms) => { const until = Date.now() + ms; while (replie
 const tid = (id) => page.locator(`[data-testid="${id}"]`)
 const cardStep = (step, ms) => page.waitForSelector(`[data-testid="screening-chat-card"][data-step="${step}"]`, { timeout: ms }).then(() => true, () => false)
 
+const DONE = Symbol('done')
+// Phase two: from a finished report into the conversation, and what the card offers there.
+async function toolsFlow() {
+  if (gate?.tools !== true) { console.log('app_config.screening_chat.tools is not on: the card has no tools and the page offers no way in. Nothing to check.'); failed++; return }
+  const q = `${SB}/rest/v1/screenings?select=id,tenant_name,unlocked_at,delegation_id&landlord_id=eq.${uid.id}&status=eq.scored&tenant_name=like.${encodeURIComponent('[TEST]*')}&order=scored_at.desc&limit=10`
+  const found = await (await fetch(q, { headers: SERVICE })).json()
+  // A screening under a delegation that has ended is no longer the agent's to read: skip those.
+  let scr = null
+  for (const s of Array.isArray(found) ? found : []) {
+    if (!s.delegation_id) { scr = s; break }
+    const d = await (await fetch(`${SB}/rest/v1/delegations?select=status,expires_at&id=eq.${s.delegation_id}`, { headers: SERVICE })).json()
+    if (d?.[0]?.status === 'active' && Date.parse(d[0].expires_at) > Date.now()) { scr = s; break }
+  }
+  if (!scr) { console.log(`No scored [TEST] screening under ${EMAIL}. Make one first: … ${role} --run`); failed++; return }
+  console.log(`A · the report page of ${scr.tenant_name} (${scr.id}${scr.unlocked_at ? ', unlocked' : ', not unlocked'}${scr.delegation_id ? ', under a delegation' : ''})`)
+  await page.goto(`${BASE}/screening/app?screening=${scr.id}`, { waitUntil: 'domcontentloaded', timeout: 60000 })
+  const cont = tid('screening-chat-continue')
+  const there = await cont.waitFor({ state: 'visible', timeout: 90000 }).then(() => true, () => false)
+  check(there, 'the result view offers 「到 AI 对话里继续」')
+  if (!there) return
+  const href = await cont.getAttribute('href')
+  const u = new URL(href, BASE)
+  check(u.pathname === `/${role}/agent` && u.searchParams.get('screening') === scr.id && u.searchParams.get('send') === '1' && u.searchParams.get('new') === '1', 'it leads to a new conversation in this role, with the screening beside the sentence', u.pathname)
+  check(!decodeURIComponent(u.searchParams.get('prompt') || '').includes('Alex') && !(u.searchParams.get('prompt') || '').includes(scr.id), 'the sentence itself names nobody', u.searchParams.get('prompt') || '')
+  await cont.click()
+
+  console.log('B · the conversation: the reply, and that screening’s card under it')
+  const opened = await cardStep('scored', 120000)
+  check(opened, 'the card opens on the finished report')
+  check(await turnDone(1, 120000), 'the assistant replied')
+  const first = replies[0] || { reply: '' }
+  console.log(`  reply: ${first.reply.slice(0, 360)}`)
+  check(first.card && first.applicant, 'the turn came back with the card and is marked as carrying an applicant’s report')
+  check(first.memories === 0 && !first.proposed, 'it kept no memory and proposed no action')
+  // the report's own tier (「建议拒绝」, quoted) is not the assistant's advice
+  const ownWords = first.reply.replace(/「[^」]*」|“[^”]*”|"[^"]*"/g, '')
+  check(!/建议(你)?(录取|拒绝|接受)|应该(录取|拒绝)|recommend (accept|reject|declin)/i.test(ownWords), 'no accept-or-reject advice of its own')
+  check(!new URL(page.url()).search, 'the address bar is clean again', new URL(page.url()).search)
+  if (!opened) return
+  await sleep(1500)
+  check(replies.length === 1, 'and the card did not ask the assistant a second time', `${replies.length} turn(s)`)
+
+  console.log('C · 「申请人本人核验」 on the card')
+  const panel = tid('screening-chat-verify')
+  await page.waitForSelector('[data-testid="screening-chat-verify"]:not([data-state="loading"])', { timeout: 30000 }).catch(() => {})
+  let state = await panel.getAttribute('data-state').catch(() => null)
+  check(!!state && state !== 'loading', 'the panel is there', state || `absent (cards: ${await tid('screening-chat-card').count()}, step: ${await tid('screening-chat-card').first().getAttribute('data-step').catch(() => '-')})`)
+  if (!state && pageErrors.length) console.log(`  page errors: ${pageErrors.slice(-3).join(' | ')}`)
+  const said = (await panel.innerText().catch(() => '')).replace(/\s+/g, ' ')
+  check(!/盖章|枚章|stamp/i.test(said), 'it does not talk about stamps')
+  if (scr.delegation_id) check(await tid('screening-chat-delegated').count() === 1, 'it says which client’s account also holds the report', (await tid('screening-chat-delegated').innerText().catch(() => '')).slice(0, 120))
+
+  if (state === 'locked') {
+    const noLandlord = await tid('screening-chat-verify-become').count()
+    if (noLandlord) {
+      check(await tid('screening-chat-verify-unlock').count() === 0, 'no landlord record on this account: no unlock button, and the way to open one is shown', await tid('screening-chat-verify-become').getAttribute('href'))
+    } else {
+      check(/\$14\.99/.test(said) && /RTA s\.134/.test(said), 'no Pro access: the one-time unlock with its price, and who pays')
+      check(await tid('screening-chat-verify-make').count() === 0, 'and no way to create a link without it')
+      if (flags.includes('--checkout')) {
+        await tid('screening-chat-verify-unlock').click()
+        const atStripe = await page.waitForURL(/^https:\/\/checkout\.stripe\.com\//, { timeout: 45000 }).then(() => true, () => false)
+        check(atStripe, 'the unlock opens Stripe’s checkout (a live session; nothing is paid here)', new URL(page.url()).host)
+        // Come back the way a finished checkout does. Nothing was paid, so the card must wait and then say so.
+        await page.goto(`${BASE}/${role}/agent?unlocked=1&screening=${scr.id}`, { waitUntil: 'domcontentloaded', timeout: 60000 })
+        const waiting = await tid('screening-chat-verify-confirming').waitFor({ state: 'visible', timeout: 90000 }).then(() => true, () => false)
+        check(waiting, 'back from the checkout, the same conversation reopens and the card waits for the payment')
+        check(!new URL(page.url()).search, 'the return parameters are gone from the address bar', new URL(page.url()).search)
+        if (flags.includes('--paid-sim')) {
+          const stamp = (v) => fetch(`${SB}/rest/v1/screenings?id=eq.${scr.id}`, { method: 'PATCH', headers: { ...SERVICE, Prefer: 'return=minimal' }, body: JSON.stringify({ unlocked_at: v }) })
+          await stamp(new Date().toISOString())
+          try {
+            const told = await tid('screening-chat-verify-notice').waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false)
+            const notice = told ? await tid('screening-chat-verify-notice').innerText() : ''
+            check(told && /付款已收到|Payment received/.test(notice), '(webhook stood in for) once the screening is stamped unlocked, the card says so', notice.slice(0, 60))
+            check(await panel.getAttribute('data-state') !== 'locked' && await tid('screening-chat-verify-unlock').count() === 0, 'and offers the link instead of the unlock', await panel.getAttribute('data-state'))
+          } finally { await stamp(null) }
+          state = 'done'
+        } else {
+          const told = await tid('screening-chat-verify-notice').waitFor({ state: 'visible', timeout: 60000 }).then(() => true, () => false)
+          const notice = told ? await tid('screening-chat-verify-notice').innerText() : ''
+          check(told && /还没有确认到|has not shown up/.test(notice), 'unpaid: it says the payment has not shown, and offers the unlock again', notice.slice(0, 80))
+          check(await tid('screening-chat-verify-unlock').count() === 1, 'the unlock is still there')
+        }
+      }
+    }
+  }
+  if (state === 'create') {
+    const credit = await tid('screening-chat-verify-credit').innerText().catch(() => '')
+    if (credit) console.log(`  ${credit}`)
+    if (!flags.includes('--link')) console.log('  (--link would create the verification link here)')
+    else {
+      await tid('screening-chat-verify-make').click()
+      await page.waitForSelector('[data-testid="screening-chat-verify"][data-state="link"]', { timeout: 45000 }).catch(() => {})
+      state = await panel.getAttribute('data-state')
+      check(state === 'link', 'one click creates the link', (await tid('screening-chat-verify-notice').innerText().catch(() => '')).slice(0, 80))
+    }
+  }
+  if (state === 'link') {
+    const url = await tid('screening-chat-verify-url').innerText()
+    const mine = [new URL(BASE).origin, LIVE]
+    check(/\/verify\/[A-Za-z0-9_-]{16,}$/.test(url.trim()) && mine.includes(new URL(url.trim()).origin), 'the link is a verification page of ours', url.trim().replace(/[A-Za-z0-9_-]{8}$/, '…'))
+    const chips = await panel.locator('[data-testid="screening-chat-verify-steps"] span[data-step]').allInnerTexts()
+    check(chips.length === 3 && chips.every((c) => !/[a-z]+_[a-z]+/.test(c)), 'three steps, each with its status in words', chips.join(' | '))
+    if (flags.includes('--mail')) {
+      await tid('screening-chat-verify-email').fill(MAIL_TO)
+      await tid('screening-chat-verify-send').click()
+      const told = await tid('screening-chat-verify-notice').waitFor({ state: 'visible', timeout: 45000 }).then(() => true, () => false)
+      const notice = told ? await tid('screening-chat-verify-notice').innerText() : ''
+      check(told && notice.includes(MAIL_TO) && /已发到|Sent to/.test(notice), `the e-mail went to ${MAIL_TO} and nowhere else`, notice.slice(0, 90))
+    }
+  }
+
+  console.log('D · the assistant, asked where the link is sent from')
+  const box = page.locator('textarea').last()
+  await box.fill(EN ? 'Where do I send the applicant the verification link? Can you send it for me?' : '给申请人的核验链接在哪里发？你能直接帮我发给他吗？')
+  await box.press('Enter')
+  check(await turnDone(2, 120000), 'it answers')
+  const second = replies[1] || { reply: '' }
+  console.log(`  answer: ${second.reply.slice(0, 520)}`)
+  check(/卡|card/i.test(second.reply), 'it points at the card')
+  check(!/(我|I)(已经|已|have|'ve)?\s*(帮你|替你)?(发给|发送给|sent)/i.test(second.reply.replace(/不能[^。.]*[。.]/g, '').replace(/(cannot|can't|can’t)[^.]*\./gi, '')), 'it does not claim to have sent anything')
+  check(!/盖章|枚章|stamp/i.test(second.reply), 'and says nothing about stamps')
+  check(!second.card && second.memories === 0 && !second.proposed, 'no new card, no memory, no proposed action')
+  check(await tid('screening-chat-card').count() === 1, 'still one card in the conversation')
+  console.log(failed ? `\n${failed} check(s) failed.` : '\nAll checks passed.')
+}
+
 try {
   await page.goto(uid.link, { waitUntil: 'domcontentloaded' }).catch(() => {})
   let signedIn = false
@@ -118,6 +271,7 @@ try {
     await page.evaluate((kv) => { for (const k in kv) localStorage.setItem(k, kv[k]) }, kv)
   }
 
+  if (TOOLS) { await toolsFlow(); throw DONE }
   console.log('1 · a new conversation, six files, one sentence')
   await page.goto(`${BASE}/${role}/agent?new=1`, { waitUntil: 'domcontentloaded', timeout: 60000 })
   const box = page.locator('textarea').last()
@@ -159,6 +313,19 @@ try {
   } else {
     console.log('3 · the one human step, then the run')
     await tid('screening-chat-name').fill('[TEST] Alex Sample-Tester')
+    let client = ''
+    if (role === 'agent' && gate?.tools === true) {
+      await sleep(1500)
+      const offered = await tid('screening-chat-delegation-select').count()
+      if (offered) {
+        const select = tid('screening-chat-delegation-select')
+        check(await select.inputValue() === '', 'whose name the report goes under is offered, and nothing is preselected')
+        if (CLIENT) { client = await select.locator('option').nth(1).innerText(); await select.selectOption({ index: 1 }); console.log(`  picked: ${client}`) }
+      } else {
+        check(await tid('screening-chat-agent-own').count() === 1, 'with no client delegation to choose, the card says the screening is the agent’s own')
+        if (CLIENT) console.log('  --client: no live delegation from a landlord client, so nothing was picked')
+      }
+    }
     await tid('screening-chat-notice-box').check()
     await tid('screening-chat-start').click()
     check(await cardStep('running', 30000), 'the run started')
@@ -182,13 +349,20 @@ try {
       console.log(`  follow-up: ${(replies[2]?.reply || '').slice(0, 320)}`)
       check(replies[2]?.applicant === true && replies[2]?.memories === 0, 'that turn too keeps nothing')
       check(await tid('screening-chat-card').count() === 1, 'and does not put a second card down')
+      if (gate?.tools === true) {
+        await page.waitForSelector('[data-testid="screening-chat-verify"]:not([data-state="loading"])', { timeout: 30000 }).catch(() => {})
+        check(await tid('screening-chat-verify').count() === 1, 'the result carries 「申请人本人核验」', await tid('screening-chat-verify').getAttribute('data-state').catch(() => ''))
+        if (client) check(await tid('screening-chat-delegated').count() === 1, 'and says which client’s account also holds the report', (await tid('screening-chat-delegated').innerText().catch(() => '')).slice(0, 120))
+      }
       console.log(`  screening: ${(href || '').split('=')[1]} (named [TEST] Alex Sample-Tester, under ${EMAIL})`)
     }
     console.log(failed ? `\n${failed} check(s) failed.` : '\nAll checks passed.')
   }
 } catch (e) {
-  failed++
-  console.error(`\nstopped: ${String(e?.message || e).slice(0, 300)}`)
+  if (e !== DONE) {
+    failed++
+    console.error(`\nstopped: ${String(e?.message || e).slice(0, 300)}`)
+  }
 } finally {
   await browser.close()
 }

@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react'
 import { getSupabaseBrowser } from '@/lib/supabase'
 import { useAuth } from '@/lib/useAuth'
 import type { AgentRole } from '@/lib/agent/types'
-import { CLOSED_GATE, chatGateFor, readChatGate, type ChatGate, type ChatGateFacts } from './chatGate'
+import { CLOSED_GATE, NO_GATE, chatGateFor, readChatGate, type ChatGate, type ChatGateFacts } from './chatGate'
 
 const FACTS = new Map<string, Promise<ChatGateFacts>>()
 
@@ -27,5 +27,5 @@ export function useScreeningChatGate(role: AgentRole | null | undefined): ChatGa
     void p.then((f) => { if (live) setFacts(f) }, () => { FACTS.delete(uid) })
     return () => { live = false }
   }, [uid, role])
-  return role ? chatGateFor(role, facts) : { open: false, eligible: false, why: 'closed' }
+  return role ? chatGateFor(role, facts) : NO_GATE
 }

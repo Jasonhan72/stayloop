@@ -41,6 +41,9 @@ export type SendExtra = {
   /** a finished screening the turn is about; with `screeningResult`, the turn the card starts when scoring ends */
   screeningRef?: string
   screeningResult?: boolean
+  /** 第二期: the turn that opens a finished screening in the conversation (from the screening page's
+   *  「到 AI 对话里继续」). The reply carries that screening's card when the server could read the report. */
+  screeningOpen?: boolean
   /** asked on the person's behalf: no bubble of theirs is added */
   silent?: boolean
 }
@@ -990,6 +993,7 @@ export function useAgentSession(role: AgentRole, opts: UseAgentSessionOptions = 
             history,
             screeningRef,
             screeningResult: extra?.screeningResult === true,
+            screeningOpen: extra?.screeningOpen === true,
             carryFiles: extra?.carryCount,
             live: true,
             // Only into the conversation the question was asked in: a draft must not appear in another thread.
@@ -1194,7 +1198,7 @@ export function useAgentSession(role: AgentRole, opts: UseAgentSessionOptions = 
       // was asked in. If the user opened another conversation meanwhile, the
       // reply is written to that row instead of the one on screen (review 2026-09-25).
       const memoryNotes = memoryNoteLines(memoryWrites, langRef.current === 'zh')
-      const reply: ChatMessage = { id: nextId(), role: 'agent', text: result.body, listings, listingsSource, listingsNotice, listingsPage, links, market, followups, draftListing, leaseImport, rentRecord, directory, packFill, screening, applicantContent, ...(extra?.screeningResult && extra.screeningRef ? { screeningRef: extra.screeningRef } : {}), receipt, knowledge: knowledge && knowledge.length ? knowledge : undefined, sources: sources && sources.length ? sources : undefined, memoryNotes: memoryNotes.length ? memoryNotes : undefined }
+      const reply: ChatMessage = { id: nextId(), role: 'agent', text: result.body, listings, listingsSource, listingsNotice, listingsPage, links, market, followups, draftListing, leaseImport, rentRecord, directory, packFill, screening, applicantContent, ...(extra?.screeningRef && (extra.screeningResult || (extra.screeningOpen && screening)) ? { screeningRef: extra.screeningRef } : {}), receipt, knowledge: knowledge && knowledge.length ? knowledge : undefined, sources: sources && sources.length ? sources : undefined, memoryNotes: memoryNotes.length ? memoryNotes : undefined }
       // The finished message takes the draft's place in the same render.
       setStreamingText(null)
       setStreamingSources(undefined)

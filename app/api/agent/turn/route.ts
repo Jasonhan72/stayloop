@@ -47,8 +47,8 @@ import { LEASE_IMPORT_TURN_NOTE, wantsLeaseImport } from '@/lib/agent/leaseImpor
 import { RENT_RECORD_TURN_NOTE, wantsRentRecord } from '@/lib/agent/rentRecordIntent'
 import { directoryAsk, directoryTurnNote } from '@/lib/agent/directoryIntent'
 import { PACK_FILL_TURN_NOTE, wantsPackFill } from '@/lib/agent/packFillIntent'
-import { APPLICANT_MATERIAL_RULE, APPLICANT_REPLY_PLACEHOLDER, SCREENING_IN_CHAT_RULE, SCREENING_MAIL_NOTE, SCREENING_RESULT_TURN_NOTE, screeningGateNote, screeningTurnNote, wantsAnotherScreening, wantsScreening } from '@/lib/agent/screeningIntent'
-import { CLOSED_GATE, chatGateFor, readChatGate, type ChatGate, type ChatGateFacts } from '@/lib/screening/chatGate'
+import { APPLICANT_MATERIAL_RULE, APPLICANT_REPLY_PLACEHOLDER, SCREENING_IN_CHAT_RULE, SCREENING_MAIL_NOTE, SCREENING_OPEN_MISSED_NOTE, SCREENING_OPEN_TURN_NOTE, screeningCardToolsRule, screeningGateNote, screeningResultTurnNote, screeningTurnNote, wantsAnotherScreening, wantsScreening } from '@/lib/agent/screeningIntent'
+import { CLOSED_GATE, NO_GATE, chatGateFor, readChatGate, type ChatGate, type ChatGateFacts } from '@/lib/screening/chatGate'
 import { REPORT_FACT_COLUMNS, isScreeningId, reportPromptBlock, type ReportRow } from '@/lib/screening/reportFacts'
 import { pinForApplicantData } from '@/lib/screening/applicantModel'
 import { screeningChatOpenToAll } from '@/lib/screening/chatSwitch'
@@ -109,6 +109,9 @@ type TurnRequest = {
   // carry_files: how many files the composer handed to the card (it takes more than a turn can read).
   screening_ref?: string
   screening_result?: boolean
+  // 第二期: the person came from that screening's own page (「到 AI 对话里继续」) — the reply carries its card
+  // when the report could be read and the account's `tools` door is open.
+  screening_open?: boolean
   carry_files?: number
 }
 
@@ -663,12 +666,15 @@ export async function POST(req: Request) {
   //   · open but refused  → no card, the files are taken off the turn, and the model is told why
   //   · switch closed     → nothing changes: the conversation behaves as it did before this existed
   // Never on an anonymous turn, so never on a connected personal agent's turn either.
-  const screeningGate: ChatGate = !anonymous && !!turnUserId ? chatGateFor(role, screeningFacts) : { open: false, eligible: false, why: 'closed' }
+  const screeningGate: ChatGate = !anonymous && !!turnUserId ? chatGateFor(role, screeningFacts) : NO_GATE
   // …and not on the turn the card itself starts when scoring ends, nor — while a finished report is riding
   // along and nothing new was attached — for a question that reads as being about that report.
   const hasScreeningRef = isScreeningId(body.screening_ref)
+  // 第二期 · 「到 AI 对话里继续」: the turn that opens one finished screening in the conversation. It is about
+  // that screening, so it never also starts a new one.
+  const openAsk = body.screening_open === true && hasScreeningRef && body.screening_result !== true
   const screeningAsk = !anonymous && !!turnUserId && (role === 'landlord' || role === 'agent') && !leaseImportOffer && !rentRecordOffer && !directoryOffer &&
-    body.screening_result !== true && wantsScreening(own, role) &&
+    body.screening_result !== true && !openAsk && wantsScreening(own, role) &&
     (!hasScreeningRef || imgs.length + docs.length > 0 || Number(body.carry_files) > 0 || wantsAnotherScreening(own))
   const screeningOffer = screeningAsk && screeningGate.eligible
   // The signed-out preview has no account to pass the gate with. While the switch is on for the test
@@ -686,15 +692,23 @@ export async function POST(req: Request) {
   // A finished screening this conversation is about: its report, read with the caller's own session — row-level
   // security decides whether they may see the row at all. Only for an account that passes the gate.
   let screeningReport = ''
+  let screeningRowScored = false
   if (screeningGate.eligible && sbAuth && hasScreeningRef) {
     try {
       const { data: reportRow } = await sbAuth.from('screenings').select(REPORT_FACT_COLUMNS).eq('id', body.screening_ref).maybeSingle()
-      if (reportRow) screeningReport = reportPromptBlock(reportRow as unknown as ReportRow, uiLang !== 'en')
+      if (reportRow) {
+        screeningReport = reportPromptBlock(reportRow as unknown as ReportRow, uiLang !== 'en')
+        screeningRowScored = (reportRow as unknown as ReportRow).status === 'scored'
+      }
     } catch (e) {
       console.warn('[agent/turn] screening report read failed', (e as Error).message)
     }
   }
   const screeningResultTurn = !!screeningReport && body.screening_result === true
+  // Opened from the screening page: a card for that screening goes under the reply only when this account
+  // passes the gate, its `tools` door is open, and the row — read as the caller — is a finished report.
+  const screeningOpened = openAsk && screeningGate.tools && screeningRowScored
+  const screeningOpenMissed = openAsk && screeningGate.eligible && !screeningOpened
   // This turn hands the model an applicant's documents or a report. From here on: the model is one of the
   // providers the screening pipeline uses (lib/screening/applicantModel.ts), nothing the model wants to
   // remember is kept, and the reply is marked so it stays out of the reflection profile and out of the
@@ -719,11 +733,13 @@ export async function POST(req: Request) {
     (directoryOffer ? directoryTurnNote(directoryOffer.kind) : '') +
     (packFillOffer ? PACK_FILL_TURN_NOTE : '') +
     (screeningGate.eligible ? SCREENING_IN_CHAT_RULE : '') +
+    (screeningGate.tools ? screeningCardToolsRule(role) : '') +
     (screeningReport || screeningOffer ? APPLICANT_MATERIAL_RULE : '') +
     screeningReport +
     (screeningOffer ? (mailTurn ? screeningTurnNote(0, 0) + SCREENING_MAIL_NOTE : screeningTurnNote(carriedFiles, imgs.length + docs.length)) : '') +
     (screeningRefused ? screeningGateNote(screeningGate.why, role, previewRefused) : '') +
-    (screeningResultTurn ? SCREENING_RESULT_TURN_NOTE : '') +
+    (screeningResultTurn ? screeningResultTurnNote(screeningGate.tools) : '') +
+    (screeningOpened ? SCREENING_OPEN_TURN_NOTE : screeningOpenMissed ? SCREENING_OPEN_MISSED_NOTE : '') +
     (linked ? linkedAgentAddendum(linked) : anonymous ? ANON_PROMPT_ADDENDUM : '')
 
   // ---- Heartbeat-streamed response ------------------------------------------
@@ -1502,6 +1518,7 @@ export async function POST(req: Request) {
     if (directoryOffer) receipt.did.push({ kind: 'draft', zh: '放了一张目录卡：按目录的固定顺序列出，助理看不到上面是谁', en: 'Added a directory card: listed in the directory’s fixed order; the AI Agent does not see who is on it' })
     if (packFillOffer) receipt.did.push({ kind: 'draft', zh: '放了一张申请包卡，等你核对确认', en: 'Added an application pack card for you to check and confirm' })
     if (screeningOffer) receipt.did.push({ kind: 'draft', zh: '放了一张租客筛查卡，等你确认后开始', en: 'Added a tenant screening card: it starts when you confirm' })
+    if (screeningOpened) receipt.did.push({ kind: 'draft', zh: '放了这份筛查的卡片', en: 'Added this screening’s card' })
     if (screeningReport) receipt.read.push({ kind: 'screening', zh: '读了这份筛查报告', en: 'Read this screening report' })
     if (screeningResultTurn) receipt.did.push({ kind: 'screening', zh: '解读了一份筛查报告', en: 'Went through a screening report' })
     if (!anonymous && out.proposedAction) receipt.did.push({ kind: 'card', zh: `出了待批卡：${String(out.proposedAction.title || '').slice(0, 40)}`, en: `Proposed a card for your approval: ${String(out.proposedAction.title || '').slice(0, 40)}` })
@@ -1537,7 +1554,7 @@ export async function POST(req: Request) {
     rent_record: rentRecordOffer ? { id: crypto.randomUUID() } : undefined,
     directory: directoryOffer ? { id: crypto.randomUUID(), ...directoryOffer } : undefined,
     pack_fill: packFillOffer ? { id: crypto.randomUUID() } : undefined,
-    screening: screeningOffer ? { id: crypto.randomUUID() } : undefined,
+    screening: screeningOffer || screeningOpened ? { id: crypto.randomUUID() } : undefined,
     // the reply rests on an applicant's documents or report: the browser keeps it out of what it sends with
     // later turns that are not about that screening, and the turn's audit row carries no reply text
     applicant_content: applicantContent || undefined,

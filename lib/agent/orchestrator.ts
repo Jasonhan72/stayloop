@@ -207,6 +207,8 @@ export async function runAgentTurn(args: {
   screeningRef?: string
   /** The turn the screening card starts when scoring ends (the assistant goes through the report). */
   screeningResult?: boolean
+  /** 第二期: the person came from a finished screening's page (「到 AI 对话里继续」) — the reply carries that screening's card. */
+  screeningOpen?: boolean
   /** How many files the composer kept for the screening card (it takes more than a turn can read). */
   carryFiles?: number
   live: boolean
@@ -265,7 +267,7 @@ export async function runAgentTurn(args: {
     res = await fetch('/api/agent/turn', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ role, agentName: name, message, memories, workflow, stageLabel, images, attachment_names: attachmentNames, documents, exclude: exclude ?? [], history: history ?? [], lang, ...(!anonymous && args.screeningRef ? { screening_ref: args.screeningRef, ...(args.screeningResult ? { screening_result: true } : {}) } : {}), ...(!anonymous && args.carryFiles ? { carry_files: args.carryFiles } : {}), ...(args.onDraft ? { stream: true } : {}) }),
+      body: JSON.stringify({ role, agentName: name, message, memories, workflow, stageLabel, images, attachment_names: attachmentNames, documents, exclude: exclude ?? [], history: history ?? [], lang, ...(!anonymous && args.screeningRef ? { screening_ref: args.screeningRef, ...(args.screeningResult ? { screening_result: true } : {}), ...(args.screeningOpen ? { screening_open: true } : {}) } : {}), ...(!anonymous && args.carryFiles ? { carry_files: args.carryFiles } : {}), ...(args.onDraft ? { stream: true } : {}) }),
       signal: AbortSignal.timeout(100_000),
     })
     // A 429 says which limit: Retry-After 600 = the site-wide anonymous cap, 3600 = this visitor's hour.
