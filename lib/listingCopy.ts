@@ -24,7 +24,7 @@ const TYPE: Record<string, { zh: string; en: string }> = {
   townhouse: { zh: '联排', en: 'townhouse' }, basement: { zh: '地下室单元', en: 'basement unit' }, room: { zh: '单间', en: 'room' },
 }
 
-export function draftListingCopy(f: CopyFacts): { title: string; description: string } {
+export function draftListingCopy(f: CopyFacts): { title: string; description: string; titleZh: string; titleEn: string } {
   const t = TYPE[f.property_type || ''] ?? { zh: '房源', en: 'unit' }
   const bd = f.bedrooms != null ? f.bedrooms : null
   const ba = f.bathrooms != null ? f.bathrooms : null
@@ -46,5 +46,6 @@ export function draftListingCopy(f: CopyFacts): { title: string; description: st
   if (f.lease_term?.trim()) { zh.push(`租期：${f.lease_term.trim()}。`); en.push(`Lease term: ${f.lease_term.trim()}.`) }
   zh.push('安省标准租约；押金不超过一个月租金，不收申请费。')
   en.push('Ontario Standard Lease; deposit no more than one month’s rent; no application fee.')
-  return { title: `${titleZh} / ${titleEn}`.slice(0, 160), description: `${zh.join('')}\n\n${en.join(' ')}` }
+  // titleZh / titleEn: the two halves on their own, for a caller that must fit a shorter limit without cutting a title mid-word (lib/agentLink/act.ts).
+  return { title: `${titleZh} / ${titleEn}`.slice(0, 160), description: `${zh.join('')}\n\n${en.join(' ')}`, titleZh, titleEn }
 }

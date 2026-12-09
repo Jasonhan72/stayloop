@@ -488,8 +488,11 @@ export async function listListings(admin: SupabaseClient, s: LinkSession, args: 
   const live = raw.listings.filter((l) => l.status !== 'archived')
   const { total, rows } = pageOf(live, args)
   const act3 = s.scopes.includes(SCOPE_ACT) && s.scopes.includes(SCOPE_ACT3)
+  // The read returns the listings that are not deleted first. Only when every row it returned is one of those were some of them left out.
+  const cut = raw.moreListings && live.length === raw.listings.length
   return {
     total,
+    ...(cut ? { incomplete: 'This account has more listings than a connection reads; the rest are on the listings page in Stayloop (' + page('/dashboard') + ').' } : {}),
     listings: rows.map(listingOut),
     note: act3
       ? 'set_listing_on_shelf takes one of these off the market or puts it back (after the account holder confirms a sheet). Photos and edits are done on the listing’s page in Stayloop. A listing is public only when it is on the market, has photos and has passed Stayloop’s review.'
@@ -514,6 +517,7 @@ export async function listLandlordClients(admin: SupabaseClient, s: LinkSession,
     registration: { shown_publicly_as: listedByLine(by, false), reco_number: by.reco_number, status: reg.status ?? null },
     open_to_this_account: raw.open,
     total,
+    ...(raw.moreClients ? { incomplete: 'This client book has more landlord clients than a connection reads; the rest are under Clients in Stayloop (' + page('/agent/clients') + ').' } : {}),
     clients: rows.map((c) => ({
       id: c.id, name: str(c.name),
       agreement_signed: str(c.representation_agreement_at)?.slice(0, 10) ?? null,

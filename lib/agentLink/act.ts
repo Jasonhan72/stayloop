@@ -41,18 +41,19 @@ import { checkPaidOn, ledgerStart, rentLedger, torontoDate } from '@/lib/househo
 import { openPeriods, paidOnNote } from '@/lib/household/rentRecord'
 import { rentSchedule } from '@/lib/household/schedule'
 import { draftListingCopy } from '@/lib/listingCopy'
-import { addressProvinceEvidence, matchExistingListing } from '@/lib/listingPublish'
+import { detectListingProvince, matchExistingListing } from '@/lib/listingPublish'
 import { listedByLine, listedByName, parseListedBy } from '@/lib/listings/listedBy'
 import { PROPERTY_TYPES } from '@/lib/listings/quickDraft'
 import { TRADES, type Trade } from '@/lib/marketplace/trades'
 import { checkListingCompliance } from '@/lib/ontario/rules'
+import { provinceName } from '@/lib/provinces/detect'
 import { notifyUser } from '@/lib/push/notify'
 import { underHourlyLimit } from '@/lib/rateLimit'
 import { stripNul } from '@/lib/screening/jsonSafe'
 import { LINK_LIMITS } from './config'
 import { markLinkedExec, type LinkedExec } from './linkedExec'
 import { LINK_THREAD_PARTIES, THREAD_MESSAGE_MAX } from './linkExecutors'
-import { listingsRaw } from './listingLink'
+import { isCalendarDay, listingsRaw } from './listingLink'
 import { SCOPE_ACT, SCOPE_ACT2, SCOPE_ACT3 } from './oauth'
 import { getThread, LinkToolError, providerNameRaw, REPAIR_TRADES, repairRaw, resolveRole, tenanciesRaw, whoRaw, type Household, type LinkRole } from './read'
 import type { LinkSession } from './server'
@@ -248,6 +249,8 @@ function whyNot(reason: string | null | undefined, zh: boolean): string {
     already_on_shelf: { zh: '这套房源已经是上架状态', en: 'that listing is already on the market' },
     already_off_shelf: { zh: '这套房源已经是下架状态', en: 'that listing is already off the market' },
     insufficient_scope: { zh: '这条连接没有房源这一批的权限，重新连接一次才有', en: 'this connection does not have the listing actions; connecting again adds them' },
+    too_many_listings: { zh: '这个账号的房源多到连接读不全，这件事要账号持有人在 Stayloop 的房源管理页上做', en: 'this account has more listings than a connection reads, so this is done by the account holder on the listings page in Stayloop' },
+    too_many_clients: { zh: '这个账号客户簿里的房东客户多到连接读不全，没读到这位客户；这件事要账号持有人在 Stayloop 上做', en: 'this account’s client book has more landlord clients than a connection reads, and that client is not among the ones it read; the account holder does this on Stayloop' },
   }
   const hit = own[code]
   if (hit) return zh ? hit.zh : hit.en
@@ -897,19 +900,23 @@ export async function prepareListingPublish(admin: SupabaseClient, s: LinkSessio
   if (typeof args.property_type !== 'string' || !(PROPERTY_TYPES as readonly string[]).includes(args.property_type)) throw new LinkToolError('invalid_input', `property_type must be one of: ${PROPERTY_TYPES.join(', ')}.`)
   const type = args.property_type
   const sqft = wholeIn(args.sqft, 50, 50_000, 'sqft', false)
-  const available = args.available_date == null || args.available_date === '' ? null : (typeof args.available_date === 'string' && DAY.test(args.available_date) && Number.isFinite(Date.parse(args.available_date)) ? args.available_date : undefined)
-  if (available === undefined) throw new LinkToolError('invalid_input', 'available_date must be a date (YYYY-MM-DD), or left out.')
+  const available = args.available_date == null || args.available_date === '' ? null : (isCalendarDay(args.available_date) ? args.available_date : undefined)
+  if (available === undefined) throw new LinkToolError('invalid_input', 'available_date must be a day that exists on the calendar, written YYYY-MM-DD — or left out.')
   const titleIn = oneLine(args.title, 120, 'title', false) || null
   const descIn = cleanText(args.description, 4000, 'description', false) || null
   const zh = langZh(args.lang, `${titleIn ?? ''} ${descIn ?? ''}`)
 
-  // A RECO registration covers Ontario: an address that says another province is refused before anything else.
-  const says = addressProvinceEvidence(address, city, postal)
-  if (says && says !== 'ON') throw new LinkToolError('invalid_input', `Stayloop cannot prepare this: ${whyNot('represented_ontario_only', false)}.`)
+  // A RECO registration covers Ontario, and the listing is written as an Ontario home. So what the address says is read
+  // first — a postal code, a province, or only the city ("Montréal" with no postal code) — and anything else is refused.
+  const reads = detectListingProvince(address, city, postal)
+  if (reads !== 'ON') throw new LinkToolError('invalid_input', `Stayloop cannot prepare this: ${whyNot('represented_ontario_only', false)}. This address reads as ${provinceName(reads, 'en')}. If the home is in Ontario, give its postal code.`)
 
   // The words the public will read. Left out, Stayloop writes them from the facts above and nothing else (the publish page does the same).
   const drafted = draftListingCopy({ address, unit: unit ?? undefined, city, property_type: type, bedrooms: beds, bathrooms: baths, sqft, monthly_rent: rent })
-  const title = titleIn ?? drafted.title.slice(0, 120)
+  // A drafted title is 「中文 / English」 with the address in each half. When the two do not fit the limit together, one
+  // whole half is used: a title is never cut in the middle.
+  const title = titleIn ?? [`${drafted.titleZh} / ${drafted.titleEn}`, zh ? drafted.titleZh : drafted.titleEn, zh ? drafted.titleEn : drafted.titleZh].find((t) => t.length <= 120) ?? null
+  if (!title) throw new LinkToolError('invalid_input', 'The address is too long for Stayloop to write a title from it (a title is at most 120 characters). Give a `title`.')
   const description = descIn ?? drafted.description
   const copy = `${title}\n${description}`
   if (hasUnfilledTemplate(copy)) throw new LinkToolError('invalid_input', 'The title or description still has a placeholder in 【 】. Fill it in, or leave the description out and Stayloop writes one from the facts.')
@@ -927,12 +934,20 @@ export async function prepareListingPublish(admin: SupabaseClient, s: LinkSessio
     raw.listings.map((l) => ({ id: l.id, slug: l.slug, address: l.address, unit: l.unit, status: l.status, is_active: l.is_active, verification_status: l.verification_status, source: l.source })),
     address, unit,
   )
+  if (existing && !unit && existing.unit) {
+    // No unit was given, and the listing this account has at that street address is for a unit: it may be another home.
+    // (The publish page says the same: existingListingMessage's unit note.)
+    throw new LinkToolError('invalid_input', `This account already has a listing at that street address, for unit ${existing.unit} (id ${existing.id}${existing.archived ? ', among its deleted listings' : ''}). If this is a different unit, call this tool again with its \`unit\`. If it is that same home, it is not published twice: ${existing.archived ? `it is restored on the listings page in Stayloop (${SITE}/dashboard)` : `it is edited at ${SITE}/dashboard/listings/${existing.id}/edit, and set_listing_on_shelf takes it off the market or puts it back`}.`)
+  }
   if (existing) {
     throw new LinkToolError('invalid_input', existing.archived
       ? `This account already has a listing for that address and unit among its deleted listings (id ${existing.id}). It is restored on the listings page in Stayloop (${SITE}/dashboard), not published a second time.`
       : `This account already has a listing for that address and unit (id ${existing.id}; list_listings shows where it stands). A home is not published twice: it is edited at ${SITE}/dashboard/listings/${existing.id}/edit, and set_listing_on_shelf takes it off the market or puts it back.`)
   }
+  // Not every listing was read (a very large account): that none matched does not show this home is new.
+  if (raw.moreListings) throw new LinkToolError('not_available', `Stayloop cannot prepare this: ${whyNot('too_many_listings', false)}.`)
   const client = raw.clients.find((c) => c.id === clientId) ?? null
+  if (!client && raw.moreClients) throw new LinkToolError('not_available', `Stayloop cannot prepare this: ${whyNot('too_many_clients', false)}.`)
   // An id that is not in the client book is answered like every other id that is not theirs. (An account with no
   // client book at all — not a registered agent, or not let in yet — is told that instead, by the dry run below.)
   if (!client && raw.open && raw.registration) throw new LinkToolError('not_found', 'That client is not in this account’s client book. list_landlord_clients lists the landlord clients it has.')
@@ -972,6 +987,7 @@ export async function prepareListingPublish(admin: SupabaseClient, s: LinkSessio
             '',
             '房源',
             `地址：${where}，${city}${postal ? ` ${postal}` : ''}`,
+            '省份：安省',
             `月租：${money(rent)}`,
             `户型：${beds} 卧 · ${baths} 卫 · ${t.zh}`,
             ...(sqft ? [`面积：约 ${sqft} 平方英尺`] : []),
@@ -994,6 +1010,7 @@ export async function prepareListingPublish(admin: SupabaseClient, s: LinkSessio
             '',
             'The listing',
             `Address: ${where}, ${city}${postal ? ` ${postal}` : ''}`,
+            'Province: Ontario',
             `Monthly rent: ${money(rent)}`,
             `Layout: ${beds} bed · ${baths} bath · ${t.en}`,
             ...(sqft ? [`Size: about ${sqft} sq ft`] : []),
@@ -1046,6 +1063,7 @@ export async function prepareListingShelf(admin: SupabaseClient, s: LinkSession,
   const raw = await listingsRaw(admin, s.userId)
   if (!raw) throw new LinkToolError('not_available', 'Stayloop could not read this account’s listings just now. Nothing was sent or recorded; try again.')
   const l = raw.listings.find((x) => x.id === id)
+  if (!l && raw.moreListings) throw new LinkToolError('not_available', `Stayloop cannot prepare this: ${whyNot('too_many_listings', false)}.`)
   if (!l) throw new LinkToolError('not_found', 'No listing with that id belongs to this account. list_listings shows the ones it has.')
   const shortWhere = [String(l.address ?? '').trim(), l.unit ? `#${l.unit}` : ''].filter(Boolean).join(' ') || '—'
   const card: CardDraft = {
@@ -1071,6 +1089,9 @@ export async function prepareListingShelf(admin: SupabaseClient, s: LinkSession,
               ? (zh ? '这套房还没有照片：没有照片的房源不会公开。照片在 Stayloop 这套房的编辑页加。' : 'This listing has no photos yet, and a listing without photos is not shown publicly. Photos are added on its edit page in Stayloop.')
               : verified
                 ? (zh ? '这套房已经通过 Stayloop 的核验：确认后立刻重新出现在公开目录里。' : 'This listing has passed Stayloop’s review: it is back in the public catalogue the moment you confirm.')
+                : f.verification_status === 'rejected'
+                  // turned down at review: putting it back on the market does not queue it again, so the sheet does not promise a review
+                  ? (zh ? '这套房没有通过 Stayloop 的人工核验：确认后是「已上架」，但不会公开，重新上架也不会让它重新进入核验。要重新核验，请通过 stayloop.ai/contact 联系 Stayloop。' : 'This listing did not pass Stayloop’s review: after you confirm it is on the market but not public, and putting it back does not send it for review again. To have it reviewed again, write to Stayloop at stayloop.ai/contact.')
                 : (zh ? '这套房还没有通过 Stayloop 的人工核验：确认后是「已上架、等核验」，核验通过才公开。' : 'This listing has not passed Stayloop’s review yet: after you confirm it is on the market and waiting for review, and becomes public once the review passes.'),
             ...(client
               ? [zh
@@ -1185,7 +1206,7 @@ export async function confirmAction(admin: SupabaseClient, s: LinkSession, args:
       const again = await sheetOf(admin, s, row.id)
       if (again.result?.ok === true) return doneView(s, again, null)
       if (again.result) throw new LinkToolError('not_done', `That confirmation was used and it did not go through: ${whyNot(String(again.result.reason ?? ''), false)}. Nothing was sent or recorded. Call the action tool again for a new sheet.`)
-      throw new LinkToolError('not_available', 'That confirmation was used a while ago and Stayloop has no result on record for it: it may or may not have gone through. Read the account’s records (get_thread, rent_status, list_maintenance, get_repair) to see what is there, and tell the account holder what you find before preparing it again.')
+      throw new LinkToolError('not_available', 'That confirmation was used a while ago and Stayloop has no result on record for it: it may or may not have gone through. Read the account’s records (get_thread, rent_status, list_maintenance, get_repair, list_listings) to see what is there, and tell the account holder what you find before preparing it again.')
     }
     throw new LinkToolError('not_available', 'That confirmation is being carried out right now. Read the account’s records in a moment to see the result; do not confirm it again.')
   }

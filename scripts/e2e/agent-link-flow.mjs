@@ -251,6 +251,12 @@ const lastQ = (await tool(access, 'ask_assistant', { message: 'How do I import a
 check('it answers in the language it was asked in, and points at the page', typeof lastQ?.answer?.text === 'string' && /[a-z]{4}/i.test(lastQ.answer.text) && !/[\u3400-\u9fff]{6}/.test(lastQ.answer.text), (lastQ?.links ?? []).join(' '))
 const transcript = link ? await json(await fetch(`${BASE}/api/agent-links`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action: 'transcript', id: link.id }) })) : null
 check('the account holder can read what was asked and what was answered', (transcript?.turns ?? []).some((t) => /import a signed lease/.test(t.question) && t.reply === lastQ?.answer?.text))
+if ((me?.roles ?? []).includes('agent')) {
+  // the AI Agent's own instructions list what stays by hand; publishing for a client is not one of those on a connection that has the listing tools
+  const pubQ = (await tool(access, 'ask_assistant', { message: '我是持牌经纪，想替我的一位房东客户把他的房子挂到 Stayloop 上。这条连接能办吗？该怎么做？' }))?.structuredContent
+  console.log(`      publishing for a client: ${String(pubQ?.answer?.text ?? pubQ?.message ?? JSON.stringify(pubQ)).replace(/\s+/g, ' ').slice(0, 520)}`)
+  check('asked about publishing for a client, the AI Agent names the tool and leaves the two statements to the account holder', /publish_listing_for_client/.test(pubQ?.answer?.text ?? '') && /声明/.test(pubQ?.answer?.text ?? ''))
+}
 }
 check('a connection cannot manage connections (its token is not a session)', (await fetch(`${BASE}/api/agent-links`, { headers: { Authorization: `Bearer ${access}` } })).status === 401)
 // 8b · 做 — acting for the account: never in one call
@@ -590,6 +596,7 @@ if (link) {
       check('…asking for the state it is already in → refused, in words', !!same?.error && /already (on|off) the market/.test(same?.message ?? ''), why3(same))
       if (flag('--shelf') && !flag('--no-act') && !safe(quiet)) console.log('      --shelf: not confirmed — this listing would go onto (or come off) the public market; the sheet is dropped instead')
       if (flag('--shelf') && !flag('--no-act') && safe(quiet)) {
+        try {
         const done = await act('confirm_action', { confirmation_id: flip.confirmation_id })
         check('--shelf: confirmed; the listing flipped and is still not public', done?.status === 'done' && done?.action === 'set_listing_on_shelf' && (await rowOf())?.is_active === !was?.is_active && (await rowOf())?.verification_status === was?.verification_status, why3(done))
         const back = await act('set_listing_on_shelf', { listing_id: quiet.id, on_market: quiet.active, lang: 'en' })
@@ -598,6 +605,12 @@ if (link) {
         check('--shelf: and flipped back the same way', undone?.status === 'done' && (await rowOf())?.is_active === was?.is_active, why3(undone ?? back))
         const seen = await json(await fetch(`${BASE}/api/agent-links`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action: 'actions', id: link.id }) }))
         check('--shelf: the account holder sees both, with the sheets they were shown', (seen?.actions ?? []).filter((a) => a.action === 'set_listing_on_shelf' && a.ok === true && a.text.length > 40).length >= 2, JSON.stringify((seen?.actions ?? []).slice(0, 3).map((a) => [a.action, a.ok])))
+        } finally {
+          // whatever happened above, the listing ends where it started: a test account's listing is not left on the market
+          const now = await rowOf()
+          if (now?.is_active !== was?.is_active) await patch3(`listings?id=eq.${quiet.id}`, { is_active: was?.is_active === true, published_at: was?.published_at ?? null })
+          check('(test setup) the listing is on or off the market as it was before the run', (await rowOf())?.is_active === was?.is_active)
+        }
       } else {
         check('…the sheet is dropped; the listing is as it was', (await drop(flip)) && (await rowOf())?.is_active === was?.is_active)
       }
@@ -629,6 +642,10 @@ if (link) {
       const refuse = async (over) => act('publish_listing_for_client', { ...HOME, client_id: ready.id, ...over })
       check('a client that is not in the book → not_found', (await refuse({ client_id: '00000000-0000-4000-8000-000000000000' }))?.error === 'not_found')
       check('a home outside Ontario → refused', /Ontario/.test((await refuse({ address: '1569 rue St-Hubert', city: 'Montréal', postal_code: 'H2L 3Z1' }))?.message ?? ''))
+      const cityOnly = await act('publish_listing_for_client', { client_id: ready.id, address: '1569 rue St-Hubert', city: 'Montréal', monthly_rent: 2150, bedrooms: 1, bathrooms: 1, property_type: 'condo' })
+      check('…also when only the city says so (no postal code, no province) → refused, naming the province it reads as', cityOnly?.error === 'invalid_input' && /Ontario homes only/.test(cityOnly?.message ?? '') && /Quebec/.test(cityOnly?.message ?? ''), why3(cityOnly))
+      const noSuchDay = await refuse({ available_date: '2027-02-31' })
+      check('a day that is not on the calendar (2027-02-31) → refused before a sheet is made', noSuchDay?.error === 'invalid_input' && /exists on the calendar/.test(noSuchDay?.message ?? ''), why3(noSuchDay))
       check('「No pets」 in the description → refused with the rule', /RTA s\.14/.test((await refuse({ description: 'Bright unit. No pets.' }))?.message ?? ''))
       check('words that shut families out → refused', /Human Rights Code/.test((await refuse({ description: 'Adults only.' }))?.message ?? ''))
       check('a free-text field that is not a listing field is refused', (await tool(access, 'publish_listing_for_client', { ...HOME, client_id: ready.id, photos: ['https://example.com/a.jpg'] }))?.isError === true)
@@ -636,7 +653,7 @@ if (link) {
       const sheet = await refuse({ lang: 'zh' })
       show3(sheet)
       const t = sheet?.show_to_user ?? ''
-      check('publish_listing_for_client returns a sheet: the public attribution, the client, the listing, the two statements', isSheet(sheet) && t.includes(cl.registration.shown_publicly_as.split(' · ').pop()) && t.includes(ready.name) && t.includes('[TEST] 9 Agent Link Way') && t.includes('$2,150') && t.includes('1. 我的经纪公司与这位房东签有书面代理协议，现在有效。') && t.includes('2. 业主已书面同意刊登这套房（[TEST] 9 Agent Link Way，单元 E2E）的地址、租金和照片。') && /还不会公开/.test(t), why3(sheet))
+      check('publish_listing_for_client returns a sheet: the public attribution, the client, the listing, the two statements', isSheet(sheet) && t.includes(cl.registration.shown_publicly_as.split(' · ').pop()) && t.includes(ready.name) && t.includes('[TEST] 9 Agent Link Way') && t.includes('省份：安省') && t.includes('$2,150') && t.includes('1. 我的经纪公司与这位房东签有书面代理协议，现在有效。') && t.includes('2. 业主已书面同意刊登这套房（[TEST] 9 Agent Link Way，单元 E2E）的地址、租金和照片。') && /还不会公开/.test(t), why3(sheet))
       check('…it says whether confirming opens a landlord record', before.lords.length > 0 ? !/还没有房东身份/.test(t) : /还没有房东身份/.test(t), `landlord records before: ${before.lords.length}`)
       check('…and no contact detail of the client is on it', !CONTACT.test(t.replace(/notifications@stayloop\.ai/g, '')))
       const mid = await mineBefore()

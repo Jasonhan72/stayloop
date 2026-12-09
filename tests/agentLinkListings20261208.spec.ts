@@ -25,13 +25,14 @@ import { auditActionLabel } from '../lib/agent/ideas'
 import { listingCopyExcludesPeople } from '../lib/agent/guardrail'
 import { ACT3_KINDS, ACT_KINDS, confirmAction, prepareListingPublish, prepareListingShelf, type ActDeps, type CardDraft, type DryRun, type ExecOutcome, type Notice } from '../lib/agentLink/act'
 import type { ExecKit, LinkCard } from '../lib/agentLink/linkExecutors'
-import { executeListingPublish, executeListingShelf, publishFieldsOf, publishLine } from '../lib/agentLink/listingLink'
+import { executeListingPublish, executeListingShelf, isCalendarDay, publishFieldsOf, publishLine } from '../lib/agentLink/listingLink'
 import { linkedAgentAddendum } from '../lib/agentLink/linkedTurn'
 import { GRANT_SCOPES, SCOPE_ACT3 } from '../lib/agentLink/oauth'
 import { listLandlordClients, listListings, whoami } from '../lib/agentLink/read'
 import type { LinkSession } from '../lib/agentLink/server'
 import { ACTION_TOOL_NAMES, PERSONAL_INSTRUCTIONS, PERSONAL_TOOLS, personalSurface } from '../lib/agentLink/tools'
 import { declaredWhere, REPRESENTATION_BASIS, representationRecordNote, representationStatements } from '../lib/agentListings/represent'
+import { draftListingCopy } from '../lib/listingCopy'
 
 const src = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8')
 type Row = Record<string, unknown>
@@ -637,5 +638,201 @@ describe('where the rules are anchored in the source', () => {
     expect(auditActionLabel('executed_listing_publish', 'zh', { address: '88 Example St', unit: '3' })).toBe('代客发布了一套房源 · 88 Example St #3（等加照片和核验）')
     expect(auditActionLabel('executed_listing_shelf', 'zh', { address: '9 Quiet St', on_shelf: false })).toBe('房源下架 · 9 Quiet St')
     expect(auditActionLabel('executed_listing_shelf', 'en', { address: '9 Quiet St', on_shelf: true })).toBe('Listing put back on the market · 9 Quiet St')
+  })
+})
+
+// 2026-12-08 · the code review of this batch (5a954d8..87df2ea), thirteen findings. Each `it` below is one of them:
+// what went wrong is in its name, and the assertions are what now stands in its place.
+describe('the review of the batch (ship174)', () => {
+  it('Ontario only is read from the whole address — a city that says otherwise is refused, a postal code outranks it', async () => {
+    const w = world()
+    const no = (args: Row) => prepareListingPublish(w.client, ACT3, { ...HOME, ...args }, w.deps())
+    // no postal code and no province written anywhere: the city alone says Quebec
+    await expect(no({ address: '1569 rue St-Hubert', city: 'Montréal', postal_code: undefined })).rejects.toThrow(/Ontario homes only: a RECO registration covers Ontario\. This address reads as Quebec\. If the home is in Ontario, give its postal code\./)
+    await expect(no({ address: '1200 W Georgia St', city: 'Vancouver', postal_code: undefined })).rejects.toThrow(/reads as British Columbia/)
+    expect(w.db.agent_link_confirmations).toHaveLength(0)
+    // the executor reads it the same way: a card that got this far is refused before the database is asked to write
+    const card = linkCard('listing_publish', { ...HOME, address: '1569 rue St-Hubert', city: 'Montréal', postal_code: null, title: 'T', description: 'D', basis_version: REPRESENTATION_BASIS })
+    expect(await (await executeListingPublish(w.client, 'user-1', card, true, w.kit)).json()).toMatchObject({ reason: 'represented_ontario_only' })
+    expect(await (await executeListingPublish(w.client, 'user-1', card, false, w.kit)).json()).toMatchObject({ executed: false, reason: 'represented_ontario_only' })
+    expect(w.calls.rpcs.filter((x) => x.startsWith('agent_link_act'))).toEqual([])
+    // an Ontario postal code is the stronger evidence, and a city the table does not know is not held against the home
+    expect(String((await no({ city: 'Smallville', postal_code: 'K0A 1A0' })).status)).toBe('needs_confirmation')
+    // the sheet says which province the listing is written as
+    const zh = String((await prepareListingPublish(world().client, ACT3, { ...HOME, lang: 'zh' }, world().deps())).show_to_user).split('\n')
+    expect(zh[zh.indexOf('地址：88 Example St，单元 3，Toronto M5V 2T6') + 1]).toBe('省份：安省')
+    const en = String((await prepareListingPublish(world().client, ACT3, { ...HOME, lang: 'en', title: 'A one-bed', description: 'A home.' }, world().deps())).show_to_user).split('\n')
+    expect(en).toContain('Province: Ontario')
+    for (const f of ['lib/agentLink/act.ts', 'lib/agentLink/listingLink.ts']) expect(src(f), f).not.toContain('addressProvinceEvidence')
+  })
+
+  it('a day that is not on the calendar is refused before a sheet is made, not by the database after the yes', async () => {
+    for (const day of ['2027-02-31', '2027-13-01', '2027-00-10', '2026-02-29', '2027-2-3', '20270203', 'tomorrow']) expect(isCalendarDay(day), day).toBe(false)
+    for (const day of ['2027-02-28', '2028-02-29', '2027-12-31']) expect(isCalendarDay(day), day).toBe(true)
+    const w = world()
+    await expect(prepareListingPublish(w.client, ACT3, { ...HOME, available_date: '2027-02-31' }, w.deps())).rejects.toThrow(/available_date must be a day that exists on the calendar/)
+    await expect(prepareListingPublish(w.client, ACT3, { ...HOME, available_date: '2027-02-31' }, w.deps())).rejects.toMatchObject({ code: 'invalid_input' })
+    expect(w.db.agent_link_confirmations).toHaveLength(0)
+    // and a card carrying one is not a whole listing
+    expect(publishFieldsOf({ ...HOME, title: 'T', description: 'D', basis_version: REPRESENTATION_BASIS, available_date: '2027-02-31' })).toBeNull()
+    expect(publishFieldsOf({ ...HOME, title: 'T', description: 'D', basis_version: REPRESENTATION_BASIS, available_date: null })).not.toBeNull()
+  })
+
+  it('a listing Stayloop turned down: the sheet for putting it back does not promise a review', async () => {
+    const w = world()
+    w.state.raw.listings[2].verification_status = 'rejected'
+    const en = String((await prepareListingShelf(w.client, ACT3, { listing_id: L_OFF, on_market: true, lang: 'en' }, w.deps())).show_to_user)
+    expect(en).toContain('· This listing did not pass Stayloop’s review: after you confirm it is on the market but not public, and putting it back does not send it for review again. To have it reviewed again, write to Stayloop at stayloop.ai/contact.')
+    expect(en).not.toMatch(/has not passed Stayloop’s review yet|becomes public once it passes|back in the public catalogue the moment/)
+    const zh = String((await prepareListingShelf(w.client, ACT3, { listing_id: L_OFF, on_market: true, lang: 'zh' }, w.deps())).show_to_user)
+    expect(zh).toContain('· 这套房没有通过 Stayloop 的人工核验：确认后是「已上架」，但不会公开，重新上架也不会让它重新进入核验。要重新核验，请通过 stayloop.ai/contact 联系 Stayloop。')
+    expect(zh).not.toMatch(/等核验|核验通过才公开/)
+    // the read says the same thing in its own words
+    const row = ((await listListings(w.client, ACT3, {})).listings as Row[]).find((x) => x.id === L_OFF)!
+    expect(JSON.stringify(row.not_public_because)).toMatch(/rejected/)
+  })
+
+  it('no unit given, and the listing at that street address is for a unit: the answer says which, and how to publish another unit', async () => {
+    const w = world()
+    const p = prepareListingPublish(w.client, ACT3, { ...HOME, address: '28 Avondale Ave', unit: undefined }, w.deps())
+    await expect(p).rejects.toThrow(new RegExp(`already has a listing at that street address, for unit 1203 \\(id ${L_OWN}\\)\\. If this is a different unit, call this tool again with its \`unit\`\\.`))
+    await expect(p).rejects.toThrow(/If it is that same home, it is not published twice/)
+    // the deleted one, the same way
+    await expect(prepareListingPublish(w.client, ACT3, { ...HOME, address: '77 Gone Ave', unit: undefined }, w.deps())).rejects.toThrow(/for unit 2 \(id [0-9a-f-]{36}, among its deleted listings\)\. If this is a different unit/)
+    // another unit of the same building is another home
+    expect((await prepareListingPublish(w.client, ACT3, { ...HOME, address: '28 Avondale Ave', unit: '805' }, w.deps())).status).toBe('needs_confirmation')
+    // the same unit, or a house with no unit, keeps the plain answer
+    await expect(prepareListingPublish(w.client, ACT3, { ...HOME, address: '9 Quiet St', unit: undefined }, w.deps())).rejects.toThrow(/already has a listing for that address and unit \(id/)
+  })
+
+  it('an account with more listings or clients than one read returns: an absence decides nothing, and the reads say they are incomplete', async () => {
+    const w = world()
+    ;(w.state.raw as Row).listings_total = 900
+    // a home that matches nothing that was read may still be there: refused, with where to do it instead
+    await expect(prepareListingPublish(w.client, ACT3, HOME, w.deps())).rejects.toThrow(/more listings than a connection reads, so this is done by the account holder on the listings page in Stayloop/)
+    await expect(prepareListingPublish(w.client, ACT3, HOME, w.deps())).rejects.toMatchObject({ code: 'not_available' })
+    // a listing id that was not read is not "not found"
+    await expect(prepareListingShelf(w.client, ACT3, { listing_id: '99999999-9999-4999-8999-999999999999', on_market: false }, w.deps())).rejects.toMatchObject({ code: 'not_available' })
+    // one that was read is acted on as before
+    expect((await prepareListingShelf(w.client, ACT3, { listing_id: L_OWN, on_market: false }, w.deps())).status).toBe('needs_confirmation')
+    // the executor, on its own read
+    const good = { ...HOME, title: 'T', description: 'D', basis_version: REPRESENTATION_BASIS }
+    expect(await (await executeListingPublish(w.client, 'user-1', linkCard('listing_publish', good), false, w.kit)).json()).toMatchObject({ executed: false, reason: 'too_many_listings' })
+    expect(await (await executeListingShelf(w.client, 'user-1', linkCard('listing_shelf', { listing_id: '99999999-9999-4999-8999-999999999999', on_shelf: false }), false, w.kit)).json()).toMatchObject({ executed: false, reason: 'too_many_listings' })
+    expect(w.calls.rpcs.filter((x) => x.startsWith('agent_link_act') && !x.endsWith(':confirm'))).toEqual([])
+    // list_listings: the read puts the listings that are not deleted first, so a deleted row among them means all of those came
+    expect(await listListings(w.client, ACT3, {})).not.toHaveProperty('incomplete')
+    w.state.raw.listings = w.state.raw.listings.filter((l) => l.status !== 'archived')
+    expect(String((await listListings(w.client, ACT3, {})).incomplete)).toMatch(/more listings than a connection reads; the rest are on the listings page in Stayloop/)
+    // the client book
+    const c = world()
+    ;(c.state.raw as Row).clients_total = 900
+    await expect(prepareListingPublish(c.client, ACT3, { ...HOME, client_id: '11111111-1111-4111-8111-111111111199' }, c.deps())).rejects.toThrow(/client book has more landlord clients than a connection reads/)
+    expect((await prepareListingPublish(c.client, ACT3, HOME, c.deps())).status).toBe('needs_confirmation')
+    expect(String((await listLandlordClients(c.client, ACT3, {})).incomplete)).toMatch(/more landlord clients than a connection reads/)
+    expect(await (await executeListingPublish(c.client, 'user-1', linkCard('listing_publish', { ...good, client_id: '11111111-1111-4111-8111-111111111199' }), false, c.kit)).json()).toMatchObject({ executed: false, reason: 'too_many_clients' })
+    // totals that match what came back are not a cut
+    const even = world()
+    ;(even.state.raw as Row).listings_total = 5
+    ;(even.state.raw as Row).clients_total = 3
+    expect(await listListings(even.client, ACT3, {})).not.toHaveProperty('incomplete')
+    expect(await listLandlordClients(even.client, ACT3, {})).not.toHaveProperty('incomplete')
+  })
+
+  it('the second migration: the rows that are not deleted first with totals, photos counted as the public pages count them', () => {
+    const sql = src('supabase/migrations/20261208d_agent_link_listings_review.sql')
+    // edited in place at anchors, each counted, and locked again
+    expect(sql.match(/not found exactly once/g)).toHaveLength(3)
+    expect(sql).toContain("pg_get_functiondef('public.agent_link_run(uuid, text, jsonb)'::regprocedure)")
+    expect(sql).toContain('revoke execute on function public.agent_link_run(uuid, text, jsonb) from public, anon, authenticated;')
+    expect(sql).toContain('grant execute on function public.agent_link_run(uuid, text, jsonb) to service_role;')
+    // live rows first, a higher cap, and how many there are in all
+    expect(sql).toContain("order by (coalesce(l.status, '') = 'archived'), l.created_at desc limit 500) ls), '[]'::jsonb),")
+    expect(sql).toContain("'listings_total', (select count(*)::int from public.listings l")
+    expect(sql).toContain("order by ac.name limit 500) cs), '[]'::jsonb),")
+    expect(sql).toContain("'clients_total', (select count(*)::int from public.agent_clients ac")
+    // a photo is an entry the public pages would show (hasUsablePhotos), not any element of the array
+    expect(sql).toContain("where jsonb_typeof(e) = 'string' and (e #>> '{}') ~* '^(https?://|data:image/)') as photos,")
+    expect(src('lib/listingVisibility.ts')).toMatch(/\^\(https\?:\\\/\\\/\|data:image\\\/\)/)
+    // the code reads the totals
+    expect(src('lib/agentLink/listingLink.ts')).toContain('moreListings: more(r.listings_total, listings.length), moreClients: more(r.clients_total, clients.length),')
+    // Whose listings these are is not widened to `id = X or auth_id = X`: the read and the write run as the account under
+    // row-level security, and the policy on listings is the auth_id predicate — the 双 ID form would let nothing more through.
+    expect(sql).not.toMatch(/or ld\.id = \(select auth\.uid\(\)\)/)
+    expect(sql).not.toContain("pg_get_functiondef('public.agent_link_act")
+  })
+
+  it('the AI Agent’s instructions no longer say publishing is done by hand on a connection that has the publishing tool', () => {
+    const base = { userId: 'u', linkId: 'l', agentName: 'Muse', facts: '{}' }
+    const three = linkedAgentAddendum({ ...base, canAct: true, canAct2: true, canAct3: true })
+    expect(three).toContain('导入租约、发布账号自己的房源、签字')
+    expect(three).not.toContain('、发布房源、')
+    expect(linkedAgentAddendum({ ...base, canAct: true, canAct3: true })).not.toContain('、发布房源、')
+    // without the listing tools it is still the account holder's to do, on the page
+    for (const ctx of [{ ...base, canAct: true, canAct2: true }, { ...base, canAct: true }, base]) expect(linkedAgentAddendum(ctx)).toContain('、发布房源、')
+  })
+
+  it('a client’s home is not put back while the switch is closed to the account — said before the sheet, not after the yes', async () => {
+    const w = world()
+    ;(w.state.raw.listings[4].representation as Row).problem = null
+    w.state.raw.open = false
+    await expect(prepareListingShelf(w.client, ACT3, { listing_id: L_REP_OFF, on_market: true }, w.deps())).rejects.toThrow(/not open to this account yet/)
+    expect(w.db.agent_link_confirmations).toHaveLength(0)
+    expect(await (await executeListingShelf(w.client, 'user-1', linkCard('listing_shelf', { listing_id: L_REP_OFF, on_shelf: true }), false, w.kit)).json()).toMatchObject({ executed: false, reason: 'agent_listings_closed' })
+    // taking one off the market, and the account's own homes, do not depend on the switch
+    expect((await prepareListingShelf(w.client, ACT3, { listing_id: L_REP, on_market: false }, w.deps())).status).toBe('needs_confirmation')
+    expect((await prepareListingShelf(w.client, ACT3, { listing_id: L_OFF, on_market: true }, w.deps())).status).toBe('needs_confirmation')
+  })
+
+  it('a title Stayloop writes is never cut in the middle: both halves, or one whole half, or the tool asks for a title', async () => {
+    const d = draftListingCopy({ address: '88 Example St', unit: '3', city: 'Toronto', property_type: 'condo', bedrooms: 1, bathrooms: 1.5, monthly_rent: 2100 })
+    expect(d.titleZh).toBe('1 卧 1.5 卫 公寓 · 88 Example St')
+    expect(d.titleEn).toBe('1-bed condo at 88 Example St')
+    expect(d.title).toBe(`${d.titleZh} / ${d.titleEn}`)
+    const titleOf = async (address: string, lang: 'zh' | 'en') => {
+      const w = world()
+      const text = String((await prepareListingPublish(w.client, ACT3, { ...HOME, address, lang }, w.deps())).show_to_user)
+      return text.split('\n').find((l) => /^(标题|Title)[：:]/.test(l))!.replace(/^(标题：|Title: )/, '').replace(/（.*）$|\s\(.*\)$/, '')
+    }
+    // short: both halves, as the publish page writes it
+    expect(await titleOf('88 Example St', 'zh')).toContain('1 卧 1.5 卫 公寓 · 88 Example St / 1-bed condo at 88 Example St')
+    // long: the half in the sheet's language, whole
+    const long = `${'1234 Very Long Street Name Boulevard East, '.repeat(2)}Building C`
+    expect(long.length).toBeGreaterThan(60)
+    const zh = await titleOf(long, 'zh')
+    expect(zh).toContain(`1 卧 1.5 卫 公寓 · ${long}`)
+    expect(zh).not.toContain(' / 1-bed')
+    expect(await titleOf(long, 'en')).toContain(`1-bed condo at ${long}`)
+    // too long for either: nothing is cut, the tool asks for a title
+    const w = world()
+    const huge = `${'1234 Very Long Street Name Boulevard East, '.repeat(3)}Building C`
+    await expect(prepareListingPublish(w.client, ACT3, { ...HOME, address: huge }, w.deps())).rejects.toThrow(/too long for Stayloop to write a title from it .* Give a `title`\./)
+    expect((await prepareListingPublish(w.client, ACT3, { ...HOME, address: huge, title: 'One-bed by the park' }, w.deps())).status).toBe('needs_confirmation')
+    expect(src('lib/agentLink/act.ts')).not.toContain('drafted.title.slice(')
+  })
+
+  it('every reason a listing action can fail with has words for the account holder, in both languages', () => {
+    for (const code of ['publish failed', 'shelf failed', 'listings unavailable', 'no_landlord_record', 'insufficient_scope', 'too_many_listings', 'too_many_clients', 'represented_ontario_only', 'agent_listings_closed', 'listing_exists', 'statements_changed', 'client_not_found', 'listing_not_found', 'listing_archived', 'already_on_shelf', 'already_off_shelf']) {
+      const zh = executionReasonText(code, true)
+      const en = executionReasonText(code, false)
+      expect(zh, code).not.toMatch(/执行没有完成/)
+      expect(zh, code).not.toContain(code)
+      expect(en, code).not.toContain(`(${code})`)
+      expect(zh, code).toMatch(/[一-鿿]{4}/)
+    }
+    // every reason the two executors can answer with is one of those
+    const link = src('lib/agentLink/listingLink.ts')
+    const reasons = new Set([...link.matchAll(/reason: '([^']+)'/g)].map((m) => m[1]))
+    for (const r of reasons) expect(executionReasonText(r, true), r).not.toMatch(/执行没有完成/)
+  })
+
+  it('“confirmed, no result on record” points at the listings as well, and the script puts a flipped listing back whatever happens', () => {
+    expect(src('lib/agentLink/act.ts')).toContain('Read the account’s records (get_thread, rent_status, list_maintenance, get_repair, list_listings) to see what is there')
+    const e2e = src('scripts/e2e/agent-link-flow.mjs')
+    const at = e2e.indexOf("if (flag('--shelf') && !flag('--no-act') && safe(quiet)) {")
+    expect(at).toBeGreaterThan(0)
+    const block = e2e.slice(at, e2e.indexOf('} else {', at))
+    expect(block).toMatch(/^\s+try \{$/m)
+    expect(block).toMatch(/\} finally \{[\s\S]+patch3\(`listings\?id=eq\.\$\{quiet\.id\}`, \{ is_active: was\?\.is_active === true, published_at: was\?\.published_at \?\? null \}\)/)
   })
 })

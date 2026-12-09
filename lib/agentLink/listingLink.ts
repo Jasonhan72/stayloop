@@ -25,7 +25,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { REPRESENTATION_BASIS } from '@/lib/agentListings/represent'
-import { addressProvinceEvidence, makeListingSlug, matchExistingListing } from '@/lib/listingPublish'
+import { detectListingProvince, makeListingSlug, matchExistingListing } from '@/lib/listingPublish'
 import { parseListedBy } from '@/lib/listings/listedBy'
 import { PROPERTY_TYPES } from '@/lib/listings/quickDraft'
 import { cardLink, type ExecKit, type LinkCard } from './linkExecutors'
@@ -49,7 +49,11 @@ export type OwnListing = {
 }
 export type BookClient = { id: string; name: string; representation_agreement_at: string | null; representation_agreement_expires_at: string | null; problem: string | null }
 export type Registration = { legal_name: string | null; category: string | null; brokerage_name: string | null; reco_number: string | null; status: string | null; expires_at: string | null }
-export type ListingsRaw = { open: boolean; registration: Registration | null; landlord_id: string | null; listings: OwnListing[]; clients: BookClient[] }
+export type ListingsRaw = {
+  open: boolean; registration: Registration | null; landlord_id: string | null; listings: OwnListing[]; clients: BookClient[]
+  /** The account has more listings (or landlord clients) than one read returns. Then "it is not in the list" proves nothing: whoever decides on an absence refuses instead. */
+  moreListings: boolean; moreClients: boolean
+}
 
 /** Raw: read as the account, under row-level security (agent_link_run 'listings'). For code in this folder, never an answer to the agent as it stands. */
 export async function listingsRaw(admin: SupabaseClient, userId: string): Promise<ListingsRaw | null> {
@@ -57,12 +61,15 @@ export async function listingsRaw(admin: SupabaseClient, userId: string): Promis
   if (error || !data || typeof data !== 'object') return null
   const r = data as Obj
   const reg = r.registration && typeof r.registration === 'object' ? (r.registration as Registration) : null
+  const listings = (Array.isArray(r.listings) ? r.listings : []) as OwnListing[]
+  const clients = (Array.isArray(r.clients) ? r.clients : []) as BookClient[]
+  const more = (total: unknown, got: number) => typeof total === 'number' && Number.isFinite(total) && total > got
   return {
     open: r.open === true,
     registration: reg,
     landlord_id: typeof r.landlord_id === 'string' ? r.landlord_id : null,
-    listings: (Array.isArray(r.listings) ? r.listings : []) as OwnListing[],
-    clients: (Array.isArray(r.clients) ? r.clients : []) as BookClient[],
+    listings, clients,
+    moreListings: more(r.listings_total, listings.length), moreClients: more(r.clients_total, clients.length),
   }
 }
 
@@ -85,6 +92,13 @@ export type PublishFields = {
   available_date: string | null; title: string | null; description: string | null; basis_version: string
 }
 
+/** A day that exists on the calendar: "2027-02-31" has the right shape, parses in V8 (as 3 March) and is refused by Postgres — after the yes. */
+export function isCalendarDay(v: unknown): v is string {
+  if (typeof v !== 'string' || !DAY_RE.test(v)) return false
+  const t = Date.parse(`${v}T00:00:00Z`)
+  return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v
+}
+
 const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim() && v.length <= max ? v : null)
 const whole = (v: unknown, min: number, max: number): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : null)
 
@@ -102,7 +116,7 @@ export function publishFieldsOf(metadata: Obj | null | undefined): PublishFields
   if (m.unit != null && !text(m.unit, 40)) return null
   if (m.postal_code != null && !text(m.postal_code, 12)) return null
   if (m.sqft != null && whole(m.sqft, 50, 50_000) == null) return null
-  if (m.available_date != null && !(typeof m.available_date === 'string' && DAY_RE.test(m.available_date))) return null
+  if (m.available_date != null && !isCalendarDay(m.available_date)) return null
   if (m.title != null && !text(m.title, 120)) return null
   if (m.description != null && !text(m.description, 4000)) return null
   if (typeof m.basis_version !== 'string' || !m.basis_version) return null
@@ -133,9 +147,9 @@ async function planPublish(admin: SupabaseClient, userId: string, metadata: Obj 
   if (!f) return { ok: false, reason: 'invalid_listing', status: 422 }
   // The wording the person agreed to must be the wording in force (a deploy in between changes it).
   if (f.basis_version !== REPRESENTATION_BASIS) return { ok: false, reason: 'statements_changed', status: 409 }
-  // A registered agent's registration covers Ontario; an address that says otherwise is refused before anything is written.
-  const says = addressProvinceEvidence(f.address, f.city, f.postal_code)
-  if (says && says !== 'ON') return { ok: false, reason: 'represented_ontario_only', status: 422 }
+  // A registered agent's registration covers Ontario, and the row is written as Ontario: whatever the address says —
+  // a postal code, a province, or only the city ("Montréal" with nothing else) — is read first, and anything else is refused.
+  if (detectListingProvince(f.address, f.city, f.postal_code) !== 'ON') return { ok: false, reason: 'represented_ontario_only', status: 422 }
 
   const raw = await listingsRaw(admin, userId)
   if (!raw) return { ok: false, reason: 'listings unavailable', status: 500 }
@@ -144,7 +158,7 @@ async function planPublish(admin: SupabaseClient, userId: string, metadata: Obj 
   const by = reg ? parseListedBy({ kind: 'agent', name: reg.legal_name, category: reg.category, brokerage: reg.brokerage_name, reco_number: reg.reco_number, slug: null }) : null
   if (!reg || !by) return { ok: false, reason: 'registration_not_live', status: 403 }
   const client = raw.clients.find((c) => c.id === f.client_id) ?? null
-  if (!client) return { ok: false, reason: 'client_not_found', status: 404 }
+  if (!client) return raw.moreClients ? { ok: false, reason: 'too_many_clients', status: 422 } : { ok: false, reason: 'client_not_found', status: 404 }
   // representation_problem_for(): the registration first, then this client's agreement
   if (client.problem) return { ok: false, reason: client.problem, status: 422 }
   if (!client.representation_agreement_at || !client.representation_agreement_expires_at) return { ok: false, reason: 'agreement_dates_missing', status: 422 }
@@ -155,6 +169,8 @@ async function planPublish(admin: SupabaseClient, userId: string, metadata: Obj 
     f.address, f.unit,
   )
   if (existing) return { ok: false, reason: 'listing_exists', status: 409, extra: { listing_id: existing.id, archived: existing.archived } }
+  // not every listing of this account was read: that none matched does not show the home is new
+  if (raw.moreListings) return { ok: false, reason: 'too_many_listings', status: 422 }
 
   return {
     ok: true, fields: f,
@@ -214,11 +230,14 @@ async function planShelf(admin: SupabaseClient, userId: string, metadata: Obj | 
   const raw = await listingsRaw(admin, userId)
   if (!raw) return { ok: false, reason: 'listings unavailable', status: 500 }
   const l = raw.listings.find((x) => x.id === id) ?? null
-  if (!l) return { ok: false, reason: 'listing_not_found', status: 404 }
+  if (!l) return raw.moreListings ? { ok: false, reason: 'too_many_listings', status: 422 } : { ok: false, reason: 'listing_not_found', status: 404 }
   if (l.status === 'archived') return { ok: false, reason: 'listing_archived', status: 422 }
   const active = l.is_active === true
   if (active === m.on_shelf) return { ok: false, reason: m.on_shelf ? 'already_on_shelf' : 'already_off_shelf', status: 422 }
-  // Putting a client's home back needs the registration and the agreement to stand today (the guard checks again).
+  // Putting a client's home back needs the switch to be open to this account, and the registration and the agreement
+  // to stand today — everything guard_listing_representation checks again at the write, so the sheet is not made for
+  // something the database will refuse.
+  if (m.on_shelf && l.representation && !raw.open) return { ok: false, reason: 'agent_listings_closed', status: 403 }
   if (m.on_shelf && l.representation?.problem) return { ok: false, reason: l.representation.problem, status: 422 }
   return {
     ok: true, listing: l, onShelf: m.on_shelf,
