@@ -18,6 +18,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { AgentRole } from './types'
 import { isEmergencyMaintenance } from './maintenanceTriage'
+import { REPORT_FACT_COLUMNS, reportPromptBlock, type ReportRow } from '@/lib/screening/reportFacts'
 
 const ROW_LIMIT = 6
 
@@ -306,6 +307,22 @@ export async function runLookup(
     return `（查询失败：${(e as Error)?.message?.slice(0, 120) || 'error'} —— 如实告诉用户没查到，请他到对应页面查看。）`
   }
   return '（未支持的查询实体。）'
+}
+
+/**
+ * 对话里做租客筛查 (2026-12-08): the report itself for a screening found by the applicant's name — at most
+ * the two latest scored matches, read under the caller's own session. Called by the turn route only for an
+ * account that passes the gate (lib/screening/chatGate.ts); '' when nothing scored matches, and on any error.
+ */
+export async function screeningReportLookup(sb: SupabaseClient, query: string, zh: boolean): Promise<string> {
+  const like = `%${query.replace(/[%_,().\\"]/g, ' ').replace(/\s+/g, ' ').trim()}%`
+  if (like.length < 4) return ''
+  try {
+    const { data } = await sb.from('screenings').select(REPORT_FACT_COLUMNS).eq('status', 'scored').ilike('tenant_name', like).order('created_at', { ascending: false }).limit(2)
+    return ((data ?? []) as unknown as ReportRow[]).map((r) => reportPromptBlock(r, zh)).join('')
+  } catch {
+    return ''
+  }
 }
 
 function fmt(label: string, rows: string[]): string {

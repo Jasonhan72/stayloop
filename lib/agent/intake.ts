@@ -500,6 +500,41 @@ const SCREEN: IntakeSpec = {
   },
 }
 
+// 对话里做租客筛查 (2026-12-08): for an account that passes the gate (lib/screening/chatGate.ts) the screening
+// card is the next thing on screen, so the guide only asks what is on hand and takes the files. Everybody
+// else keeps the guide above — for them the conversation still explains and points at the screening page.
+const SCREEN_DOCS: IntakeOption[] = [
+  { value: 'form', label: { zh: '申请表', en: 'Application form' } },
+  { value: 'income', label: { zh: '收入证明（工资单 / 在职信）', en: 'Proof of income (pay stubs / employment letter)' } },
+  { value: 'id', label: { zh: '身份证明', en: 'Photo ID' } },
+  { value: 'credit', label: { zh: '信用报告', en: 'Credit report' } },
+  { value: 'bank', label: { zh: '银行流水', en: 'Bank statements' } },
+  { value: 'none', label: { zh: '还没收到材料', en: 'Nothing received yet' } },
+]
+const SCREEN_FILES_STEP: IntakeStep = {
+  key: 'files',
+  ask: { zh: '把申请人的材料加进来', en: 'Add the applicant’s documents' },
+  hint: { zh: 'PDF 或照片，这里最多 3 个、每个 4 MB 以内；更多或更大的文件在下一步的筛查卡上加。现在没有就跳过。', en: 'PDFs or photos, up to 3 here at 4 MB each; add more or larger files on the screening card in the next step. Skip if you have none yet.' },
+  optional: true,
+  attach: true,
+}
+const SCREEN_CHAT: IntakeSpec = {
+  id: 'screen_chat',
+  title: { zh: '租客筛查', en: 'Tenant screening' },
+  outline: { zh: '手头有什么材料 · 把文件加进来', en: 'what you have · add the files' },
+  steps: [
+    { key: 'have', ask: { zh: '申请人交来了哪些材料？（可多选）', en: 'Which documents has the applicant given you? (pick any)' }, hint: { zh: '有什么放什么；报告会注明哪些没有看到。', en: 'Whatever you have; the report says what it did not see.' }, multi: true, options: SCREEN_DOCS },
+    SCREEN_FILES_STEP,
+  ],
+  compose: (q) => {
+    const zh = q.lang === 'zh'
+    const none = q.has('have', 'none')
+    const have = none ? '' : q.said('have')
+    if (zh) return `我要筛查一位申请人${none ? '，材料还没收到' : have ? `，手头有${have}` : ''}${q.attachments ? '，文件已经附上' : none ? '' : '，文件我在下面的卡上加'}。`
+    return `I want to screen an applicant${none ? '; I have not received any documents yet' : have ? `; I have: ${have.toLowerCase()}` : ''}${q.attachments ? ' — the files are attached' : none ? '' : ' — I will add the files on the card below'}.`
+  },
+}
+
 const LIST: IntakeSpec = {
   id: 'list',
   title: { zh: '发布房源', en: 'List a property' },
@@ -643,6 +678,32 @@ const AGENT_SCREEN: IntakeSpec = {
   },
 }
 
+// …and the same for a verified agent whose account may screen in the conversation: the written-notice box is
+// on the card (it replaces the 「申请人签了同意吗」 question), the representation question stays.
+const AGENT_SCREEN_CHAT: IntakeSpec = {
+  id: 'agent_screen_chat',
+  title: { zh: '租客筛查', en: 'Tenant screening' },
+  outline: { zh: '代表协议 · 把文件加进来', en: 'representation · add the files' },
+  steps: [
+    { key: 'rep', ask: { zh: '和房东客户签了书面代表协议吗？', en: 'Do you have a written representation agreement with the landlord?' }, options: [
+      { value: 'yes', label: { zh: '已签', en: 'Yes, signed' } },
+      { value: 'no', label: { zh: '还没签', en: 'Not yet' } },
+      { value: 'tenant_side', label: { zh: '我是租客方经纪', en: 'I represent the tenant' } },
+    ] },
+    SCREEN_FILES_STEP,
+  ],
+  compose: (q) => {
+    const zh = q.lang === 'zh'
+    const rep = q.pick('rep')
+    if (zh) {
+      const repT = rep === 'yes' ? '已签书面代表协议' : rep === 'no' ? '代表协议尚未签署' : '我代表租客方'
+      return `我替房东客户收到一位申请人的申请（${repT}）。帮我筛查这位申请人${q.attachments ? '，文件已经附上' : '，文件我在下面的卡上加'}。`
+    }
+    const repT = rep === 'yes' ? 'representation agreement signed' : rep === 'no' ? 'representation agreement pending' : 'I represent the tenant'
+    return `I have an application from an applicant for my landlord client (${repT}). Please screen this applicant${q.attachments ? ' — the files are attached' : ' — I will add the files on the card below'}.`
+  },
+}
+
 const PRICING: IntakeSpec = {
   id: 'pricing',
   title: { zh: '挂牌定价', en: 'Price the listing' },
@@ -766,11 +827,13 @@ const RAW_INTAKES: Record<string, IntakeSpec> = {
   applicant_pack: APPLICANT_PACK,
   lease_import: LEASE_IMPORT,
   screen: SCREEN,
+  screen_chat: SCREEN_CHAT,
   list: LIST,
   applications: APPLICATIONS,
   renewal: RENEWAL,
   compliance: COMPLIANCE,
   agent_screen: AGENT_SCREEN,
+  agent_screen_chat: AGENT_SCREEN_CHAT,
   pricing: PRICING,
   showing: SHOWING,
   lease_deposit: LEASE_DEPOSIT,
@@ -779,6 +842,9 @@ const RAW_INTAKES: Record<string, IntakeSpec> = {
 
 export const INTAKES: Record<string, IntakeSpec> = Object.fromEntries(Object.entries(RAW_INTAKES).map(([k, v]) => [k, withStepCount(v)]))
 
-export function intakeFor(id: string | undefined | null): IntakeSpec | null {
-  return id ? INTAKES[id] ?? null : null
+/** `screeningChat`: the account may screen in the conversation — the two screening cards then get the short guide that hands the files to the card. */
+export function intakeFor(id: string | undefined | null, opts?: { screeningChat?: boolean }): IntakeSpec | null {
+  if (!id) return null
+  if (opts?.screeningChat && (id === 'screen' || id === 'agent_screen')) return INTAKES[`${id}_chat`] ?? INTAKES[id] ?? null
+  return INTAKES[id] ?? null
 }

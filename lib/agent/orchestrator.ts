@@ -166,6 +166,10 @@ export type AgentTurn = {
   rentRecord?: { id: string }
   /** Set by the server when a tenant asked to get the application pack ready; never on an anonymous turn. */
   packFill?: { id: string }
+  /** 对话里做租客筛查 (2026-12-08): the reply carries the screening card. */
+  screening?: { id: string }
+  /** The reply rests on an applicant's documents or a screening report (the route says so). */
+  applicantContent?: boolean
   /** Set by the server when the person asked for someone from the directory; never on an anonymous turn. */
   directory?: ChatMessage['directory']
   urlImages?: string[]
@@ -198,7 +202,13 @@ export async function runAgentTurn(args: {
   stageLabel?: string
   attachments?: ChatAttachment[]
   exclude?: string[]
-  history?: { role: 'user' | 'agent'; text: string }[]
+  history?: { role: 'user' | 'agent'; text: string; applicant?: boolean }[]
+  /** 对话里做租客筛查: a finished screening this conversation is about — the route reads the report under the caller's session. */
+  screeningRef?: string
+  /** The turn the screening card starts when scoring ends (the assistant goes through the report). */
+  screeningResult?: boolean
+  /** How many files the composer kept for the screening card (it takes more than a turn can read). */
+  carryFiles?: number
   live: boolean
   // Anonymous preview turn: call the route WITHOUT Authorization (the server
   // runs real reasoning under its own strict per-IP limit) and skip every
@@ -255,7 +265,7 @@ export async function runAgentTurn(args: {
     res = await fetch('/api/agent/turn', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ role, agentName: name, message, memories, workflow, stageLabel, images, attachment_names: attachmentNames, documents, exclude: exclude ?? [], history: history ?? [], lang , ...(args.onDraft ? { stream: true } : {}) }),
+      body: JSON.stringify({ role, agentName: name, message, memories, workflow, stageLabel, images, attachment_names: attachmentNames, documents, exclude: exclude ?? [], history: history ?? [], lang, ...(!anonymous && args.screeningRef ? { screening_ref: args.screeningRef, ...(args.screeningResult ? { screening_result: true } : {}) } : {}), ...(!anonymous && args.carryFiles ? { carry_files: args.carryFiles } : {}), ...(args.onDraft ? { stream: true } : {}) }),
       signal: AbortSignal.timeout(100_000),
     })
     // A 429 says which limit: Retry-After 600 = the site-wide anonymous cap, 3600 = this visitor's hour.
@@ -312,6 +322,8 @@ export async function runAgentTurn(args: {
     rent_record?: { id: string }
     directory?: ChatMessage['directory']
     pack_fill?: { id: string }
+    screening?: { id: string }
+    applicant_content?: boolean
     receipt?: TurnReceipt
     knowledge?: ChatMessage['knowledge']
     sources?: FoldedSource[]
@@ -400,7 +412,10 @@ export async function runAgentTurn(args: {
         thread_id: args.threadId ?? null,
         // Reply snippet feeds the nightly reflection pass (lib/agent/reflection.ts)
         // — without it the user-model synthesis only sees one side of the dialogue.
-        reply: (replyBody || '').slice(0, 400),
+        // A reply that rests on an applicant's documents or a screening report is not kept here at all,
+        // and the row says so: the reflection pass leaves the whole turn out of the account's profile.
+        reply: turn.applicant_content === true ? '' : (replyBody || '').slice(0, 400),
+        ...(turn.applicant_content === true ? { applicant_content: true } : {}),
         proposed: proposedAction?.action_type ?? null,
         // The guardrail is the compliance backstop we tell landlords exists;
         // its verdict was computed on every turn and then thrown away, so an
@@ -430,6 +445,8 @@ export async function runAgentTurn(args: {
     rentRecord: !anonymous && turn.rent_record && typeof turn.rent_record.id === 'string' ? { id: turn.rent_record.id } : undefined,
     directory: !anonymous && turn.directory && typeof turn.directory.id === 'string' && ['agents', 'repairs', 'professional'].includes(turn.directory.kind) ? turn.directory : undefined,
     packFill: !anonymous && turn.pack_fill && typeof turn.pack_fill.id === 'string' ? { id: turn.pack_fill.id } : undefined,
+    screening: !anonymous && turn.screening && typeof turn.screening.id === 'string' ? { id: turn.screening.id } : undefined,
+    applicantContent: !anonymous && turn.applicant_content === true ? true : undefined,
     receipt: turn.receipt,
     knowledge: turn.knowledge,
     sources: turn.sources,

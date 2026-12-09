@@ -2,7 +2,7 @@
 
 // Claude-style conversation panel for a Personal Agent workspace: a scrolling
 // message thread (user ↔ agent bubbles) with the input pinned at the bottom.
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { EXTERNAL_SOURCES, EXTERNAL_SOURCE_LABEL } from '@/lib/listings/externalSources'
 import { supabase } from '@/lib/supabase'
 import { notifyActivityChanged } from '@/lib/agent/useActivityLog'
@@ -10,9 +10,10 @@ import { isEmptyThread, threadLabel } from '@/lib/agent/threadList'
 import { appendToThread, listThreads, type ThreadListRow } from '@/lib/agent/threads'
 import { receiptIsEmpty } from '@/lib/agent/receipt'
 import { useOnChange } from '@/lib/ui/useOnChange'
+import { useSyncRef } from '@/lib/ui/useLatest'
 import { useT } from '@/lib/i18n'
 import AgentInputBar, { type ComposerDraft } from './AgentInputBar'
-import { ownWords } from '@/lib/assistantMail/handoff'
+import { carriesForwardedMail, ownWords } from '@/lib/assistantMail/handoff'
 import DraftListingChatCard from './DraftListingChatCard'
 import LeaseImportChatCard from './LeaseImportChatCard'
 import RentRecordChatCard from './RentRecordChatCard'
@@ -37,6 +38,10 @@ import { assistantStatusLine } from '@/lib/agent/statusLine'
 import { splitCardsByThread, scheduledInThread } from '@/lib/agent/threadCards'
 import { AssistantAvatar } from '@/lib/agent/avatars'
 import IntakeCard from './IntakeCard'
+import ScreeningChatCard from './ScreeningChatCard'
+import { SCREENING_RESULT_ASK } from '@/lib/agent/screeningIntent'
+import type { SendExtra } from '@/lib/agent/useAgentSession'
+import { useScreeningChatGate } from '@/lib/screening/useChatGate'
 import { intakeFor, type IntakeSpec } from '@/lib/agent/intake'
 
 export const ACCENT: Record<AgentRole, string> = {
@@ -86,6 +91,15 @@ const SUGGESTIONS: Record<AgentRole, { key: string; icon: string; label: { zh: s
   ],
 }
 
+/** The screening a later reply went through, for the screening card at `i`: the first one before the next card. */
+function screeningResultAfter(messages: ChatMessage[], i: number): string | undefined {
+  for (let j = i + 1; j < messages.length; j++) {
+    if (messages[j].screening) return undefined
+    if (messages[j].screeningRef) return messages[j].screeningRef
+  }
+  return undefined
+}
+
 export default function AgentChat({
   role,
   agentName,
@@ -125,7 +139,7 @@ export default function AgentChat({
   streamingText?: string | null
   /** The folded-in sources of the reply being written: the same header line the finished message carries. */
   streamingSources?: ChatMessage['sources']
-  onSend: (message: string, attachments?: ChatAttachment[]) => void | Promise<void>
+  onSend: (message: string, attachments?: ChatAttachment[], extra?: SendExtra) => void | Promise<void>
   /** Called with the addresses a 「换一批」 click reveals, so later searches exclude them. */
   onListingsShown?: (addresses: string[]) => void
   // `fill`: the parent sets the height (homepage hero sizes the chat to the
@@ -255,6 +269,28 @@ export default function AgentChat({
   // A reply closes the guided card (own state, adjusted in the render where the count changes).
   useOnChange(messages.length, () => { if (messages.length > 1) setIntake(null) })
   useOnChange(`${messages.length}:${thinking}`, () => setShowJump(false))
+  // 对话里做租客筛查 (2026-12-08): when a screening card's run is scored, the assistant is asked — on the
+  // person's behalf, with no bubble of theirs — to go through the report. Held back while a turn is under way.
+  // An account that may screen in the conversation gets the short screening guide (it hands the files to the card).
+  const screenGate = useScreeningChatGate(live ? role : null)
+  const guideOpts = { screeningChat: screenGate.eligible }
+  // Stable across renders: the card keeps the function it was given for as long as its run lasts.
+  const onSendRef = useRef(onSend); useSyncRef(onSendRef, onSend)
+  const askLangRef = useRef(lang); useSyncRef(askLangRef, lang)
+  const busyRef = useRef(false); useSyncRef(busyRef, thinking || threadLoading)
+  const scoredWaiting = useRef<string[]>([])
+  const sendExplain = useCallback((id: string) => {
+    void onSendRef.current(SCREENING_RESULT_ASK[askLangRef.current === 'en' ? 'en' : 'zh'], undefined, { screeningRef: id, screeningResult: true, silent: true })
+  }, [])
+  const explainScreening = useCallback((id: string) => {
+    if (!busyRef.current) { sendExplain(id); return }
+    if (!scoredWaiting.current.includes(id)) scoredWaiting.current.push(id)
+  }, [sendExplain])
+  useEffect(() => {
+    if (thinking || threadLoading) return
+    const id = scoredWaiting.current.shift()
+    if (id) sendExplain(id)
+  }, [thinking, threadLoading, sendExplain])
   useEffect(() => {
     scrollToEnd()
   }, [messages.length, thinking])
@@ -535,6 +571,19 @@ export default function AgentChat({
               {m.role === 'agent' && m.packFill && live && (
                 <PackFillChatCard offer={m.packFill} role={role} attachments={messages[i - 1]?.role === 'user' ? messages[i - 1].attachments : undefined} />
               )}
+              {/* 「租客筛查」 started in the thread (2026-12-08): the card under the reply takes every file the message
+                  brought (not only the three the turn showed the model), never those of a forwarded e-mail */}
+              {m.role === 'agent' && m.screening && live && (
+                <ScreeningChatCard
+                  offer={m.screening}
+                  role={role}
+                  attachments={messages[i - 1]?.role === 'user' ? messages[i - 1].attachments : undefined}
+                  carryId={messages[i - 1]?.role === 'user' ? messages[i - 1].carryId : undefined}
+                  fromMail={messages[i - 1]?.role === 'user' && carriesForwardedMail(messages[i - 1].text)}
+                  resultRef={screeningResultAfter(messages, i)}
+                  onScored={explainScreening}
+                />
+              )}
             </div>
           </div>
         ))}
@@ -593,7 +642,7 @@ export default function AgentChat({
               {SUGGESTIONS[role].map((s) => (
                 <button
                   key={s.label.en}
-                  onClick={() => { const spec = guided ? intakeFor(s.key) : null; if (spec) setIntake({ spec, icon: s.icon }); else void onSend(s.prompt[lang]) }}
+                  onClick={() => { const spec = guided ? intakeFor(s.key, guideOpts) : null; if (spec) setIntake({ spec, icon: s.icon }); else void onSend(s.prompt[lang]) }}
                   className="group flex items-center gap-3 rounded-xl border border-line-divider bg-white px-3.5 py-3 text-left transition hover:shadow-sm"
                   style={{ borderColor: undefined }}
                   onMouseEnter={(e) => { e.currentTarget.style.borderColor = accent }}
@@ -604,7 +653,7 @@ export default function AgentChat({
                   </span>
                   <span className="min-w-0">
                     <span className="block text-[13px] font-bold">{s.label[lang]}</span>
-                    <span className="block truncate text-[11.5px] text-body-3">{guided && intakeFor(s.key) ? intakeFor(s.key)!.outline[lang] : s.prompt[lang]}</span>
+                    <span className="block truncate text-[11.5px] text-body-3">{guided && intakeFor(s.key, guideOpts) ? intakeFor(s.key, guideOpts)!.outline[lang] : s.prompt[lang]}</span>
                   </span>
                 </button>
               ))}

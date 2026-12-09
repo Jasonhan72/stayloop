@@ -200,7 +200,8 @@ describe('wiring', () => {
   })
   it('the main call and the lookup pass are streamed; the unparseable-retry withdraws the draft; failures keep their types', () => {
     expect(route).toContain('callTurn = (m: CatalogModel): Promise<{ text: string }> => callTurnModel({')
-    expect(route).toMatch(/runLookup\(sbAuth, role, turnUserId, lookupReq\)\s*\n\s*const \{ text: raw2 \} = await callTurnModel\(\{/)
+    // (2026-12-08: between the lookup and its model call, an eligible account's screening lookup may bring the report in and pin the model)
+    expect(route).toMatch(/runLookup\(sbAuth, role, turnUserId, lookupReq\)[\s\S]{0,1800}\n\s*const \{ text: raw2 \} = await callTurnModel\(\{\s*\n\s*model: lookupDef,/)
     expect(route).toMatch(/replyStreamer\?\.reset\(\)\s*\n\s*const \{ text: raw2 \} = await llmChat\(\{/)
     expect(route).toContain("if (r.streamError) throw new LlmHttpError(503, `stream error: ${r.streamError}`)")
     expect(route).toContain("throw new LlmTruncatedError('stream finish_reason=length')")

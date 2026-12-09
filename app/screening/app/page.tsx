@@ -18,6 +18,7 @@ import { generateScreeningReport } from '@/lib/generateReport'
 import { registryLinks } from '@/lib/forensics/registry-links'
 import { RUBRIC_WEIGHTS } from '@/lib/screening/rubric'
 import { SCREENING_ROLE_DB_ERROR, SCREENING_ROLE_MESSAGE } from '@/lib/screening/roleGate'
+import ScreeningChatEntry from '@/components/screening/ChatEntry'
 import type { CanLIIMatch, OntarioPortalMatch, CourtQuery, AiFlag, ScoreResult, V3DimKey } from '@/lib/screening-types'
 
 // ───────────────────────────────────────────────────────── Types ──
@@ -2908,6 +2909,7 @@ export default function ScreenPage() {
       <div className="container-narrow">
         {!result && !analyzing && (
           <div className="fade-up" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            <ScreeningChatEntry role={shellRole} hidden={files.length > 0} />
             {/* ─── Scanner Panel ─── */}
             <div style={{
               background: '#FFFFFF',

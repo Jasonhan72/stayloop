@@ -241,13 +241,14 @@ describe('wiring', () => {
   const chat = read('components/agent/AgentChat.tsx')
   it('the workspace page and the signed-in chat open the intake; the anonymous homepage demo still sends the example; the grid hides while a card is open; a new thread resets it', () => {
     expect(chat).toContain('const guided = live || hero')
-    expect(chat).toMatch(/const spec = guided \? intakeFor\(s\.key\) : null; if \(spec\) setIntake\(\{ spec, icon: s\.icon \}\); else void onSend\(s\.prompt\[lang\]\)/)
+    // 2026-12-08: the lookup takes `guideOpts` — an account that may screen in the conversation gets the short screening guide
+    expect(chat).toMatch(/const spec = guided \? intakeFor\(s\.key, guideOpts\) : null; if \(spec\) setIntake\(\{ spec, icon: s\.icon \}\); else void onSend\(s\.prompt\[lang\]\)/)
     expect(chat).toContain('{!device && messages.length <= 1 && !thinking && !threadLoading && !intake && (')
     expect(chat).toMatch(/setIntake\(null\)\s+setDecided\(\[\]\)/)
     expect(chat).toMatch(/if \(messages\.length > 1\) setIntake\(null\)/)
     expect(chat).toContain('<IntakeCard')
     expect(chat).toContain("onDraft={(text) => { setIntake(null); setChipDraft({ text, nonce: Date.now() }) }}")
-    expect(chat).toMatch(/intakeFor\(s\.key\)!\.outline\[lang\]/) // the card subtitle is the step outline, not a placeholder string
+    expect(chat).toMatch(/intakeFor\(s\.key, guideOpts\)!\.outline\[lang\]/) // the card subtitle is the step outline, not a placeholder string
     // V0.7 (2026-09-27): the homepage no longer hosts the conversation at all —
     // its example sentences open the assistant preview page, where the live
     // session decides between the guided card and the demo sentence.

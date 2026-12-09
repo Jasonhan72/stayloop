@@ -21,6 +21,7 @@ import { loadAgentSession } from './session-loader'
 import { classifyApproved, clearUndoFailed, decidePendingAction, markUndoFailed, optionNote, PENDING_EXPIRED_EVENT, readApprovedUnexecuted, readPendingActions, resumeDelayMs, undoFailedIds, type DecidedAction, type DecideOutcome } from './approval-engine'
 import { getUserMemories, MEMORIES_CHANGED_EVENT } from './memory'
 import { runAgentTurn, WORKFLOW_STAGES } from './orchestrator'
+import { latestScreeningRef } from './screeningIntent'
 import { demoSession } from './demo'
 import { setAIName, getStoredAIName, dropForeignAIName } from '@/lib/aiName'
 import { displayAiName, isGenericAiName } from '@/lib/agent/assistantName'
@@ -31,6 +32,18 @@ import { reconcileDraft } from './draftReconcile'
 import { alreadyRanCannotTakeBackText, alreadyRanText, cardExpiredText, previewApprovalText, executedPlainText, executedText, existingTicketText, greeting, notExecutedText, notRunText, quoteApprovedNoNoticeText, ticketNotEmailedText, undoFailedText } from './chatCopy'
 
 const CHAT_KEY_PREFIX = 'stayloop-agent-chat-'
+
+/** What may ride along with a message besides its text and attachments (对话里做租客筛查, 2026-12-08). */
+export type SendExtra = {
+  /** the files the composer kept for the screening card (lib/screening/chatCarry.ts), and how many */
+  carryId?: string
+  carryCount?: number
+  /** a finished screening the turn is about; with `screeningResult`, the turn the card starts when scoring ends */
+  screeningRef?: string
+  screeningResult?: boolean
+  /** asked on the person's behalf: no bubble of theirs is added */
+  silent?: boolean
+}
 
 // Chat history keys are scoped per user (and 'anon' for demo sessions) —
 // an unscoped `role`-only key leaks one user's transcript into the next
@@ -132,7 +145,7 @@ export type UseAgentSession = {
   /** The latest execution outcome, for pages without the chat thread (the to-do page). */
   notice: { id: string; text: string } | null
   dismissNotice: () => void
-  sendMessage: (message: string, attachments?: ChatAttachment[]) => Promise<void>
+  sendMessage: (message: string, attachments?: ChatAttachment[], extra?: SendExtra) => Promise<void>
   /** The chat reveals a further page of listing cards: exclude those addresses from later searches too. */
   markListingsShown: (addresses: string[]) => void
   /** Conversation threads (2026-09-25): live sessions keep one thread per conversation in agent_threads. */
@@ -886,7 +899,7 @@ export function useAgentSession(role: AgentRole, opts: UseAgentSessionOptions = 
   )
 
   const sendMessage = useCallback(
-    async (message: string, attachments?: ChatAttachment[]) => {
+    async (message: string, attachments?: ChatAttachment[], extra?: SendExtra) => {
       if ((!message.trim() && !attachments?.length) || !data) return
       // A live session may still be deciding which thread is open (deep links
       // send on the same tick the page settles): wait, or the message is
@@ -897,12 +910,19 @@ export function useAgentSession(role: AgentRole, opts: UseAgentSessionOptions = 
       if (memReloadRef.current) await memReloadRef.current
       // Capture the prior thread as context so follow-ups ("再找几个 / 换一批")
       // keep the earlier criteria.
-      const history = messagesRef.current.slice(-6).map((m) => ({ role: m.role, text: m.text }))
+      // A reply that rested on an applicant's documents or a screening report is marked: the route sends its
+      // text on only when this turn is about a screening too.
+      const history = messagesRef.current.slice(-6).map((m) => ({ role: m.role, text: m.text, ...(m.applicantContent ? { applicant: true } : {}) }))
+      // 对话里做租客筛查: the finished screening this conversation is still about rides along (its report is
+      // read on the server, under this session). `silent` is the turn the screening card starts when scoring
+      // ends — asked on the person's behalf, so no bubble of theirs is shown for it.
+      const screeningRef = extra?.screeningRef ?? latestScreeningRef(messagesRef.current)
+      const silent = extra?.silent === true
       // Show the user's message (with any attachments) in the thread immediately.
-      const userMsg: ChatMessage = { id: nextId(), role: 'user', text: message.trim(), attachments }
+      const userMsg: ChatMessage = { id: nextId(), role: 'user', text: message.trim(), attachments, ...(extra?.carryId ? { carryId: extra.carryId } : {}) }
       const attachedPhotos = (attachments || []).filter((a) => a.isImage && a.dataUrl.startsWith('data:image/')).map((a) => a.dataUrl)
       if (attachedPhotos.length) photoAttachRef.current = [...photoAttachRef.current, ...attachedPhotos].slice(-12)
-      setMessages((m) => [...m, userMsg])
+      if (!silent) setMessages((m) => [...m, userMsg])
       setStatus('understanding')
 
       // Default result is only ever shown on the signed-in-but-disconnected
@@ -940,6 +960,8 @@ export function useAgentSession(role: AgentRole, opts: UseAgentSessionOptions = 
       let rentRecord: ChatMessage['rentRecord']
       let directory: ChatMessage['directory']
       let packFill: ChatMessage['packFill']
+      let screening: ChatMessage['screening']
+      let applicantContent: ChatMessage['applicantContent']
 
       setStatus('working')
       // Real reasoning for authenticated live sessions AND anonymous visitors
@@ -950,7 +972,7 @@ export function useAgentSession(role: AgentRole, opts: UseAgentSessionOptions = 
           const stageLabel = WORKFLOW_STAGES[role].find((s) => s.key === data.workflow.current_stage)?.label[uiLang]
           // The thread row exists before the turn is audited, so the activity
           // log can point back at this conversation.
-          const tid = await ensureThreadRef.current([...messagesRef.current.filter((m) => m.id !== userMsg.id), userMsg])
+          const tid = await ensureThreadRef.current(silent ? messagesRef.current : [...messagesRef.current.filter((m) => m.id !== userMsg.id), userMsg])
           sentThread = tid
           const turn = await runAgentTurn({
             lang: uiLang,
@@ -966,6 +988,9 @@ export function useAgentSession(role: AgentRole, opts: UseAgentSessionOptions = 
             attachments,
             exclude: Array.from(shownListings.current),
             history,
+            screeningRef,
+            screeningResult: extra?.screeningResult === true,
+            carryFiles: extra?.carryCount,
             live: true,
             // Only into the conversation the question was asked in: a draft must not appear in another thread.
             onDraft: (t, src) => { if (threadIdRef.current === tid) { setStreamingText(t || null); setStreamingSources(src) } },
@@ -988,6 +1013,8 @@ export function useAgentSession(role: AgentRole, opts: UseAgentSessionOptions = 
           rentRecord = turn.rentRecord
           directory = turn.directory
           packFill = turn.packFill
+          screening = turn.screening
+          applicantContent = turn.applicantContent
           receipt = turn.receipt
           knowledge = turn.knowledge
           sources = turn.sources
@@ -1167,7 +1194,7 @@ export function useAgentSession(role: AgentRole, opts: UseAgentSessionOptions = 
       // was asked in. If the user opened another conversation meanwhile, the
       // reply is written to that row instead of the one on screen (review 2026-09-25).
       const memoryNotes = memoryNoteLines(memoryWrites, langRef.current === 'zh')
-      const reply: ChatMessage = { id: nextId(), role: 'agent', text: result.body, listings, listingsSource, listingsNotice, listingsPage, links, market, followups, draftListing, leaseImport, rentRecord, directory, packFill, receipt, knowledge: knowledge && knowledge.length ? knowledge : undefined, sources: sources && sources.length ? sources : undefined, memoryNotes: memoryNotes.length ? memoryNotes : undefined }
+      const reply: ChatMessage = { id: nextId(), role: 'agent', text: result.body, listings, listingsSource, listingsNotice, listingsPage, links, market, followups, draftListing, leaseImport, rentRecord, directory, packFill, screening, applicantContent, ...(extra?.screeningResult && extra.screeningRef ? { screeningRef: extra.screeningRef } : {}), receipt, knowledge: knowledge && knowledge.length ? knowledge : undefined, sources: sources && sources.length ? sources : undefined, memoryNotes: memoryNotes.length ? memoryNotes : undefined }
       // The finished message takes the draft's place in the same render.
       setStreamingText(null)
       setStreamingSources(undefined)

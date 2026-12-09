@@ -700,8 +700,9 @@ describe('asking the AI Agent', () => {
     expect(r.match(/linkedTurnOf\(/g)).toHaveLength(1)
     expect(r).not.toMatch(/body\.linked|headers\.get\('x-linked|headers\.get\('x-agent-link/)
     // no card, no memory: forced on the way out, not left to the prompt
-    expect(r).toContain('memory_writes: anonymous ? [] : out.memoryWrites')
-    expect(r).toContain('proposed_action: anonymous ? null : out.proposedAction')
+    // (2026-12-08: a turn that carried an applicant's documents or a screening report keeps nothing either — the anonymous half is unchanged)
+    expect(r).toContain('memory_writes: anonymous || applicantContent ? [] : out.memoryWrites')
+    expect(r).toContain('proposed_action: anonymous || applicantContent ? null : out.proposedAction')
     // none of the four form cards, no lookup, no reflection, no rows read with the person's session
     for (const gate of ['const leaseImportOffer = !anonymous &&', 'const rentRecordOffer = !anonymous &&', 'const directoryOffer = !anonymous &&', 'const packFillOffer = !anonymous &&', 'const lookupReq = !anonymous &&', 'if (!anonymous && sbAuth && turnUserId && needsReflection(']) expect(r, gate).toContain(gate)
     // what an outside agent writes never makes the server fetch a URL

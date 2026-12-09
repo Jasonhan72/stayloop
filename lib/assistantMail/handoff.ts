@@ -49,6 +49,11 @@ export function handoffText(mail: HandoffMail, zh: boolean, fileCount = 0): stri
   ].join('\n')
 }
 
+/** Does this message carry a forwarded-mail block? (Its attachments then came from the mail, not from the person.) */
+export function carriesForwardedMail(text: string | null | undefined): boolean {
+  return /^──── (?:转来的邮件|Forwarded email)[^\n]*────$/m.test(String(text ?? '').replace(/\r\n?/g, '\n'))
+}
+
 /**
  * The person's own words in a message: everything outside a forwarded-mail block. The cards a turn puts under
  * its reply (导入租约 · 记租金 · 找人 · 申请包) are decided from what the PERSON said — a mail that says

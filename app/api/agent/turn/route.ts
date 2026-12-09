@@ -9,7 +9,7 @@ import { droppedProposalNote, gateProposedAction, sanitizeActionMetadata } from 
 import { buildFoldedSources, type FoldedSource } from '@/lib/agent/foldedSources'
 import { tenantCardRecipient } from '@/lib/agent/chatCopy'
 import { NextResponse } from 'next/server'
-import { ownWords } from '@/lib/assistantMail/handoff'
+import { carriesForwardedMail, ownWords } from '@/lib/assistantMail/handoff'
 import { RECEIPT_MAX_LINES, type TurnReceipt } from '@/lib/agent/receipt'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { AgentRole, DraftListing, ListingCard, MemoryItem, WorkflowState } from '@/lib/agent/types'
@@ -29,11 +29,11 @@ import { applyHardConstraints, constraintsNote } from '@/lib/agent/hardConstrain
 import { commercialKind, summarizeCommercial } from '@/lib/agent/commercialSearch'
 import { underHourlyLimit, underCostLimits } from '@/lib/rateLimit'
 import { LINKED_LEASE_NOTE, linkedAgentAddendum, linkedTurnOf } from '@/lib/agentLink/linkedTurn'
-import { buildUserContextDetailed, EMPTY_READ, type ContextRead, parseLookup, runLookup } from '@/lib/agent/userContext'
+import { buildUserContextDetailed, EMPTY_READ, type ContextRead, parseLookup, runLookup, screeningReportLookup } from '@/lib/agent/userContext'
 import { needsReflection, reflectUser, USER_MODEL_KEY, userModelToPromptBlock } from '@/lib/agent/reflection'
 import { sanitizePersona, sanitizeVibe } from '@/lib/agent/assistantProfile'
 import { getCloudflareContext } from '@opennextjs/cloudflare'
-import { DEFAULT_MODELS, getModelForUser, getCatalog, findModel, type CatalogModel } from '@/lib/modelConfig'
+import { DEFAULT_MODELS, getModel, getModelForUser, getCatalog, findModel, type CatalogModel } from '@/lib/modelConfig'
 // Knowledge base (RAG, 2026-10-27, design/rag-knowledge-base-plan-2026-10-27.md §8): the law text for law / procedure questions.
 import { loadKbConfig, kbEnabledFor } from '@/lib/kb/config'
 import { kbSearch, type KbHit } from '@/lib/kb/search'
@@ -47,6 +47,11 @@ import { LEASE_IMPORT_TURN_NOTE, wantsLeaseImport } from '@/lib/agent/leaseImpor
 import { RENT_RECORD_TURN_NOTE, wantsRentRecord } from '@/lib/agent/rentRecordIntent'
 import { directoryAsk, directoryTurnNote } from '@/lib/agent/directoryIntent'
 import { PACK_FILL_TURN_NOTE, wantsPackFill } from '@/lib/agent/packFillIntent'
+import { APPLICANT_MATERIAL_RULE, APPLICANT_REPLY_PLACEHOLDER, SCREENING_IN_CHAT_RULE, SCREENING_MAIL_NOTE, SCREENING_RESULT_TURN_NOTE, screeningGateNote, screeningTurnNote, wantsAnotherScreening, wantsScreening } from '@/lib/agent/screeningIntent'
+import { CLOSED_GATE, chatGateFor, readChatGate, type ChatGate, type ChatGateFacts } from '@/lib/screening/chatGate'
+import { REPORT_FACT_COLUMNS, isScreeningId, reportPromptBlock, type ReportRow } from '@/lib/screening/reportFacts'
+import { pinForApplicantData } from '@/lib/screening/applicantModel'
+import { screeningChatOpenToAll } from '@/lib/screening/chatSwitch'
 
 
 // ── Auth + rate limiting ─────────────────────────────────────────────────────
@@ -88,7 +93,9 @@ type TurnRequest = {
   // server extracts the text layer (lib/agent/attachmentText.ts) so 「解读租约」 reads the lease.
   documents?: TurnDocument[]
   exclude?: string[]
-  history?: { role: 'user' | 'agent'; text: string }[]
+  // `applicant`: that earlier reply rested on an applicant's documents or a screening report (the browser
+  // marks it). It reaches the model again only on a turn that is itself about a screening.
+  history?: { role: 'user' | 'agent'; text: string; applicant?: boolean }[]
   // UI language of the caller — drives the reply-language instruction and
   // every server-authored string appended to the reply (guardrail notes,
   // fallbacks). Defaults to zh (the product's primary language).
@@ -96,6 +103,13 @@ type TurnRequest = {
   // 2026-11-17: the caller can read a streamed body — reply text as it is written, then the finished
   // turn (lib/agent/replyStream.ts). Without it the body is what it always was: whitespace, then one JSON.
   stream?: boolean
+  // 对话里做租客筛查 (2026-12-08). screening_ref: a screening of the caller's own that this conversation is
+  // about (the card in it finished) — the report rides along, if the account passes the gate and row-level
+  // security lets the caller read the row. screening_result: the turn the card starts when scoring ends.
+  // carry_files: how many files the composer handed to the card (it takes more than a turn can read).
+  screening_ref?: string
+  screening_result?: boolean
+  carry_files?: number
 }
 
 const VALID_ROLES = new Set<AgentRole>(['tenant', 'landlord', 'agent'])
@@ -421,13 +435,13 @@ export async function POST(req: Request) {
   // working.
   const agentName = typeof body.agentName === 'string' ? body.agentName.slice(0, 40) : ''
   const uiLang: 'zh' | 'en' = body.lang === 'en' ? 'en' : 'zh'
-  const imgs = (Array.isArray(body.images) ? body.images : [])
+  let imgs = (Array.isArray(body.images) ? body.images : [])
     .filter((im) => im && typeof im.data === 'string' && im.data.length <= IMAGE_MAX_BASE64_CHARS && /^image\//.test(im.media_type || ''))
     .slice(0, 3)
   const attachmentNames = Array.isArray(body.attachment_names) ? body.attachment_names.slice(0, 10).map((n) => String(n).slice(0, 120)) : []
   // PDF attachments: count / size clamps here (anonymous: first file only); the text budget
   // (12,000 per file · 25,000 total · 6,000 anonymous) is applied at extraction time.
-  const docs = parseTurnDocuments(body.documents, { anonymous })
+  let docs = parseTurnDocuments(body.documents, { anonymous })
   if (!VALID_ROLES.has(role) || typeof message !== 'string' || (!message.trim() && imgs.length === 0 && docs.length === 0)) {
     return NextResponse.json({ error: 'role and message (or an attachment) are required' }, { status: 400 })
   }
@@ -589,9 +603,12 @@ export async function POST(req: Request) {
   // 代客发布 (2026-12-08): is it open for this account? Asked with the person's own session (rpc
   // agent_listings_open), only on an agent's signed-in turn; decides which publish rule the model hears.
   let agentListings = false
+  // 对话里做租客筛查 (2026-12-08): the gate's facts for this account, asked with the person's own session on
+  // a landlord's or an agent's signed-in turn (rpc screening_chat_gate). Closed until the answer says otherwise.
+  let screeningFacts: ChatGateFacts = CLOSED_GATE
   if (!anonymous && sbAuth && turnUserId) {
     try {
-      const [ctx, modelRow, profileRow, foldedRes, repOpen] = await Promise.all([
+      const [ctx, modelRow, profileRow, foldedRes, repOpen, gateFacts] = await Promise.all([
         buildUserContextDetailed(sbAuth, role, turnUserId),
         sbAuth
           .from('user_memories')
@@ -603,9 +620,11 @@ export async function POST(req: Request) {
         sbAuth.from('assistant_profiles').select('vibe, persona').maybeSingle(),
         buildFoldedSources(sbAuth, role, turnUserId).catch(() => ({ text: '', items: [] as FoldedSource[] })),
         role === 'agent' ? Promise.resolve(sbAuth.rpc('agent_listings_open')).then((r) => r.data === true, () => false) : Promise.resolve(false),
+        role === 'landlord' || role === 'agent' ? readChatGate(sbAuth) : Promise.resolve(CLOSED_GATE),
       ])
       folded = foldedRes
       agentListings = repOpen
+      screeningFacts = gateFacts
       userModelRow = (modelRow?.data as UserModelRow | null) ?? null
       const prof = profileRow?.data as { vibe?: string | null; persona?: string | null } | null
       vibe = sanitizeVibe(prof?.vibe)
@@ -635,6 +654,52 @@ export async function POST(req: Request) {
   // 「准备申请包」 (2026-11-25): a tenant's own pack — the card reads the pay stub or employment letter they
   // send, lists what the pack still lacks, and writes only what they confirm (lib/agent/packFillIntent.ts).
   const packFillOffer = !anonymous && !!turnUserId && role === 'tenant' && !leaseImportOffer && !rentRecordOffer && !directoryOffer && wantsPackFill(own)
+  // 「租客筛查」 (2026-12-08): a landlord or a verified agent who says 「帮我查一查这个租客」 gets the screening
+  // card under the reply (lib/agent/screeningIntent.ts) — if the account passes the gate (lib/screening/chatGate.ts:
+  // the switch, a registered account, and KYC: a live RECO registration or a listing of their own that passed
+  // the manual check). This is the one card whose turn hands the model somebody else's documents, by the
+  // owner's decision, so everything that follows from that is decided here, before the model is called:
+  //   · passes the gate   → the card, the files stay on the turn, and the turn is marked `applicantContent`
+  //   · open but refused  → no card, the files are taken off the turn, and the model is told why
+  //   · switch closed     → nothing changes: the conversation behaves as it did before this existed
+  // Never on an anonymous turn, so never on a connected personal agent's turn either.
+  const screeningGate: ChatGate = !anonymous && !!turnUserId ? chatGateFor(role, screeningFacts) : { open: false, eligible: false, why: 'closed' }
+  // …and not on the turn the card itself starts when scoring ends, nor — while a finished report is riding
+  // along and nothing new was attached — for a question that reads as being about that report.
+  const hasScreeningRef = isScreeningId(body.screening_ref)
+  const screeningAsk = !anonymous && !!turnUserId && (role === 'landlord' || role === 'agent') && !leaseImportOffer && !rentRecordOffer && !directoryOffer &&
+    body.screening_result !== true && wantsScreening(own, role) &&
+    (!hasScreeningRef || imgs.length + docs.length > 0 || Number(body.carry_files) > 0 || wantsAnotherScreening(own))
+  const screeningOffer = screeningAsk && screeningGate.eligible
+  // The signed-out preview has no account to pass the gate with. While the switch is on for the test
+  // audience only it behaves as it always did; once this is open to everybody, the same ask there is
+  // refused the way an account without KYC is (lib/screening/chatSwitch.ts). Not a connected personal
+  // agent's turn: that one carries no files and has its own instructions.
+  const previewRefused = anonymous && !linked && (role === 'landlord' || role === 'agent') && wantsScreening(own, role) && (await screeningChatOpenToAll())
+  const screeningRefused = (screeningAsk && screeningGate.open && !screeningGate.eligible) || previewRefused
+  // Refused: the files that came with the message are not handed to the model, and neither are their names.
+  const withheldFiles = screeningRefused ? Math.max(imgs.length + docs.length, attachmentNames.length) : 0
+  if (screeningRefused) { imgs = []; docs = [] }
+  // A forwarded e-mail's attachments are never taken into a screening (转来的邮件不进筛查): the card asks for the files.
+  const mailTurn = carriesForwardedMail(message)
+  const carriedFiles = Math.max(imgs.length + docs.length, Math.min(Math.max(Math.round(Number(body.carry_files) || 0), 0), 20))
+  // A finished screening this conversation is about: its report, read with the caller's own session — row-level
+  // security decides whether they may see the row at all. Only for an account that passes the gate.
+  let screeningReport = ''
+  if (screeningGate.eligible && sbAuth && hasScreeningRef) {
+    try {
+      const { data: reportRow } = await sbAuth.from('screenings').select(REPORT_FACT_COLUMNS).eq('id', body.screening_ref).maybeSingle()
+      if (reportRow) screeningReport = reportPromptBlock(reportRow as unknown as ReportRow, uiLang !== 'en')
+    } catch (e) {
+      console.warn('[agent/turn] screening report read failed', (e as Error).message)
+    }
+  }
+  const screeningResultTurn = !!screeningReport && body.screening_result === true
+  // This turn hands the model an applicant's documents or a report. From here on: the model is one of the
+  // providers the screening pipeline uses (lib/screening/applicantModel.ts), nothing the model wants to
+  // remember is kept, and the reply is marked so it stays out of the reflection profile and out of the
+  // history sent with later, unrelated turns. Set again below if a lookup brings a report in.
+  let applicantContent = (screeningOffer && imgs.length + docs.length > 0) || !!screeningReport
 
   // 外站房源 (2026-12-08): the sites this caller's search may read — the model is told the same thing the
   // search will do. Never for a connected personal agent's turn: that surface gets the public catalogue only.
@@ -653,6 +718,12 @@ export async function POST(req: Request) {
     (rentRecordOffer ? RENT_RECORD_TURN_NOTE : '') +
     (directoryOffer ? directoryTurnNote(directoryOffer.kind) : '') +
     (packFillOffer ? PACK_FILL_TURN_NOTE : '') +
+    (screeningGate.eligible ? SCREENING_IN_CHAT_RULE : '') +
+    (screeningReport || screeningOffer ? APPLICANT_MATERIAL_RULE : '') +
+    screeningReport +
+    (screeningOffer ? (mailTurn ? screeningTurnNote(0, 0) + SCREENING_MAIL_NOTE : screeningTurnNote(carriedFiles, imgs.length + docs.length)) : '') +
+    (screeningRefused ? screeningGateNote(screeningGate.why, role, previewRefused) : '') +
+    (screeningResultTurn ? SCREENING_RESULT_TURN_NOTE : '') +
     (linked ? linkedAgentAddendum(linked) : anonymous ? ANON_PROMPT_ADDENDUM : '')
 
   // ---- Heartbeat-streamed response ------------------------------------------
@@ -739,11 +810,22 @@ export async function POST(req: Request) {
   // PDFs that went through extraction carry their own block above; the "not extracted" note is
   // only for the other non-image files (e.g. .docx).
   const nonImage = attachmentNames.filter((n) => !/\.(png|jpe?g|webp|gif|heic|heif)$/i.test(n) && !docNames.has(n))
-  const note = attachmentNames.length
-    ? `\n\n[用户上传了文件：${attachmentNames.join('、')}]` +
-      (nonImage.length ? `\n[注意：${nonImage.join('、')} 不是图片,系统没有提取其内容,你看不到正文——请如实说明并请用户截图或粘贴文字,不要凭想象回答其中的条款。]` : '')
-    : ''
+  // 对话里做租客筛查: a refused ask's files were withheld, not unreadable — and the files the screening card
+  // took beyond what a turn reads are with the card. Neither is something to ask the person to paste in.
+  const note = withheldFiles
+    ? `\n\n[用户随这条消息附了 ${withheldFiles} 个文件。按规定这些文件没有交给你——不是读取失败。不要请用户截图、粘贴或转述其中的内容。]`
+    : attachmentNames.length
+      ? `\n\n[用户上传了文件：${attachmentNames.join('、')}]` +
+        (nonImage.length
+          ? screeningOffer
+            ? `\n[其中 ${nonImage.join('、')} 你这一轮看不到正文:它们已经交给下面的筛查卡去读,不需要用户截图或粘贴。]`
+            : `\n[注意：${nonImage.join('、')} 不是图片,系统没有提取其内容,你看不到正文——请如实说明并请用户截图或粘贴文字,不要凭想象回答其中的条款。]`
+          : '')
+      : ''
+  // An earlier reply about an applicant's documents or report rides along only when this turn is one too —
+  // and so is going to a provider the screening pipeline uses. On any other turn its place is kept, its text is not.
   const hist = (Array.isArray(body.history) ? body.history : []).slice(-6)
+    .map((h) => (h && h.applicant === true && !applicantContent ? { ...h, text: APPLICANT_REPLY_PLACEHOLDER } : h))
   const histText = hist.length
     ? '[最近对话,供理解上下文]\n' +
       hist.map((h) => `${h.role === 'user' ? '用户' : agentName}: ${String(h.text || '').slice(0, 200)}`).join('\n') +
@@ -804,6 +886,13 @@ export async function POST(req: Request) {
     if (imgs.length && !def.vision) {
       console.warn(`[agent/turn] model fallback: ${def.id} lacks vision, image turn routed to ${DEFAULT_MODELS.turn}`)
       def = defaultDef
+    }
+    // Applicant material goes only to a provider the screening pipeline uses, whatever the account picked.
+    if (applicantContent) {
+      const siteDef = findModel(await getModel('turn'), catalog) as CatalogModel | undefined
+      const pinned = pinForApplicantData(def, siteDef, defaultDef)
+      if (pinned.id !== def.id) console.warn(`[agent/turn] applicant material: ${def.id} is not served for it, turn routed to ${pinned.id}`)
+      def = imgs.length && !pinned.vision ? defaultDef : pinned
     }
     modelUsed = def.id
     turnDef = def
@@ -912,18 +1001,35 @@ export async function POST(req: Request) {
   const lookupReq = !anonymous && sbAuth && turnUserId && turnDef ? parseLookup(parsed?.lookup) : null
   if (lookupReq && sbAuth && turnUserId && turnDef) {
     try {
-      const lookupResult = await runLookup(sbAuth, role, turnUserId, lookupReq)
+      let lookupResult = await runLookup(sbAuth, role, turnUserId, lookupReq)
+      let lookupDef: CatalogModel = turnDef
+      let lookupSystem = system
+      // 对话里做租客筛查: asked about a screening by the applicant's name, an account that passes the gate
+      // gets that report itself — and with it everything an applicant-material turn carries: a provider the
+      // screening pipeline uses for this second pass, the rule for that material, and no memory kept.
+      if (lookupReq.entity === 'screenings' && lookupReq.query && screeningGate.eligible) {
+        const detail = await screeningReportLookup(sbAuth, lookupReq.query, uiLang !== 'en')
+        if (detail) {
+          lookupResult += detail
+          if (!applicantContent) lookupSystem = system + APPLICANT_MATERIAL_RULE
+          applicantContent = true
+          const cat = await getCatalog()
+          const builtin = findModel(DEFAULT_MODELS.turn, cat) as CatalogModel
+          lookupDef = pinForApplicantData(turnDef, findModel(await getModel('turn'), cat) as CatalogModel | undefined, builtin)
+          if (lookupDef.id !== turnDef.id) { modelUsed = lookupDef.id; turnDef = lookupDef }
+        }
+      }
       const { text: raw2 } = await callTurnModel({
-        model: turnDef,
-        system,
+        model: lookupDef,
+        system: lookupSystem,
         messages: [
           { role: 'user', content: userContent },
           { role: 'assistant', content: raw },
           { role: 'user', content: `--- 数据库查询结果（${lookupReq.entity}${lookupReq.query ? ` · "${lookupReq.query}"` : ''}，RLS 范围内的真实数据）---\n${lookupResult}\n\n请基于以上真实数据直接回答用户刚才的问题，输出格式不变；本轮 lookup 必须填 null；查询结果为空就如实说没有。` },
         ],
-        maxTokens: turnDef.provider === 'openai-compat' ? 4000 : 2500,
+        maxTokens: lookupDef.provider === 'openai-compat' ? 4000 : 2500,
         temperature: 0.4,
-        jsonMode: turnDef.provider === 'openai-compat',
+        jsonMode: lookupDef.provider === 'openai-compat',
         signal: AbortSignal.timeout(75000),
         meta: { userId: turnUserId, slot: 'turn', source: 'agent/turn-lookup' },
       })
@@ -1395,6 +1501,9 @@ export async function POST(req: Request) {
     if (rentRecordOffer) receipt.did.push({ kind: 'draft', zh: '放了一张记租金的卡，等你勾选确认', en: 'Added a rent record card for you to tick and confirm' })
     if (directoryOffer) receipt.did.push({ kind: 'draft', zh: '放了一张目录卡：按目录的固定顺序列出，助理看不到上面是谁', en: 'Added a directory card: listed in the directory’s fixed order; the AI Agent does not see who is on it' })
     if (packFillOffer) receipt.did.push({ kind: 'draft', zh: '放了一张申请包卡，等你核对确认', en: 'Added an application pack card for you to check and confirm' })
+    if (screeningOffer) receipt.did.push({ kind: 'draft', zh: '放了一张租客筛查卡，等你确认后开始', en: 'Added a tenant screening card: it starts when you confirm' })
+    if (screeningReport) receipt.read.push({ kind: 'screening', zh: '读了这份筛查报告', en: 'Read this screening report' })
+    if (screeningResultTurn) receipt.did.push({ kind: 'screening', zh: '解读了一份筛查报告', en: 'Went through a screening report' })
     if (!anonymous && out.proposedAction) receipt.did.push({ kind: 'card', zh: `出了待批卡：${String(out.proposedAction.title || '').slice(0, 40)}`, en: `Proposed a card for your approval: ${String(out.proposedAction.title || '').slice(0, 40)}` })
     receipt.read = receipt.read.slice(0, RECEIPT_MAX_LINES); receipt.did = receipt.did.slice(0, RECEIPT_MAX_LINES)
   }
@@ -1407,8 +1516,10 @@ export async function POST(req: Request) {
     // Anonymous preview is ZERO-persistence by contract — the model is told
     // not to emit these, but the server strip (post-guardrail) is the
     // guarantee, not the instruction.
-    memory_writes: anonymous ? [] : out.memoryWrites,
-    proposed_action: anonymous ? null : out.proposedAction,
+    // …and a turn that carried an applicant's documents or a report keeps nothing either: what the model
+    // would remember from it is about somebody who is not the account holder.
+    memory_writes: anonymous || applicantContent ? [] : out.memoryWrites,
+    proposed_action: anonymous || applicantContent ? null : out.proposedAction,
     next_stage: out.nextStage,
     listings,
     listings_source: listingsSource,
@@ -1426,6 +1537,10 @@ export async function POST(req: Request) {
     rent_record: rentRecordOffer ? { id: crypto.randomUUID() } : undefined,
     directory: directoryOffer ? { id: crypto.randomUUID(), ...directoryOffer } : undefined,
     pack_fill: packFillOffer ? { id: crypto.randomUUID() } : undefined,
+    screening: screeningOffer ? { id: crypto.randomUUID() } : undefined,
+    // the reply rests on an applicant's documents or report: the browser keeps it out of what it sends with
+    // later turns that are not about that screening, and the turn's audit row carries no reply text
+    applicant_content: applicantContent || undefined,
     draft_listing: draftListing,
     receipt,
     knowledge: kbRefs.length ? kbRefs : undefined,

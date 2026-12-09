@@ -431,7 +431,8 @@ describe('what the person sees and what the model is told', () => {
     expect(t).toContain('externalSourcesFor(extCfg, { userId: anonymous ? null : turnUserId, anonymous })')
     expect(t).toContain("underCostLimits('external-listings',")
     expect(t).toContain('{ anonymous, sources: extSources, photos: extCfg?.photos !== false, limited: extLimited }')
-    expect(t).toContain("history?: { role: 'user' | 'agent'; text: string }[]")
+    // text, and since 对话里做租客筛查 one mark: that earlier reply rested on an applicant's material (it is then blanked on unrelated turns)
+    expect(t).toContain("history?: { role: 'user' | 'agent'; text: string; applicant?: boolean }[]")
   })
   it('the market card takes nothing from another site', () => {
     expect(read('lib/agent/listingSearch.ts')).toContain('let market = buildMarket(c, [])')

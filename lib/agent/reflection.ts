@@ -157,7 +157,10 @@ export async function reflectUser(admin: SupabaseClient, userId: string): Promis
     admin.from('user_memories').select('value').eq('user_id', userId).eq('role', 'self').eq('memory_type', 'system').eq('key', USER_MODEL_KEY).maybeSingle(),
   ])
   let overrides = readUserOverrides((prevQ.data as { value?: unknown } | null)?.value)
-  const turns = (turnsQ.data ?? []) as Array<{ action?: string; metadata?: Record<string, unknown>; created_at?: string }>
+  // A turn that carried an applicant's documents or a screening report (对话里做租客筛查, 2026-12-08) is about
+  // somebody who is not the account holder: it is left out of the profile altogether — the question as well
+  // as the reply (the audit row holds no reply text for such a turn anyway, lib/agent/orchestrator.ts).
+  const turns = ((turnsQ.data ?? []) as Array<{ action?: string; metadata?: Record<string, unknown>; created_at?: string }>).filter((t) => t.metadata?.applicant_content !== true)
   if (turns.length < 3) return false // not enough signal to learn from yet
   const convo = turns
     .slice()

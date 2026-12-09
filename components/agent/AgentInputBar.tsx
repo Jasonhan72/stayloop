@@ -13,7 +13,11 @@ import { useAuth } from '@/lib/useAuth'
 import { getSupabaseBrowser } from '@/lib/supabase'
 import type { AgentRole, ChatAttachment } from '@/lib/agent/types'
 import { ROLE_THEME } from '@/lib/roleTheme'
-import { ATTACH_ACCEPT, ATTACH_MAX_FILES, readFilesAsAttachments } from '@/lib/agent/attachments'
+import { ATTACH_ACCEPT, ATTACH_MAX_BYTES, ATTACH_MAX_FILES, readFilesAsAttachments } from '@/lib/agent/attachments'
+import type { SendExtra } from '@/lib/agent/useAgentSession'
+import { CHAT_SCREEN_MAX_FILES, stashCarry } from '@/lib/screening/chatCarry'
+import { useScreeningChatGate } from '@/lib/screening/useChatGate'
+import { useSyncRef } from '@/lib/ui/useLatest'
 
 type TurnModelState = {
   options: { id: string; label: string }[]
@@ -37,7 +41,7 @@ export default function AgentInputBar({
   agentName: string
   role?: AgentRole
   disabled?: boolean
-  onSend: (message: string, attachments?: ChatAttachment[]) => void | Promise<void>
+  onSend: (message: string, attachments?: ChatAttachment[], extra?: SendExtra) => void | Promise<void>
   /** Prefill the composer (quick-action templates, workspace deep links) — the
    *  user edits and sends; nothing goes out on its own. `nonce` retriggers. */
   draft?: ComposerDraft | null
@@ -51,6 +55,14 @@ export default function AgentInputBar({
   const [value, setValue] = useState('')
   const [sending, setSending] = useState(false)
   const [atts, setAtts] = useState<ChatAttachment[]>([])
+  // 对话里做租客筛查 (2026-12-08): an account that may screen in the conversation can attach a screening's
+  // worth of files. The turn still shows the model three of four megabytes; the files themselves are kept
+  // (by the chip that stands for them) and handed to the screening card under the reply.
+  const screenGate = useScreeningChatGate(role)
+  const wide = screenGate.eligible
+  const [fileOf] = useState(() => new WeakMap<ChatAttachment, File>())
+  const attsRef = useRef<ChatAttachment[]>([])
+  useSyncRef(attsRef, atts)
   const [recording, setRecording] = useState(false)
   const [voiceOk, setVoiceOk] = useState(false)
   const [models, setModels] = useState<TurnModelState | null>(null)
@@ -151,14 +163,36 @@ export default function AgentInputBar({
     setValue('')
     setAtts([])
     recRef.current?.stop?.()
+    // the files behind the chips go with the message, for the screening card if the reply brings one
+    const kept = payload.map((a) => fileOf.get(a)).filter((f): f is File => !!f)
+    const extra: SendExtra | undefined = kept.length ? { carryId: stashCarry(kept), carryCount: kept.length } : undefined
     try {
-      await onSend(msg, payload.length ? payload : undefined)
+      await onSend(msg, payload.length ? payload : undefined, extra)
     } finally {
       setSending(false)
     }
   }
 
   const addFiles = async (files: FileList | null) => {
+    if (wide) {
+      // Every file is kept, up to a screening's worth. The first three that fit are also read for the
+      // turn (the assistant looks at those); the rest are a name on a chip until the card takes them.
+      const picked = Array.from(files ?? []).slice(0, Math.max(CHAT_SCREEN_MAX_FILES - attsRef.current.length, 0))
+      let readable = attsRef.current.filter((a) => !!a.dataUrl).length
+      const next: ChatAttachment[] = []
+      for (const f of picked) {
+        let att: ChatAttachment | null = null
+        if (f.size <= ATTACH_MAX_BYTES && readable < ATTACH_MAX_FILES) {
+          const [r] = await readFilesAsAttachments([f])
+          if (r) { att = r; readable++ }
+        }
+        if (!att) att = { name: f.name, mediaType: f.type || 'application/octet-stream', dataUrl: '', isImage: f.type.startsWith('image/') }
+        fileOf.set(att, f)
+        next.push(att)
+      }
+      if (next.length) setAtts((prev) => [...prev, ...next].slice(0, CHAT_SCREEN_MAX_FILES))
+      return
+    }
     // Same reader and limits as the guided-intake card (lib/agent/attachments.ts).
     const read = await readFilesAsAttachments(files)
     if (read.length) setAtts((prev) => [...prev, ...read].slice(0, ATTACH_MAX_FILES))
@@ -205,12 +239,12 @@ export default function AgentInputBar({
       {atts.length > 0 && (
         <div className="flex flex-wrap gap-2 px-3 pt-3">
           {atts.map((a, i) => (
-            <div key={a.dataUrl.slice(0, 48) + a.name} className="flex items-center gap-2 rounded-lg border border-line-divider bg-surface-chip py-1 pl-1 pr-2">
-              {a.isImage ? (
+            <div key={a.dataUrl.slice(0, 48) + a.name + i} className="flex items-center gap-2 rounded-lg border border-line-divider bg-surface-chip py-1 pl-1 pr-2" data-testid="composer-attachment">
+              {a.isImage && a.dataUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={a.dataUrl} alt={a.name} className="h-9 w-9 rounded object-cover" />
               ) : (
-                <span className="flex h-9 w-9 items-center justify-center rounded bg-white text-[15px]">📄</span>
+                <span className="flex h-9 w-9 items-center justify-center rounded bg-white text-[15px]">{a.isImage ? '🖼' : '📄'}</span>
               )}
               <span className="max-w-[120px] truncate text-[11.5px] text-body-2">{a.name}</span>
               <button
@@ -225,6 +259,16 @@ export default function AgentInputBar({
           ))}
         </div>
       )}
+      {wide && atts.some((a) => !a.dataUrl) && (() => {
+        const seen = atts.filter((a) => !!a.dataUrl).length
+        return (
+          <p className="px-3 pt-1.5 text-[11.5px] leading-relaxed text-body-3" data-testid="composer-carry-note">
+            {lang === 'zh'
+              ? `共 ${atts.length} 个文件。说一句「帮我查一查这个租客」，全部文件会交给筛查卡；${seen ? `对话里 AI 助理只先看其中 ${seen} 个（每个不超过 4 MB）。` : '它们都超过 4 MB，对话里 AI 助理看不到，只有筛查卡会读。'}`
+              : `${atts.length} files. Say “screen this applicant” and all of them go to the screening card; ${seen ? `in the conversation the AI Agent only looks at ${seen} of them (4 MB each at most).` : 'they are each over 4 MB, so the AI Agent cannot see them here — only the screening card reads them.'}`}
+          </p>
+        )
+      })()}
 
       {/* Phone (2026-09-24): one row — [+] [textarea] [mic] [send]; the model
           picker lives in Settings. md+: textarea on its own row, controls below. */}

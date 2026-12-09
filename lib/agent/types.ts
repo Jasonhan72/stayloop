@@ -283,6 +283,16 @@ export type ChatMessage = {
   rentRecord?: { id: string }
   /** A tenant asked to get the application pack ready: the reply carries the pack card (lib/agent/packFillIntent.ts). */
   packFill?: { id: string }
+  /** A landlord or a verified agent asked to screen an applicant: the reply carries the screening card (lib/agent/screeningIntent.ts). */
+  screening?: { id: string }
+  /** On the person's own message: the files the composer kept for the screening card (lib/screening/chatCarry.ts).
+   *  They live in this tab's memory only — after a reload the id points at nothing and the card asks again. */
+  carryId?: string
+  /** The reply rests on an applicant's documents or on a screening report. It is sent with a later turn only
+   *  while that turn is itself about a screening (the route blanks it otherwise), and its audit row has no text. */
+  applicantContent?: boolean
+  /** The screening this reply went through (the card's run finished): follow-ups in the conversation carry it. */
+  screeningRef?: string
   /** The person asked for an agent, a tradesperson or a professional: the reply carries the directory card (lib/agent/directoryIntent.ts). */
   directory?: { id: string; kind: 'agents' | 'repairs' | 'professional'; trade: string | null; language: string | null; city: string | null }
   /** What the turn read / did (lib/agent/receipt.ts); rendered as the receipt card under the reply. */

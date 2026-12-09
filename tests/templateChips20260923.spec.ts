@@ -17,7 +17,7 @@ describe('quick-action templates are edited by the user, not sent as facts', () 
     expect(src).toMatch(/key: 'repair', icon: '🔧', label: \{ zh: '发起报修'/)
     expect(src).toMatch(/key: 'find_home', icon: '🔍', label: \{ zh: '帮我找房'/)
     expect(src).not.toMatch(/template: \{ zh:/)
-    expect(src).toMatch(/const spec = guided \? intakeFor\(s\.key\) : null; if \(spec\) setIntake\(/)
+    expect(src).toMatch(/const spec = guided \? intakeFor\(s\.key, guideOpts\) : null; if \(spec\) setIntake\(/)
   })
   it('deep links prefill by default; only real-row links opt into send=1; no fabricated names in demo links', () => {
     const hook = readFileSync('lib/agent/usePromptDeepLink.ts', 'utf8')

@@ -39,6 +39,9 @@ export function threadSummary(messages: ChatMessage[]): string | null {
     const fromReceipt = receiptSummary(m.receipt, m.memoryNotes, /[一-鿿]/.test(m.text) || !m.text.trim())
     if (fromReceipt) return fromReceipt
     if (!m.text.trim()) continue
+    // 对话里做租客筛查 (2026-12-08): a reply that rested on an applicant's documents or a screening report is
+    // not quoted into the list's outcome line — the line says what the turn was, not what the report said.
+    if (m.applicantContent) return /[一-鿿]/.test(m.text) ? '谈了一份租客筛查的材料或报告' : 'Went through a tenant screening’s documents or report'
     const flat = m.text
       .replace(/^\s*[#>*\-·•]+\s*/gm, '')
       .replace(/[*_`]+/g, '')
