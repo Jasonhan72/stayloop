@@ -9,7 +9,7 @@ import { useCallback, useEffect, useState } from 'react'
 export type FavListing = {
   /** Stable identity — see favKey(). */
   key: string
-  source: 'stayloop' | 'realtor'
+  source: 'stayloop' | 'realtor' | 'rentals' | 'kijiji'
   title: string
   address?: string
   neighborhood?: string
@@ -45,6 +45,10 @@ export function favKey(input: {
   if (input.source === 'realtor') {
     const basis = (input.url || input.address || input.id || '').trim().toLowerCase()
     return `rc:${basis}`
+  }
+  // Cards read from Rentals.ca / Kijiji (2026-12-08): no row of ours, so the source page is the identity.
+  if (input.source === 'rentals' || input.source === 'kijiji') {
+    return `${input.source === 'rentals' ? 'rn' : 'kj'}:${(input.url || input.address || input.id || '').trim().toLowerCase()}`
   }
   const basis = input.id || (input.url || input.address || '').trim().toLowerCase()
   return `sl:${basis}`

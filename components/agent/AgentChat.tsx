@@ -3,6 +3,7 @@
 // Claude-style conversation panel for a Personal Agent workspace: a scrolling
 // message thread (user ↔ agent bubbles) with the input pinned at the bottom.
 import { useEffect, useRef, useState } from 'react'
+import { EXTERNAL_SOURCES, EXTERNAL_SOURCE_LABEL } from '@/lib/listings/externalSources'
 import { supabase } from '@/lib/supabase'
 import { notifyActivityChanged } from '@/lib/agent/useActivityLog'
 import { isEmptyThread, threadLabel } from '@/lib/agent/threadList'
@@ -405,7 +406,7 @@ export default function AgentChat({
               )}
               {/* Proactive market context — real prices computed server-side */}
               {/* Deep links to Realtor.ca / Rentals.ca / Kijiji with the person's
-                  criteria — the external source is linked, never read (2026-10-13). */}
+                  criteria — where the rest of each site's results are. */}
               {m.role === 'agent' && !!m.links?.length && (
                 <div className="mt-2 flex flex-wrap gap-2" data-testid="external-links">
                   {m.links.map((l) => (
@@ -706,10 +707,16 @@ function marketVerdict(m: NonNullable<ChatMessage['market']>, lang: 'zh' | 'en',
 
 function listingsHeader(listings: NonNullable<ChatMessage['listings']>, lang: 'zh' | 'en'): string {
   const stay = listings.filter((l) => l.source === 'stayloop').length
-  const ext = listings.filter((l) => l.source === 'realtor').length
   const parts: string[] = []
   if (stay) parts.push(lang === 'zh' ? `STAYLOOP ${stay} 套` : `STAYLOOP ${stay}`)
-  if (ext) parts.push(lang === 'zh' ? `REALTOR.CA ${ext} 套` : `REALTOR.CA ${ext}`)
+  // One count per site, in the fixed order — the header says where every card came from.
+  let ext = 0
+  for (const s of EXTERNAL_SOURCES) {
+    const n = listings.filter((l) => l.source === s).length
+    if (!n) continue
+    ext += n
+    parts.push(lang === 'zh' ? `${EXTERNAL_SOURCE_LABEL[s].toUpperCase()} ${n} 套` : `${EXTERNAL_SOURCE_LABEL[s].toUpperCase()} ${n}`)
+  }
   return parts.join(' · ') + (ext ? (lang === 'zh' ? ' · 外部未经验证' : ' · UNVERIFIED EXTERNAL') : '')
 }
 

@@ -139,22 +139,28 @@ describe('Realtor.ca slugs, map pages and bot checks (2026-09-25)', () => {
     expect(externalFromStatuses([REALTOR_BLOCKED, 200]).status).toBe('ok')
     expect(externalFromStatuses([402, REALTOR_BLOCKED]).reason).toMatch(/402/) // the account problem wins
   })
-  it('a blocked read is retried once through Jina’s proxy pool; a map page is a 404, not an answer', async () => {
+  // 2026-12-08: until 2026-10-13 a bot check was retried through the reader's proxy pool to get past it.
+  // The search is back; that retry is not. Blocked is the site's answer and it is final.
+  it('a bot check is final: one plain read, no proxy header, no second try; a map page is a 404, not an answer', async () => {
     const calls: { url: string; headers: Record<string, string> }[] = []
     const page = 'Title: 77 - 2 Bedroom Apartments For Rent in Bay Street Corridor\nURL Source: x\n\n[$3,100/Monthly 1001 Bay St ![img](https://cdn.realtor.ca/listings/b.jpg) 2 Bedrooms 2 Bathrooms 800 Square Feet](https://www.realtor.ca/real-estate/2/y)'
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: { headers: Record<string, string> }) => {
       calls.push({ url, headers: init.headers })
-      const body = url.includes('nowhere') ? 'Title: MLS® & Real Estate Map\nURL Source: x\n' : init.headers['X-Proxy'] === 'auto' ? page : 'Title: Just a moment...\nURL Source: x\nWarning: This page maybe requiring CAPTCHA\n'
+      const body = url.includes('nowhere') ? 'Title: MLS® & Real Estate Map\nURL Source: x\n' : url.includes('open-area') ? page : 'Title: Just a moment...\nURL Source: x\nWarning: This page maybe requiring CAPTCHA\n'
       return { ok: true, status: 200, text: async () => body }
     }))
     try {
       const r = await readRealtorPage('k', 'https://www.realtor.ca/on/toronto/bay-street-corridor/2-bedroom-apartments-for-rent', { min_beds: 2 })
-      expect(r.status).toBe(200)
-      expect(r.cards).toHaveLength(1)
-      expect(r.cards[0].address).toBe('1001 Bay St')
+      expect(r.status).toBe(REALTOR_BLOCKED)
+      expect(r.cards).toHaveLength(0)
+      expect(calls).toHaveLength(1)
+      expect(Object.keys(calls[0].headers)).toEqual(['Authorization'])
+      const open = await readRealtorPage('k', 'https://www.realtor.ca/on/toronto/open-area/2-bedroom-apartments-for-rent', { min_beds: 2 })
+      expect(open.status).toBe(200)
+      expect(open.cards[0].address).toBe('1001 Bay St')
+      // never a host that is not realtor.ca, whatever a search result said
+      expect((await readRealtorPage('k', 'https://example.org/on/toronto/x', { min_beds: 2 })).status).toBe(0)
       expect(calls).toHaveLength(2)
-      expect(calls[0].headers['X-Proxy']).toBeUndefined()
-      expect(calls[1].headers['X-Proxy']).toBe('auto')
       const missing = await readRealtorPage('k', 'https://www.realtor.ca/on/toronto/nowhere/apartments-for-rent', { min_beds: 2 })
       expect(missing.status).toBe(404)
     } finally {

@@ -308,7 +308,7 @@ describe('the entry and the assistant follow the switch', () => {
     // the turn route asks the database with the person's own session, never on an anonymous turn
     const route = read('app/api/agent/turn/route.ts')
     expect(route).toContain("role === 'agent' ? Promise.resolve(sbAuth.rpc('agent_listings_open'))")
-    expect(route).toContain('agentListings }')
+    expect(route).toContain('agentListings, externalSources: extSources }')
   })
 
   it('the open rule drafts nothing, confirms nothing and says what happens to the lease', () => {

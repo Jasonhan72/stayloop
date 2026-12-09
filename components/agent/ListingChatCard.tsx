@@ -3,10 +3,11 @@
 // A listing result inside the agent chat — the same card as /listings
 // (components/listings/ListingCardView, 2026-10-27): this file only turns a
 // search result into the card's words and the few parts that differ. Stayloop
-// listings link internally; external Realtor.ca results open in a new tab and
-// carry their note bar; commercial spaces show their own price basis and specs.
+// listings link internally; cards read from another site (Realtor.ca / Rentals.ca /
+// Kijiji) open that site in a new tab and carry their note bar; commercial spaces show their own price basis and specs.
 import { resolveList } from '@/lib/listingLang'
 import { listedByName } from '@/lib/listings/listedBy'
+import { EXTERNAL_SOURCE_LABEL, isExternalSource } from '@/lib/listings/externalSources'
 import ListingCardView, { type CardSize } from '@/components/listings/ListingCardView'
 import { useT } from '@/lib/i18n'
 import { favKey, useFavorites } from '@/lib/favorites'
@@ -18,7 +19,11 @@ export default function ListingChatCard({ l }: { l: ListingCard }) {
   const { lang } = useT()
   const zh = lang === 'zh'
   const L = zh ? 'zh' : 'en'
-  const external = l.source === 'realtor'
+  const external = isExternalSource(l.source)
+  const siteName = isExternalSource(l.source) ? EXTERNAL_SOURCE_LABEL[l.source] : 'Stayloop'
+  // A building listing on another site gives ranges (rent, bedrooms, baths, area): show the range, never the low end alone.
+  const rng = (a: number | undefined | null, b: number | undefined | null) => (a != null && b != null && b !== a ? `${a.toLocaleString()}–${b.toLocaleString()}` : null)
+  const ranged = external && (l.price_max != null || l.beds_max != null)
   const { isFav, toggle } = useFavorites()
   // Same identity inputs as the /listings browse cards, so a heart tapped
   // here reads as favorited there (and vice versa).
@@ -56,7 +61,13 @@ export default function ListingChatCard({ l }: { l: ListingCard }) {
     : null
   const size: CardSize[] = commercial
     ? ([(zh ? l.property_type : l.property_type_en || l.property_type) || (zh ? '商业空间' : 'Commercial'), sqftLabel].filter(Boolean) as string[]).map((text) => ({ text }))
-    : sizeFacts({ bedrooms: l.beds, bathrooms: l.baths ?? null, sqft: l.sqft ?? null, has_den: den }, L)
+    : ranged
+      ? ([
+          rng(l.beds, l.beds_max) ? `${rng(l.beds, l.beds_max)} ${zh ? '卧' : 'bed'}` : l.beds === 0 ? (zh ? '开间' : 'Studio') : `${l.beds} ${zh ? '卧' : 'bed'}`,
+          l.baths ? `${rng(l.baths, l.baths_max) ?? l.baths} ${zh ? '卫' : 'bath'}` : null,
+          rng(l.sqft_min, l.sqft_max) ? `${rng(l.sqft_min, l.sqft_max)} sqft` : l.sqft ? `${l.sqft.toLocaleString()} sqft` : null,
+        ].filter(Boolean) as string[]).map((text) => ({ text }))
+      : sizeFacts({ bedrooms: l.beds, bathrooms: l.baths ?? null, sqft: l.sqft ?? null, has_den: den }, L)
   const kicker = commercial
     ? [l.neighborhood, l.city].filter(Boolean).join(zh ? '，' : ', ')
     : cardKicker({ property_type: l.property_type ?? null, neighborhood: l.neighborhood ?? null, city: l.city ?? null }, L)
@@ -77,12 +88,19 @@ export default function ListingChatCard({ l }: { l: ListingCard }) {
     </div>
   ) : commercial && l.price_basis === 'unknown' ? (
     <div style={{ fontSize: 20, fontWeight: 700, marginTop: 6 }} data-testid="card-price">{zh ? '价格面议' : 'Price on request'}</div>
+  ) : external && l.price_max != null && l.price_max > l.price ? (
+    <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.01em', marginTop: 6 }} data-testid="card-price">
+      ${l.price.toLocaleString()}–${l.price_max.toLocaleString()}
+      <span className="ml-1 text-[12px] font-medium text-body-3">{zh ? '/月 · 按户型' : '/mo · by unit'}</span>
+    </div>
   ) : undefined
 
   const sourceLine = (
     <div style={{ fontSize: 13, color: '#3F3F46', marginTop: 4 }} data-testid="card-brokerage">
       {external
-        ? <>{zh ? '挂牌 · ' : 'Listed by '}<b style={{ fontWeight: 600, color: '#171717' }}>{l.brokerage || 'Realtor.ca'}</b>{commercial && l.mls ? ` · MLS ${l.mls}` : ''}</>
+        ? l.source === 'realtor'
+          ? <>{zh ? '挂牌 · ' : 'Listed by '}<b style={{ fontWeight: 600, color: '#171717' }}>{l.brokerage || 'Realtor.ca'}</b>{commercial && l.mls ? ` · MLS ${l.mls}` : ''}</>
+          : <>{zh ? '来源 · ' : 'From '}<b style={{ fontWeight: 600, color: '#171717' }}>{siteName}</b></>
         : l.listed_by
         ? <>{zh ? '经纪挂牌 · ' : 'Listed by '}{listedByName(l.listed_by, zh)}{' · '}<b style={{ fontWeight: 600, color: '#171717' }}>{l.listed_by.brokerage}</b></>
         : <>{zh ? '房东直租 · ' : 'Direct from landlord · '}<b style={{ fontWeight: 600, color: '#171717' }}>Stayloop</b></>}
@@ -103,7 +121,7 @@ export default function ListingChatCard({ l }: { l: ListingCard }) {
   // Corner badge: the source. (`l.tier` is what the landlord requires of an applicant, not a grade — it is the chip above.)
   const topLeft = (
     <span className="absolute left-3 top-3 rounded-md px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-wider text-white" style={{ background: external ? '#B45309' : '#00ACE4' }}>
-      {external ? 'REALTOR.CA' : 'VERIFIED'}
+      {external ? siteName.toUpperCase() : 'VERIFIED'}
     </span>
   )
 

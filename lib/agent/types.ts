@@ -92,7 +92,8 @@ export type AgentResult = {
 
 export type ListingCard = {
   id: string
-  source: 'stayloop' | 'realtor'
+  // 'stayloop' is our own verified listing; the others are cards read from that site (lib/listings/externalSources.ts).
+  source: 'stayloop' | 'realtor' | 'rentals' | 'kijiji'
   // 2026-10-13: test data, shown with a 测试房源 badge (lib/listingVisibility.ts).
   is_test?: boolean
   title: string
@@ -103,6 +104,10 @@ export type ListingCard = {
   beds: number
   baths?: number
   sqft?: number
+  // A building listing on another site gives ranges: `price` / `beds` / `baths` are the low end, these the high end.
+  price_max?: number
+  beds_max?: number
+  baths_max?: number
   tier?: number
   image?: string
   tags?: string[]
@@ -260,7 +265,7 @@ export type ChatMessage = {
   text: string
   attachments?: ChatAttachment[]
   listings?: ListingCard[]
-  listingsSource?: 'stayloop' | 'realtor'
+  listingsSource?: 'stayloop' | 'realtor' | 'external'
   // Honest street/building-level caveat ("「Sugar Wharf」暂无直接挂牌，以下
   // 是同片区…") rendered under the listings header.
   listingsNotice?: string

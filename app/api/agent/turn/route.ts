@@ -21,12 +21,13 @@ import { aiFactsBlock, effectiveProvince, provinceName, type ProvinceCode, type 
 import { matchOwnedListing, mergeWithExisting, type OwnedListingRow } from '@/lib/agent/draftExisting'
 import { flattenMarkdown, isProviderCapacityError } from '@/lib/agent/turnHelpers'
 import { isPublicHost, readTextCapped } from '@/lib/net/publicUrl'
-import { isMlsHost, MLS_READ_REFUSED_REASON, EXTERNAL_LINKS_NOTE, type ExternalLink } from '@/lib/listings/externalSources'
+import { isMlsHost, isExternalSource, sourceNames, MLS_READ_REFUSED_REASON, EXTERNAL_LINKS_NOTE, type ExternalLink, type ExternalSource } from '@/lib/listings/externalSources'
+import { externalSourcesFor, loadExternalListingsConfig } from '@/lib/listings/externalConfig'
 import { bucketAnonIp, clampMemories, normalizeWorkflow, safeParseJson, salvageReply } from '@/lib/agent/turnHelpers'
 import { searchListings } from '@/lib/agent/listingSearch'
 import { applyHardConstraints, constraintsNote } from '@/lib/agent/hardConstraints'
 import { commercialKind, summarizeCommercial } from '@/lib/agent/commercialSearch'
-import { underHourlyLimit } from '@/lib/rateLimit'
+import { underHourlyLimit, underCostLimits } from '@/lib/rateLimit'
 import { LINKED_LEASE_NOTE, linkedAgentAddendum, linkedTurnOf } from '@/lib/agentLink/linkedTurn'
 import { buildUserContextDetailed, EMPTY_READ, type ContextRead, parseLookup, runLookup } from '@/lib/agent/userContext'
 import { needsReflection, reflectUser, USER_MODEL_KEY, userModelToPromptBlock } from '@/lib/agent/reflection'
@@ -199,7 +200,8 @@ async function fetchUrlContent(url: string): Promise<FetchResult> {
   } catch {
     return { content: '[invalid URL]', images: [] }
   }
-  // Realtor.ca / MLS pages are never read (2026-10-13, lib/listings/externalSources.ts).
+  // A pasted Realtor.ca / MLS listing page is not opened (2026-10-13). The 2026-12-08 search reads list
+  // pages by criteria; one listing's own page pasted into the chat stays out (lib/listings/externalSources.ts).
   if (isMlsHost(url)) return { content: null, images: [], reason: MLS_READ_REFUSED_REASON }
   const jinaKey = process.env.JINA_API_KEY
   let failReason = jinaKey ? '' : 'no reader key configured'
@@ -323,6 +325,8 @@ export async function POST(req: Request) {
   let sbAuth: SupabaseClient | null = null
   // Authed caller's auth.users id (null for anonymous) — drives per-user model preference.
   let turnUserId: string | null = null
+  // The preview caller's hashed IP bucket — also the caller key for the external-listings limit below.
+  let anonCaller: string | null = null
   if (linked) {
     // the connection's own daily cap and the site-wide ceiling were applied before this call (lib/agentLink/ask.ts)
   } else if (anonymous) {
@@ -338,6 +342,7 @@ export async function POST(req: Request) {
     const ip = bucketAnonIp(rawIp)
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('anon:' + ip))
     const anonKey = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('')
+    anonCaller = anonKey
     // bump_anon_rate_limit is service-role-only by design (revoked from
     // anon/authenticated) — the service client never leaves this handler.
     // Fail-closed: missing key / RPC error / over limit all → 429.
@@ -631,10 +636,15 @@ export async function POST(req: Request) {
   // send, lists what the pack still lacks, and writes only what they confirm (lib/agent/packFillIntent.ts).
   const packFillOffer = !anonymous && !!turnUserId && role === 'tenant' && !leaseImportOffer && !rentRecordOffer && !directoryOffer && wantsPackFill(own)
 
+  // 外站房源 (2026-12-08): the sites this caller's search may read — the model is told the same thing the
+  // search will do. Never for a connected personal agent's turn: that surface gets the public catalogue only.
+  const extCfg = (role === 'tenant' || role === 'agent') && !linked ? await loadExternalListingsConfig() : null
+  const extSources: ExternalSource[] = extCfg ? externalSourcesFor(extCfg, { userId: anonymous ? null : turnUserId, anonymous }) : []
+
   // `let`: the PDF attachments are read inside runTurn (behind the heartbeat); a lease from
   // another province appends that province's fact block before the model is called.
   let system =
-    buildSystemPrompt(role, agentName, memories, workflow, typeof body.stageLabel === 'string' ? body.stageLabel.slice(0, 80) : undefined, uiLang, vibe, persona, { message, leaseDocuments: docs.length > 0, agentListings }) +
+    buildSystemPrompt(role, agentName, memories, workflow, typeof body.stageLabel === 'string' ? body.stageLabel.slice(0, 80) : undefined, uiLang, vibe, persona, { message, leaseDocuments: docs.length > 0, agentListings, externalSources: extSources }) +
     renewalAddendum +
     (landlordRenewalCtx ? landlordRenewalFacts() : '') +
     landlordAddendum +
@@ -994,13 +1004,12 @@ export async function POST(req: Request) {
     if (fixed) out.proposedAction.recipient_label = fixed
   }
 
-  // Listing search (tenant): when the model flags intent, search Stayloop's
-  // own listings (the Realtor.ca fallback is off since 2026-10-13 — deep links instead).
+  // Listing search (tenant): when the model flags intent, search Stayloop's own listings, topped up
+  // from the other sites when app_config.external_listings allows it for this caller (2026-12-08).
   let listings: ListingCard[] | undefined
-  let listingsSource: 'stayloop' | 'realtor' | undefined
+  let listingsSource: 'stayloop' | 'realtor' | 'external' | undefined
   let listingsNotice: string | undefined
-  // Deep links to Realtor.ca / Rentals.ca / Kijiji with the person's criteria
-  // (the external source is no longer read, 2026-10-13).
+  // Deep links to Realtor.ca / Rentals.ca / Kijiji with the person's criteria.
   let externalLinks: ExternalLink[] | undefined
   let market: Record<string, unknown> | undefined
   let followups: { question: string; options: string[] }[] | undefined
@@ -1051,7 +1060,7 @@ export async function POST(req: Request) {
     }
   } else if ((role === 'tenant' || role === 'agent') && search && typeof search === 'object') {
     // Agent: "挂牌定价" — comparables for a landlord client's unit. Same
-    // real-data pipeline (Stayloop → CMHC / StatCan benchmark; Realtor.ca is linked, not read); the
+    // real-data pipeline (Stayloop → the other sites when allowed → CMHC / StatCan benchmark); the
     // model is told to write no prices itself (lib/agent/prompts.ts).
     try {
       // Commercial asks fan out over up to 8 named cities; residential keeps 3.
@@ -1073,6 +1082,8 @@ export async function POST(req: Request) {
             pets: typeof search.pets === 'boolean' ? search.pets : null,
           }, { role, fresh: out.memoryWrites })
         : null
+      // Reading other sites spends the reader balance: a cost limit per caller and site-wide, fail-open (lib/rateLimit.ts).
+      const extLimited = extSources.length > 0 && !!extCfg && !(await underCostLimits('external-listings', turnUserId ? `u:${turnUserId}` : `a:${anonCaller ?? 'unknown'}`, extCfg.perCallerPerHour, extCfg.siteWidePerHour))
       if (hc) Object.assign(searchObj, { max_price: hc.search.max_price, min_beds: hc.search.min_beds ?? null, pets: hc.search.pets, hard_constraints: hc.constraints })
       const result = await searchListings({
         area: typeof search.area === 'string' ? search.area.slice(0, 200) : null,
@@ -1089,9 +1100,15 @@ export async function POST(req: Request) {
         max_sqft: typeof search.max_sqft === 'number' && search.max_sqft > 0 ? search.max_sqft : null,
         min_clear_ft: typeof search.min_clear_ft === 'number' && search.min_clear_ft > 0 ? search.min_clear_ft : null,
         use: typeof search.use === 'string' && search.use.trim() ? search.use.trim().slice(0, 120) : null,
-      }, Array.isArray(body.exclude) ? body.exclude.slice(0, 200).map((x) => String(x).slice(0, 160)) : [], { anonymous })
+      }, Array.isArray(body.exclude) ? body.exclude.slice(0, 200).map((x) => String(x).slice(0, 160)) : [], { anonymous, sources: extSources, photos: extCfg?.photos !== false, limited: extLimited })
       if (result.links?.length) externalLinks = result.links
       const zhReply = uiLang !== 'en' || /[\u4e00-\u9fff]/.test(message)
+      // Which sites this search tried, and how the reply says they were not read. Written by the system, not the model.
+      const triedNow = result.external.tried?.length ? result.external.tried : extSources
+      const extNames = { zh: sourceNames(triedNow, true) || '外站', en: sourceNames(triedNow, false) || 'the other sites' }
+      const extMiss = result.external.reason === 'limit'
+        ? { zh: '读外站房源的次数这一小时用完了', en: 'the hourly allowance for reading other sites is used up' }
+        : { zh: `${extNames.zh} 这次没读到`, en: `${extNames.en} could not be read this time` }
       if (result.listings.length) {
         listings = result.listings
         // Street/building queries with no exact-address hit carry an honest
@@ -1100,8 +1117,8 @@ export async function POST(req: Request) {
         // Stayloop-first results may be topped up with external — derive the
         // banner from what actually came back.
         const hasStay = result.listings.some((l) => l.source === 'stayloop')
-        const hasRealtor = result.listings.some((l) => l.source === 'realtor')
-        listingsSource = hasStay && !hasRealtor ? 'stayloop' : !hasStay && hasRealtor ? 'realtor' : undefined
+        const hasExt = result.listings.some((l) => isExternalSource(l.source))
+        listingsSource = hasStay && !hasExt ? 'stayloop' : !hasStay && hasExt ? (result.listings.every((l) => l.source === 'realtor') ? 'realtor' : 'external') : undefined
         // The user asked for N and we found fewer — say so instead of letting
         // the reply's "马上给你 N 套" stand uncorrected.
         // Commercial shortlist: deterministic digest of what the search
@@ -1129,8 +1146,8 @@ export async function POST(req: Request) {
               : `\n\n(Only ${result.listings.length} in Stayloop's own inventory match. ${EXTERNAL_LINKS_NOTE.en} see the links below.)`
           } else if (result.external.status === 'unavailable') {
             out.reply += zhMsg
-              ? `\n\n（这次只有 ${result.listings.length} 套，全部来自 Stayloop 库；Realtor.ca 实时抓取暂时不可用，所以不是该区域真的只有这些。稍后再问我一次即可。）`
-              : `\n\n(Only ${result.listings.length} here, all from Stayloop's own inventory — the live Realtor.ca source is temporarily unavailable, so this is not the area's full picture. Ask again a little later.)`
+              ? `\n\n（这次只有 ${result.listings.length} 套；${extMiss.zh}，所以不是该区域真的只有这些。稍后再问我一次，或点下方链接直接去看。）`
+              : `\n\n(Only ${result.listings.length} here; ${extMiss.en}, so this is not the area's full picture. Ask again a little later, or open the links below.)`
           } else {
             out.reply += zhMsg
               ? `\n\n（符合条件且没给你看过的这次只找到 ${result.listings.length} 套 —— 该区域预算内的新房源有限。想看更多可以放宽预算/扩大区域，或过两天再来，我会盯着新上的。）`
@@ -1138,7 +1155,7 @@ export async function POST(req: Request) {
           }
         }
       } else {
-        // Zero real matches (Stayloop empty + Realtor.ca scrape missed).
+        // Zero real matches (nothing in Stayloop, nothing usable from the other sites).
         // The model's reply usually promises cards — correct it honestly
         // instead of fabricating inventory.
         const zhMsg = uiLang !== 'en'
@@ -1146,13 +1163,13 @@ export async function POST(req: Request) {
           ? (zhReply
             ? `\n\nStayloop 库里没有符合条件的房源。${EXTERNAL_LINKS_NOTE.zh}见下方链接。`
             : `\n\nNothing in Stayloop's own inventory matches. ${EXTERNAL_LINKS_NOTE.en} see the links below.`)
-          : result.external.status === 'unavailable'
+          : result.external.status === 'unavailable' || result.external.status === 'no_key'
           ? (zhMsg
-            ? '\n\n这次没能拿到房源：Stayloop 库里没有匹配，而 Realtor.ca 实时抓取暂时不可用。请稍后再问我一次 —— 我不会拿编造的房源充数。'
-            : "\n\nNo listings this time: nothing matched in Stayloop's inventory and the live Realtor.ca source is temporarily unavailable. Ask again a little later — I won't pad the results with made-up listings.")
+            ? `\n\n这次没能拿到房源：Stayloop 库里没有匹配，${extMiss.zh}。请稍后再问我一次，或点下方链接直接去看 —— 我不会拿编造的房源充数。`
+            : `\n\nNo listings this time: nothing matched in Stayloop's inventory and ${extMiss.en}. Ask again a little later, or open the links below — I won't pad the results with made-up listings.`)
           : (zhMsg
-            ? '\n\n这次没能拿到符合条件的实时房源（Stayloop 库里没有匹配，Realtor.ca 抓取也没返回结果）。你可以换个说法再让我搜一次，或放宽预算/区域试试 —— 我不会拿编造的房源充数。'
-            : "\n\nI couldn't pull any real listings matching this just now (no Stayloop match, and the Realtor.ca fetch returned nothing). Try rephrasing or widening the budget/area — I won't pad the results with made-up listings.")
+            ? `\n\n这次没有找到符合条件的房源：Stayloop 库里没有匹配，${extNames.zh} 的页面上也没有符合条件的。你可以放宽预算或区域再让我搜一次，或点下方链接直接去看 —— 我不会拿编造的房源充数。`
+            : `\n\nNothing matched this time: no Stayloop listing fits, and nothing on ${extNames.en} did either. Try widening the budget or the area, or open the links below — I won't pad the results with made-up listings.`)
       }
       // The system, not the model, says what was filtered and how many the cap removed.
       if (hc && (result.listings.length || (result.overBudget ?? 0) > 0)) out.reply += constraintsNote(hc.constraints, uiLang !== 'en' || /[\u4e00-\u9fff]/.test(message), result.overBudget ?? 0)
@@ -1366,8 +1383,11 @@ export async function POST(req: Request) {
     if (folded.items.length) receipt.read.push({ kind: 'folded', zh: `折进来的 ${folded.items.length} 项`, en: `${folded.items.length} folded-in item${folded.items.length === 1 ? '' : 's'}` })
     if (kbHits.length) receipt.read.push({ kind: 'knowledge', ...kbReceiptLine(kbHits, kbRefs, uiLang) })
     if (lookupReq) receipt.read.push({ kind: 'lookup', zh: `查了库：${lookupReq.entity}${lookupReq.query ? `「${lookupReq.query}」` : ''}`, en: `Looked up: ${lookupReq.entity}${lookupReq.query ? ` “${lookupReq.query}”` : ''}` })
-    if (listings && listings.length) receipt.did.push({ kind: 'listings', zh: `搜了 Stayloop 房源 ${listings.length} 套`, en: `Searched ${listings.length} Stayloop listing${listings.length === 1 ? '' : 's'}` })
-    else if (search && typeof search === 'object' && listings) receipt.did.push({ kind: 'listings', zh: '搜了 Stayloop 房源：没有匹配', en: 'Searched Stayloop listings: no match' })
+    const extShown = (listings ?? []).filter((l) => isExternalSource(l.source))
+    const stayShown = (listings ?? []).length - extShown.length
+    if (stayShown) receipt.did.push({ kind: 'listings', zh: `搜了 Stayloop 房源 ${stayShown} 套`, en: `Searched ${stayShown} Stayloop listing${stayShown === 1 ? '' : 's'}` })
+    if (extShown.length) { const from = Array.from(new Set(extShown.map((l) => l.source))) as ExternalSource[]; receipt.did.push({ kind: 'listings', zh: `读了 ${sourceNames(from, true)} 的房源页：附了 ${extShown.length} 张外部房源卡（未经核验）`, en: `Read ${sourceNames(from, false)} list pages: added ${extShown.length} external card${extShown.length === 1 ? '' : 's'} (unverified)` }) }
+    if (!(listings && listings.length) && search && typeof search === 'object' && listings) receipt.did.push({ kind: 'listings', zh: '搜了 Stayloop 房源：没有匹配', en: 'Searched Stayloop listings: no match' })
     if (externalLinks && externalLinks.length) receipt.did.push({ kind: 'links', zh: `附了外部找房链接 ${externalLinks.length} 个`, en: `Added ${externalLinks.length} external search link${externalLinks.length === 1 ? '' : 's'}` })
     if (market) { const area = String((market as { area?: unknown }).area ?? '').trim(); receipt.did.push({ kind: 'market', zh: `查了 CMHC / 统计局租金基准${area ? `（${area}）` : ''}`, en: `Checked the CMHC / StatCan rent benchmark${area ? ` (${area})` : ''}` }) }
     if (draftListing) receipt.did.push({ kind: 'draft', zh: '准备了房源草稿卡', en: 'Prepared a listing draft card' })

@@ -153,7 +153,7 @@ export type AgentTurn = {
   proposedAction: PendingAction | null
   nextStage: string | null
   listings?: ListingCard[]
-  listingsSource?: 'stayloop' | 'realtor'
+  listingsSource?: 'stayloop' | 'realtor' | 'external'
   listingsNotice?: string
   listingsPage?: number
   links?: ChatMessage['links']
@@ -301,7 +301,7 @@ export async function runAgentTurn(args: {
     }
     next_stage: string | null
     listings?: ListingCard[]
-    listings_source?: 'stayloop' | 'realtor'
+    listings_source?: 'stayloop' | 'realtor' | 'external'
     listings_notice?: string
     external_links?: ChatMessage['links']
     listings_page?: number

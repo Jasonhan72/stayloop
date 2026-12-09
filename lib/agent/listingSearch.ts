@@ -1,9 +1,11 @@
-// Listing search for the agent turn: Stayloop's own listings + the rent
-// benchmark (CMHC / StatCan, lib/market/rentBenchmark — the TRREB report was
-// retired 2026-10-13, no licence). The live Realtor.ca fallback (Jina reader/search) is OFF since
-// 2026-10-13 (REALTOR_LIVE_READS in lib/listings/externalSources.ts): MLS
-// rules do not allow a third-party platform or an AI to use that data, so the
-// search returns deep links the person opens themselves instead.
+// Listing search for the agent turn: Stayloop's own listings first, then the
+// rent benchmark (CMHC / StatCan, lib/market/rentBenchmark — the TRREB report
+// was retired 2026-10-13, no licence), then — when app_config.external_listings
+// allows it for this caller — list pages on Realtor.ca / Rentals.ca / Kijiji,
+// read plainly and shown as cards that link back (restored 2026-12-08 on the
+// owner's decision; policy in lib/listings/externalSources.ts, the fetch rules
+// in ./externalRentals.ts). With the switch off the search returns deep links
+// the person opens themselves, as it did from 2026-10-13.
 import type { ListingCard } from './types'
 import { parseListedBy } from '@/lib/listings/listedBy'
 import { LISTINGS_PAGE } from '@/lib/agent/listingPaging'
@@ -11,7 +13,8 @@ import { hasUsablePhotos, LISTING_VISIBILITY_OR, LISTING_VISIBILITY_OR_GROUP } f
 import { readRentBenchmark, type RentBenchmark } from '@/lib/market/rentBenchmark'
 import { captureException } from '../observability/sentry'
 import { BUDGET_ANON, BUDGET_MEMBER, commercialKind, searchCommercial, summarizeCommercial, resolveRealtorBase, listPageUrls, searchAreas, type CommercialKind } from './commercialSearch'
-import { REALTOR_LIVE_READS, rentalsCaUrl, kijijiUrl, type ExternalLink } from '@/lib/listings/externalSources'
+import { EXTERNAL_SOURCES, rentalsCaCity, rentalsCaUrl, kijijiUrl, sourceNames, type ExternalLink, type ExternalSource } from '@/lib/listings/externalSources'
+import { PAGE_BLOCKED, kijijiPage, readKijiji, readPlain, readRentalsCa } from './externalRentals'
 
 // Whether the live Realtor.ca source actually answered. 'unavailable' is a
 // provider failure (Jina 402 balance exhausted, 401/403 key, 429 quota, or
@@ -20,7 +23,8 @@ import { REALTOR_LIVE_READS, rentalsCaUrl, kijijiUrl, type ExternalLink } from '
 // balance ran out and every search silently fell back to the DB's 2 rows).
 // 'disabled' — Stayloop does not read the external source at all (2026-10-13);
 // the result carries `links` for the person to open instead.
-export type ExternalStatus = { status: 'ok' | 'unavailable' | 'no_key' | 'disabled'; reason?: string }
+// `tried` — the sites a read was attempted on this search; `ok` — the ones that answered with a page.
+export type ExternalStatus = { status: 'ok' | 'unavailable' | 'no_key' | 'disabled'; reason?: string; tried?: ExternalSource[]; ok?: ExternalSource[] }
 
 export type SearchCriteria = {
   area?: string | null
@@ -213,7 +217,9 @@ function buildMarket(c: SearchCriteria, rows: StatRow[]): MarketStats | undefine
 export async function searchListings(
   c: SearchCriteria,
   exclude: string[] = [],
-  opts: { anonymous?: boolean } = {},
+  // `sources`: the sites this caller's search may read (lib/listings/externalConfig.ts) — none = links only.
+  // `limited`: the caller is over the hourly limit for searches that read other sites.
+  opts: { anonymous?: boolean; sources?: readonly ExternalSource[]; photos?: boolean; limited?: boolean } = {},
 ): Promise<{ listings: ListingCard[]; market?: MarketStats; notice?: string; noticeEn?: string; external: ExternalStatus; summary?: string; checked?: number; overBudget?: number; links?: ExternalLink[] }> {
   // The commercial path reads the RAW area: normalizeArea keeps only the
   // first city of "Markham/ Richmond Hill /Vaughan", which silently turned a
@@ -221,6 +227,8 @@ export async function searchListings(
   // dropped by the city gate (review 2026-09-19).
   const rawArea = c.area
   c = { ...c, area: normalizeArea(c.area) }
+  const sources: readonly ExternalSource[] = opts.limited ? [] : opts.sources ?? []
+  const notRead: ExternalStatus = opts.limited ? { status: 'unavailable', reason: 'limit' } : { status: 'disabled' }
   // Street/building reference in the keywords ("55 Cooper St", "Sugar
   // Wharf") — used AFTER assembly to rank exact-street cards first, or to
   // attach the honest same-area notice when none match.
@@ -235,7 +243,8 @@ export async function searchListings(
     const ex0 = new Set(exclude.map((s) => s.toLowerCase()))
     const target0 = Math.min(Math.max(c.count ?? LISTINGS_PAGE, 1), LISTINGS_PAGE)
     const cc = { ...c, area: rawArea }
-    if (!REALTOR_LIVE_READS) return { listings: [], external: { status: 'disabled' }, links: buildExternalLinks(cc, ckind), checked: 0 }
+    // Commercial space is on Realtor.ca only: without that source there is nothing to read.
+    if (!sources.includes('realtor')) return { listings: [], external: notRead, links: buildExternalLinks(cc, ckind), checked: 0 }
     const res = await searchCommercial(cc, ckind, externalFromStatuses, { exclude, budget: opts.anonymous ? BUDGET_ANON : BUDGET_MEMBER }).catch((e: unknown) => ({
       cards: [] as ListingCard[],
       external: { status: 'unavailable', reason: String((e as Error)?.message || e).slice(0, 120) } as ExternalStatus,
@@ -245,8 +254,9 @@ export async function searchListings(
     // table under the cards), not browsed six at a time.
     const listings = res.cards.filter((l) => !ex0.has(l.address.toLowerCase())).slice(0, target0 + 2 * LISTINGS_PAGE)
     return {
-      listings,
-      external: res.external,
+      listings: opts.photos === false ? listings.map((l) => ({ ...l, image: undefined })) : listings,
+      external: { ...res.external, tried: ['realtor'], ok: res.external.status === 'ok' ? ['realtor'] : [] },
+      links: buildExternalLinks(cc, ckind),
       notice: listings.length
         ? '商业房源来自 Realtor.ca 实时抓取：$/sqft 报价是按年净租金，TMI 取挂牌自报值，年成本与月租均为估算；净高、装卸门、交付等规格引自房源文字，请以详情页与实地为准。'
         : undefined,
@@ -268,15 +278,11 @@ export async function searchListings(
   const fresh = (l: ListingCard) => !ex.has(l.address.toLowerCase())
   const fetchCount = Math.min(pool + exclude.length, 60)
 
-  // Realtor.ca runs UNCONDITIONALLY (in parallel with the Stayloop query):
-  // the market card is computed exclusively from Realtor.ca asking prices —
-  // the primary area's full visible sample, pre-budget — never from our own
-  // inventory and never from the LLM.
-  const extPromise = (REALTOR_LIVE_READS
-    ? jinaRealtor({ ...c, count: fetchCount })
-    : Promise.resolve({ cards: [] as ListingCard[], statRows: [] as StatRow[], external: { status: 'disabled' } as ExternalStatus })
-  ).catch(
-    (e: unknown) => ({ cards: [] as ListingCard[], statRows: [] as StatRow[], external: { status: 'unavailable', reason: String((e as Error)?.message || e).slice(0, 120) } as ExternalStatus }),
+  // The other sites are read in parallel with the Stayloop query — one list
+  // page per site (Realtor.ca: a few page variants of the area). What they
+  // return only tops up the cards; the market card is CMHC / StatCan alone.
+  const extPromise = readExternal({ ...c, count: fetchCount }, sources, notRead).catch(
+    (e: unknown) => ({ cards: [] as ListingCard[], statRows: [] as StatRow[], external: { status: 'unavailable', reason: String((e as Error)?.message || e).slice(0, 120), tried: [...sources] } as ExternalStatus }),
   )
   // Official benchmark (CMHC survey zone / condo sub-area + StatCan asking
   // series, fast DB read) — resolved to the user's area when the zone map
@@ -291,18 +297,18 @@ export async function searchListings(
   ).catch(() => null)
 
   // Stayloop's own listings come first (verified). If there aren't enough new
-  // ones to meet what the user asked for, top up with external Realtor.ca.
+  // ones to meet what the user asked for, top up with the other sites' cards.
   const stay = (await searchStayloop({ ...c, count: fetchCount })).filter(fresh)
   const extRes = await extPromise
   const external = extRes.external
-  let market = buildMarket(c, extRes.statRows)
+  // No asking-price sample from another site on the market card: the benchmark is CMHC + Statistics Canada only.
+  let market = buildMarket(c, [])
   // Distinct listings in the area sample that the budget cap removed — the
   // reply states the number instead of silently showing fewer cards (节点 1).
   const overBudget = c.max_price ? new Set(extRes.statRows.filter((r) => r.price > (c.max_price as number)).map((r) => r.address.toLowerCase())).size : 0
   const benchmark = await benchmarkPromise
   if (market && benchmark) market.benchmark = benchmark
-  // The Realtor.ca sample was too thin (<3 clean prices) but the official
-  // benchmark resolved — still show it: emit a minimal benchmark-only
+  // The official benchmark resolved — show it: emit a minimal benchmark-only
   // market object. sample=0 tells the chat card to hide the live-sample rows
   // (range / median / budget bar) and render only the benchmark section.
   if (!market && benchmark) {
@@ -317,7 +323,8 @@ export async function searchListings(
       benchmark,
     }
   }
-  const links = REALTOR_LIVE_READS ? undefined : buildExternalLinks(c, null)
+  // The links go out whether or not the sites were read: they are where the rest of each site's results are.
+  const links = buildExternalLinks(c, null)
   if (stay.length >= pool) {
     const f = filterByStreetToken(stay, streetRef, areaLabel())
     return { listings: f.listings.slice(0, pool), market, notice: f.notice, external, overBudget, links }
@@ -327,16 +334,102 @@ export async function searchListings(
   // match, return empty and let the reply say so honestly. Fabricated cards
   // (budget-derived prices on a fixed street pool) are exactly what the
   // guardrail exists to prevent.
-  const ext = extRes.cards.filter(fresh)
+  const ext = (opts.photos === false ? extRes.cards.map((l) => ({ ...l, image: undefined })) : extRes.cards).filter(fresh)
   const seen = new Set(stay.map((l) => l.address.toLowerCase()))
   const filled = [...stay, ...ext.filter((l) => !seen.has(l.address.toLowerCase()))]
   const f = filterByStreetToken(filled, streetRef, areaLabel())
-  return { listings: f.listings.slice(0, pool), market, notice: f.notice, external, overBudget, links }
+  const shown = f.listings.slice(0, pool)
+  // A site that was tried and did not answer is named, whether or not the others filled the page.
+  const missed = (external.tried ?? []).filter((s) => !(external.ok ?? []).includes(s))
+  const said = f.notice ? { notice: f.notice } : externalNotice(shown, missed)
+  return { listings: shown, market, ...said, external, overBudget, links }
 }
 
-// ---------- deep links instead of reads (2026-10-13) ----------
-// The person opens Realtor.ca / Rentals.ca / Kijiji with their criteria; we
-// never fetch those pages. Residential: the neighbourhood page when the area
+/** The line that goes out with cards from another site: where they came from, that nobody verified them, and what to do before paying anyone. */
+export function externalNotice(listings: readonly ListingCard[], missed: readonly ExternalSource[] = []): { notice?: string; noticeEn?: string } {
+  const from = EXTERNAL_SOURCES.filter((s) => listings.some((l) => l.source === s))
+  if (!from.length) return {}
+  const gap = missed.length ? { zh: `${sourceNames(missed, true)} 这次没读到，可以点下方链接直接去看。`, en: ` ${sourceNames(missed, false)} could not be read this time — open the link below instead.` } : { zh: '', en: '' }
+  return {
+    notice: `带「外部房源」标记的卡片来自 ${sourceNames(from, true)}，由系统按你的条件读取，未经 Stayloop 核验；点开是原网站。联系前请自己核实房源和发布人，看房、签约之前不要付定金。${gap.zh}`,
+    noticeEn: `Cards marked "External listing" come from ${sourceNames(from, false)}, read by the system for your criteria and not verified by Stayloop; each opens the source site. Check the home and whoever posted it yourself, and pay no deposit before a viewing and a signed lease.${gap.en}`,
+  }
+}
+
+// ---------- the other sites (2026-12-08) ----------
+/**
+ * Where a search points: the city, and for Toronto the neighbourhood. `hoodSlugs` are the
+ * names as the person or the model gave them, slugified ("church-yonge-corridor") — what
+ * Rentals.ca's own neighbourhood pages and a Kijiji keyword use. Realtor.ca splits some of
+ * them differently; its reader resolves its own aliases (resolveRealtorSlugs).
+ */
+export function searchPlace(c: SearchCriteria): { city: string; hoodSlugs: string[] } {
+  const rest = resolveRealtorBase(c.area, c.area_candidates).replace('https://www.realtor.ca/on/', '')
+  const city = rest.split('/')[0].replace(/-/g, ' ')
+  const names = [c.area, ...(c.area_candidates ?? [])].filter((n) => !!n && !/^(toronto|gta|greater toronto area)$/i.test(n.trim()))
+  const own = names.map((n) => slugifyArea(n as string)).filter((s): s is string => !!s)
+  return { city, hoodSlugs: city === 'toronto' ? Array.from(new Set([...own, ...resolveRealtorSlugs(names, 3)])).slice(0, 5) : [] }
+}
+
+/** Round-robin across the sites so one site's page does not fill the reply. */
+export function interleave<T>(lists: T[][]): T[] {
+  const out: T[] = []
+  for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) out.push(l[i])
+  return out
+}
+
+/**
+ * Read every source this search is allowed, in parallel. A source that fails,
+ * is blocked or has no page for this area contributes nothing and is named in
+ * the status; the search itself never fails because another site did.
+ */
+async function readExternal(
+  c: SearchCriteria,
+  sources: readonly ExternalSource[],
+  notRead: ExternalStatus,
+): Promise<{ cards: ListingCard[]; statRows: StatRow[]; external: ExternalStatus }> {
+  if (!sources.length) return { cards: [], statRows: [], external: notRead }
+  const key = process.env.JINA_API_KEY
+  if (!key) return { cards: [], statRows: [], external: { status: 'no_key', tried: [...sources] } }
+  const where = searchPlace(c)
+  const type = normalizeType(c)
+  type One = { source: ExternalSource; cards: ListingCard[]; rows: StatRow[]; ok: boolean; skipped: boolean; reason?: string }
+  const one = async (source: ExternalSource): Promise<One> => {
+    try {
+      if (source === 'realtor') {
+        const r = await jinaRealtor(c)
+        // parseRealtor stamps every row "Toronto"; the city is the one whose pages were read (none for a GTA-wide search).
+        const city = /^(greater toronto area|gta)$/.test(where.city) ? undefined : where.city.replace(/\b[a-z]/g, (ch) => ch.toUpperCase())
+        return { source, cards: r.cards.map((l) => ({ ...l, city })), rows: r.statRows, ok: r.external.status === 'ok', skipped: false, reason: r.external.reason }
+      }
+      const r = source === 'rentals' ? await readRentalsCa(key, c, where, type) : await readKijiji(key, c, where, type)
+      // -1: the site has no page we know for this city — not a failure, just not asked.
+      return { source, cards: r.cards, rows: [], ok: r.status === 200, skipped: r.status === -1, reason: r.status === PAGE_BLOCKED ? `${source} bot check` : `${source} ${r.status}` }
+    } catch (e) {
+      return { source, cards: [], rows: [], ok: false, skipped: false, reason: String((e as Error)?.message || e).slice(0, 80) }
+    }
+  }
+  const res = await Promise.all(sources.map(one))
+  const tried = res.filter((r) => !r.skipped).map((r) => r.source)
+  const ok = res.filter((r) => r.ok).map((r) => r.source)
+  const seen = new Set<string>()
+  const cards = interleave(res.map((r) => r.cards)).filter((l) => {
+    const k = l.address.toLowerCase()
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+  const blocked = res.filter((r) => !r.ok && !r.skipped)
+  for (const b of blocked) if (b.source !== 'realtor' && /bot check/.test(b.reason || '')) captureException(new Error(`external listings: ${b.reason}`), { route: 'listingSearch', level: 'warning' })
+  const external: ExternalStatus = ok.length
+    ? { status: 'ok', tried, ok }
+    : { status: 'unavailable', reason: blocked.map((b) => b.reason).filter(Boolean).join(' · ').slice(0, 160) || 'no page for this area', tried, ok }
+  return { cards, statRows: res.flatMap((r) => r.rows), external }
+}
+
+// ---------- deep links (2026-10-13) ----------
+// The person opens Realtor.ca / Rentals.ca / Kijiji with their criteria. They go
+// out with every search — in place of the cards when the sites are not read. Residential: the neighbourhood page when the area
 // is a known Toronto neighbourhood slug, else the city page. Commercial: the
 // commercial-space page for each city named (≤4).
 export function buildExternalLinks(c: SearchCriteria, kind: CommercialKind | null): ExternalLink[] {
@@ -358,8 +451,9 @@ export function buildExternalLinks(c: SearchCriteria, kind: CommercialKind | nul
   const path = house ? 'houses-for-rent' : beds ? `${beds}-bedroom-apartments-for-rent` : 'rentals'
   links.push({ site: 'realtor', label: 'Realtor.ca', url: `${base}/${path}` })
   const city = base.replace('https://www.realtor.ca/on/', '').split('/')[0].replace(/-/g, ' ')
-  links.push({ site: 'rentals', label: 'Rentals.ca', url: rentalsCaUrl(city) })
-  links.push({ site: 'kijiji', label: 'Kijiji', url: kijijiUrl(city) })
+  // Only a page that is about the searched city: an Ottawa search does not get the GTA's Kijiji (2026-12-08).
+  if (rentalsCaCity(city)) links.push({ site: 'rentals', label: 'Rentals.ca', url: rentalsCaUrl(city) })
+  if (kijijiPage({}, { city, hoodSlugs: [] })) links.push({ site: 'kijiji', label: 'Kijiji', url: kijijiUrl(city) })
   return links
 }
 
@@ -521,30 +615,24 @@ export { classifyRealtorPage }
 /** Pseudo-status for "Realtor.ca's bot check answered instead of the page" (kept out of the HTTP range). */
 export const REALTOR_BLOCKED = 599
 
-// `status` is the Jina HTTP status (0 = network/timeout; 404 = no such area
+// `status` is the reader's HTTP status (0 = network/timeout; 404 = no such area
 // page; REALTOR_BLOCKED = bot check) so the caller can tell a provider outage
-// from an empty page. A bot-check answer is retried once through Jina's proxy
-// pool (`X-Proxy: auto`), which got past it in every probe (2026-09-25).
+// from an empty page. A bot-check answer is FINAL: until 2026-10-13 it was
+// retried through the reader's proxy pool to get past the check — that retry
+// is gone and must not come back (./externalRentals.ts, rule 1). Blocked means
+// this source is unavailable for this search and the reply links to the site.
 export async function readRealtorPage(
   key: string,
   pageUrl: string,
   c: SearchCriteria,
-  proxy = false,
 ): Promise<{ cards: ListingCard[]; rows: StatRow[]; status: number }> {
-  try {
-    const rres = await fetch(`https://r.jina.ai/${encodeURI(pageUrl)}`, {
-      headers: { Authorization: `Bearer ${key}`, ...(proxy ? { 'X-Proxy': 'auto' } : {}) },
-      signal: AbortSignal.timeout(proxy ? 30000 : 22000),
-    })
-    if (!rres.ok) return { cards: [], rows: [], status: rres.status }
-    const text = await rres.text()
-    const kind = classifyRealtorPage(text)
-    if (kind === 'blocked') return proxy ? { cards: [], rows: [], status: REALTOR_BLOCKED } : readRealtorPage(key, pageUrl, c, true)
-    if (kind === 'nopage') return { cards: [], rows: [], status: 404 }
-    return { ...parseRealtor(text, c), status: 200 }
-  } catch {
-    return { cards: [], rows: [], status: 0 }
-  }
+  // Only ever a genuine realtor.ca list page — never a host that slipped in from a search result.
+  if (!/^https:\/\/(www\.)?realtor\.ca\/on\//i.test(pageUrl)) return { cards: [], rows: [], status: 0 }
+  const r = await readPlain(key, pageUrl, { timeoutMs: 22000, blocked: (text) => classifyRealtorPage(text) === 'blocked' })
+  if (r.status === PAGE_BLOCKED) return { cards: [], rows: [], status: REALTOR_BLOCKED }
+  if (r.status !== 200) return { cards: [], rows: [], status: r.status }
+  if (classifyRealtorPage(r.text) === 'nopage') return { cards: [], rows: [], status: 404 }
+  return { ...parseRealtor(r.text, c), status: 200 }
 }
 
 // Provider-level failure codes: key rejected, prepaid balance exhausted,
@@ -573,11 +661,14 @@ export function externalFromStatuses(statuses: number[]): ExternalStatus {
 // bed-filtered SEO page, apartments, condos, and the generic rentals page.
 // Measured on North York 2-bed: 7 → 22 unique units. All fetched in
 // parallel, so wall-clock stays ≈ one page read.
+// 2026-12-08: at most REALTOR_PAGES variants per area — the cards only top up
+// the reply now (no market sample to fill), and fewer visits is the point.
+const REALTOR_PAGES = 2
 function statPageUrls(areaBase: string, beds: number | null | undefined, house: boolean): string[] {
   if (house) return [`${areaBase}/houses-for-rent`, `${areaBase}/rentals`]
   const urls = [`${areaBase}/apartments-for-rent`, `${areaBase}/condos-for-rent`, `${areaBase}/rentals`]
   if (beds && beds >= 1 && beds <= 4) urls.unshift(`${areaBase}/${beds}-bedroom-apartments-for-rent`)
-  return urls
+  return urls.slice(0, REALTOR_PAGES)
 }
 
 async function jinaRealtor(c: SearchCriteria): Promise<{ cards: ListingCard[]; statRows: StatRow[]; external: ExternalStatus }> {
@@ -624,7 +715,7 @@ async function jinaRealtor(c: SearchCriteria): Promise<{ cards: ListingCard[]; s
     for (const r of primaryReads) merge(r, true)
     // Adjacent candidate pages top up CARDS only (consecutive searches
     // exclude already-shown addresses and drain thin pages fast).
-    for (const slug of slugs.slice(1)) {
+    for (const slug of slugs.slice(1, 2)) {
       if (cards.length >= (c.count ?? LISTINGS_PAGE)) break
       merge(await readRealtorPage(key, `https://www.realtor.ca/on/toronto/${slug}/${typePath}`, crit), false)
     }
@@ -710,7 +801,7 @@ async function jinaRealtor(c: SearchCriteria): Promise<{ cards: ListingCard[]; s
     .filter((b) => b !== baseM?.[1] && !readSlugs.has(b.split('/').pop() || ''))
     .slice(0, 1)
   const urls = baseM
-    ? Array.from(new Set([pageUrl, ...statPageUrls(baseM[1], crit.min_beds, house), ...runnerUp.flatMap((b) => statPageUrls(b, crit.min_beds, house))]))
+    ? Array.from(new Set([pageUrl, ...statPageUrls(baseM[1], crit.min_beds, house), ...runnerUp.flatMap((b) => statPageUrls(b, crit.min_beds, house))])).slice(0, REALTOR_PAGES + 1)
     : [pageUrl]
   const reads = await Promise.all(urls.map((u) => readRealtorPage(key, u, crit)))
   for (const r of reads) merge(r, true)

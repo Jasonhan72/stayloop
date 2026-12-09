@@ -1,5 +1,9 @@
 // 2026-10-13: PropTx refused the IDX/VOW request and MLS rules forbid third-party /
-// AI use, so Stayloop stopped READING Realtor.ca. It links instead.
+// AI use, so Stayloop stopped READING Realtor.ca. It linked instead.
+// 2026-12-08: the owner brought the conversation's search of other sites back, behind
+// app_config.external_listings (tests/externalListings20261208.spec.ts). What this file
+// still pins: importing / refreshing Realtor.ca rows stays off, a pasted MLS page is not
+// opened, the links still go out, and with the switch off nothing is read.
 // See design/proptx-refusal-and-listings-strategy-2026-10.md.
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
@@ -9,7 +13,7 @@ import { buildExternalLinks } from '@/lib/agent/listingSearch'
 const read = (p: string) => readFileSync(p, 'utf8')
 
 describe('policy constant and host check', () => {
-  it('live reads are off and the constant is not an env flag', () => {
+  it('importing and refreshing Realtor.ca rows is off and the constant is not an env flag', () => {
     expect(REALTOR_LIVE_READS).toBe(false)
     expect(read('lib/listings/externalSources.ts')).not.toMatch(/process\.env/)
   })
@@ -46,11 +50,15 @@ describe('buildExternalLinks — deep links with the criteria', () => {
   })
 })
 
-describe('no code path reads Realtor.ca any more', () => {
-  it('searchListings gates both the commercial path and the residential fallback on REALTOR_LIVE_READS', () => {
+describe('with the switch off nothing is read; imports stay off whatever the switch says', () => {
+  it('searchListings reads only the sources it was handed: none → links, and commercial space needs the Realtor.ca source', () => {
     const s = read('lib/agent/listingSearch.ts')
-    expect(s).toContain("if (!REALTOR_LIVE_READS) return { listings: [], external: { status: 'disabled' }, links: buildExternalLinks(cc, ckind), checked: 0 }")
-    expect(s).toContain('REALTOR_LIVE_READS\n    ? jinaRealtor(')
+    expect(s).not.toContain('REALTOR_LIVE_READS')
+    expect(s).toContain("const sources: readonly ExternalSource[] = opts.limited ? [] : opts.sources ?? []")
+    expect(s).toContain("if (!sources.includes('realtor')) return { listings: [], external: notRead, links: buildExternalLinks(cc, ckind), checked: 0 }")
+    expect(s).toContain('if (!sources.length) return { cards: [], statRows: [], external: notRead }')
+    // the links go out with every search
+    expect(s).toContain('const links = buildExternalLinks(c, null)')
   })
   it('the turn route refuses to read MLS hosts and passes the links to the client', () => {
     const t = read('app/api/agent/turn/route.ts')

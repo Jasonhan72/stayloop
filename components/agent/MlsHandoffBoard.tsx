@@ -34,8 +34,8 @@ export default function MlsHandoffBoard({ zh }: { zh: boolean }) {
     <div data-testid="mls-handoff-board"><SectionCard className="mb-4" title={zh ? 'MLS® 挂牌交接' : 'MLS® listing hand-offs'}>
       <p className="mb-3 text-[12.5px] leading-relaxed text-body-2">
         {zh
-          ? '房东请你把房源挂到 MLS®。你在自己经纪公司的系统里挂牌后，把 MLS® 挂牌号和公开链接填回来即可；Stayloop 不读取 MLS® 数据，服务与报酬由你和房东约定。'
-          : 'Landlords asking you to list their unit on MLS®. List it through your own brokerage, then record the MLS® number and public link here; Stayloop reads no MLS® data and you agree the service and fee with the landlord.'}
+          ? '房东请你把房源挂到 MLS®。你在自己经纪公司的系统里挂牌后，把 MLS® 挂牌号和公开链接填回来即可；Stayloop 不接入 MLS® 系统，服务与报酬由你和房东约定。'
+          : 'Landlords asking you to list their unit on MLS®. List it through your own brokerage, then record the MLS® number and public link here; Stayloop has no connection to the MLS® system and you agree the service and fee with the landlord.'}
       </p>
       <div className="space-y-3">
         {open.map((i) => <Row key={i.id} zh={zh} item={i} onChanged={load} />)}

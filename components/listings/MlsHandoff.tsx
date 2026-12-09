@@ -109,8 +109,8 @@ export default function MlsHandoff({ zh, listing, item, onChanged, excludeAuthId
             eyebrow: zh ? '挂到 MLS®' : 'List on MLS®',
             title: zh ? '选一位 Stayloop 认证的经纪' : 'Pick a Stayloop-verified agent',
             intro: zh
-              ? `经纪会在自己经纪公司的系统里把「${address}」挂到 MLS®，再把 MLS® 挂牌号和公开链接填回来；服务与报酬由你们双方约定。Stayloop 不派单、不参与交易、不收费，也不读取任何 MLS® 数据。`
-              : `The agent lists “${address}” on MLS® through their own brokerage and records the MLS® number and public link here; you agree the service and fee between you. Stayloop does not dispatch, takes no part in the trade, charges nothing and reads no MLS® data.`,
+              ? `经纪会在自己经纪公司的系统里把「${address}」挂到 MLS®，再把 MLS® 挂牌号和公开链接填回来；服务与报酬由你们双方约定。Stayloop 不派单、不参与交易、不收费，也不接入 MLS® 系统。`
+              : `The agent lists “${address}” on MLS® through their own brokerage and records the MLS® number and public link here; you agree the service and fee between you. Stayloop does not dispatch, takes no part in the trade, charges nothing and has no connection to the MLS® system.`,
             label: zh ? '请这位经纪挂牌' : 'Ask this agent',
             busyId,
             onPick: ask,

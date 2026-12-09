@@ -1,5 +1,6 @@
 'use client'
 
+import { EXTERNAL_SOURCE_LABEL, isExternalSource } from '@/lib/listings/externalSources'
 import { isTestListing } from '@/lib/listingVisibility'
 import { listedByName, parseListedBy } from '@/lib/listings/listedBy'
 import Link from 'next/link'
@@ -992,7 +993,7 @@ function FavSnapshotCard({ f, zh, onToggleFav }: {
           position: 'relative',
         }}
       >
-        {f.source === 'realtor' && (
+        {isExternalSource(f.source) && (
           <span
             style={{
               position: 'absolute', top: 10, left: 10, background: '#B45309', color: '#fff',
@@ -1000,7 +1001,7 @@ function FavSnapshotCard({ f, zh, onToggleFav }: {
               fontSize: 10, fontWeight: 700, letterSpacing: '0.06em',
             }}
           >
-            REALTOR.CA
+            {EXTERNAL_SOURCE_LABEL[f.source].toUpperCase()}
           </span>
         )}
         <FavHeart

@@ -45,16 +45,16 @@ async function authorized(req: Request): Promise<boolean> {
   return !!isAdmin
 }
 
-async function readDetail(key: string, url: string, mls: string | null, proxy = false): Promise<RealtorReading> {
+// This cron is off (REALTOR_LIVE_READS). The retry it used to make through the reader's proxy pool when
+// Realtor.ca answered with a bot check was removed on 2026-12-08: a bot check is a final answer here too.
+async function readDetail(key: string, url: string, mls: string | null): Promise<RealtorReading> {
   try {
     const res = await fetch(`https://r.jina.ai/${encodeURI(url)}`, {
-      headers: { Authorization: `Bearer ${key}`, ...(proxy ? { 'X-Proxy': 'auto' } : {}) },
-      signal: AbortSignal.timeout(proxy ? 30000 : 22000),
+      headers: { Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(22000),
     })
     if (!res.ok) return { kind: 'error', status: res.status }
-    const reading = classifyRealtorDetail(await res.text(), mls)
-    if (reading.kind === 'blocked' && !proxy) return readDetail(key, url, mls, true)
-    return reading
+    return classifyRealtorDetail(await res.text(), mls)
   } catch {
     return { kind: 'error', status: 0 }
   }
