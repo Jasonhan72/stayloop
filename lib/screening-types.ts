@@ -202,6 +202,19 @@ export interface CrossDocVerification {
     /** Chinese versions (2026-09-24, SL-L-06) — absent on older reports. */
     observed_pattern_zh?: string
     detail_zh?: string
+    /** Figures the model copies off the documents (2026-12-10,
+     *  lib/screening/incomeTrail.ts) — absent on older reports. */
+    pay_frequency?: 'weekly' | 'biweekly' | 'semimonthly' | 'monthly' | null
+    /** One recurring payroll deposit, as on the statement. */
+    deposit_amount?: number | null
+    /** Gross for one pay period, as on the stub. */
+    stub_gross?: number | null
+    stub_net_matches?: boolean | null
+    /** The two above as monthly equivalents — computed by the backend, which compares them. */
+    deposits_monthly?: number | null
+    stub_gross_monthly?: number | null
+    /** What the amounts were compared on; 'none' = the model's verdict stood. */
+    amount_basis?: 'stub' | 'take_home' | 'none'
   } | null
   related_party?: {
     suspected: boolean

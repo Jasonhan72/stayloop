@@ -6,6 +6,11 @@
 //   node scripts/models/score-compare.mjs <candidate-model-id> <screening-id> [<screening-id>…]
 //   RUNS=3            runs per model per screening (default 3)
 //   OUT=/abs/x.json   also write every run in full (synthetic test data only)
+//   BASE=http://localhost:3000   score with the code in this checkout instead of the live site (start the dev
+//                     server first). For trying a change to the scoring rules before it ships: run it once
+//                     against the live site and once against localhost, same model, and read the two side
+//                     by side. It still reads and writes the production database, and every run is still a
+//                     real model call.
 //
 // Make the screenings first — a strong file and a weak one:
 //   PLAYWRIGHT=… node scripts/e2e/screening-chat-flow.mjs landlord --run
@@ -28,7 +33,8 @@ const [, , candidate, ...ids] = process.argv
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 if (!candidate || !ids.length || !ids.every((x) => UUID.test(x))) { console.error('usage: node scripts/models/score-compare.mjs <candidate-model-id> <screening-id> [<screening-id>…]'); process.exit(2) }
 const RUNS = Math.max(1, Math.min(5, Number(process.env.RUNS) || 3))
-const LIVE = 'https://www.stayloop.ai'
+const LIVE = process.env.BASE || 'https://www.stayloop.ai'
+if (!/^(https:\/\/www\.stayloop\.ai|http:\/\/localhost:\d+)$/.test(LIVE)) { console.error('BASE must be http://localhost:<port> (or left out for the live site).'); process.exit(2) }
 const EMAIL = 'landlord-test@stayloop.ai'
 const SLOT = 'screening'
 const env = Object.fromEntries(readFileSync('.env.local', 'utf8').split('\n').filter((l) => /^[A-Z_]+=/.test(l)).map((l) => { const i = l.indexOf('='); return [l.slice(0, i), l.slice(i + 1).replace(/^"|"$/g, '')] }))
@@ -131,6 +137,9 @@ async function scoreOnce(id, asked) {
     // models differ in the reading: is the income backed by the bank statement, which contradictions.
     income_trail: typeof trail.verdict === 'string' ? trail.verdict : null,
     income_trail_why: typeof trail.detail === 'string' ? trail.detail.slice(0, 300) : null,
+    // What the backend compared the amounts on, and the figures the model reported (lib/screening/incomeTrail.ts).
+    income_trail_basis: typeof trail.amount_basis === 'string' ? trail.amount_basis : null,
+    income_trail_figures: [trail.claimed_monthly, trail.deposits_monthly, trail.stub_gross_monthly].map((n) => (num(n) == null ? '–' : Math.round(n))).join(' / ') + ` / ${trail.stub_net_matches ?? '–'}`,
     rules: (Array.isArray(rec(v3.rubric).hits) ? rec(v3.rubric).hits : []).map((h) => `${h.code}${typeof h.delta === 'number' ? ` ${h.delta > 0 ? '+' : ''}${h.delta}` : ''}`),
     gate_cap: num(v3.gate_cap),
     anomalies: anomalies.map((a) => `[${a.severity || '?'}] ${String(a.claim_en || '').slice(0, 220)}`),
@@ -150,7 +159,7 @@ async function scoreOnce(id, asked) {
 // ── Run ──────────────────────────────────────────────────────────────────────
 const runs = []
 let problems = []
-console.log(`${EMAIL} · ${ids.length} screening(s) × ${RUNS} run(s) × 2 models · current default ${current} · candidate ${candidate}`)
+console.log(`${EMAIL} · ${ids.length} screening(s) × ${RUNS} run(s) × 2 models · current default ${current} · candidate ${candidate} · scored by ${LIVE}`)
 try {
   await rest(`landlords?id=eq.${lord.id}`, { method: 'PATCH', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ pro_trial_until: new Date(Date.now() + 2 * 3600_000).toISOString() }) })
   for (const model of [current, candidate]) {
@@ -184,7 +193,7 @@ for (const id of ids) {
     for (const k of DIMS) console.log(`  ${k.padEnd(15)} ${ok.map((r) => r.dims[k] ?? '–').join(', ')}   mean ${mean(ok.map((r) => r.dims[k]).filter((x) => x != null))}`)
     console.log(`  income    ${ok.map((r) => r.income ?? '–').join(', ')}`)
     console.log(`  bank trail ${count(ok.map((r) => r.income_trail || 'none'))}`)
-    for (const r of ok) if (r.income_trail_why) console.log(`     · ${r.income_trail}: ${r.income_trail_why}`)
+    for (const r of ok) if (r.income_trail_why) console.log(`     · ${r.income_trail} (amounts settled on: ${r.income_trail_basis || 'not reported'}; claimed / deposits / stub gross, monthly / deposits match the stub: ${r.income_trail_figures}): ${r.income_trail_why}`)
     console.log(`  gates     ${count(ok.flatMap((r) => r.gates))}`)
     console.log(`  red flags ${count(ok.flatMap((r) => r.red_flags))}`)
     console.log(`  anomalies ${ok.map((r) => r.anomalies.length).join(', ')} a run`)

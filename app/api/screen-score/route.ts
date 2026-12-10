@@ -18,6 +18,7 @@ import { selectCoApplicantNames, applicantDocNames } from '@/lib/screening/coApp
 import { matchPortalParty, isRespondentSide, planPortalQueries, portalMatchKey, corroborateByCoParties, strongRespondentRecords, portalCourtDefendantHits } from '@/lib/screening/portalMatch'
 import { nameCovers, sameName } from '@/lib/screening/coApplicants'
 import { countMaterialBlanks } from '@/lib/screening/rubric'
+import { INCOME_TRAIL_RULE, payFrequency, settleIncomeTrail, trailFiguresFrom, trailVerdict } from '@/lib/screening/incomeTrail'
 import { scanBureauDelinquencies } from '@/lib/screening/bureauTextScan'
 import { checkResidenceTimeline, footprintFromFacts } from '@/lib/screening/residenceTimeline'
 import { pickLandlordRow } from '@/lib/billing/subscriptionState'
@@ -1306,7 +1307,7 @@ If detected: trigger "self_issued_employment_letter" red flag, set ability_to_pa
 
 CROSS-DOCUMENT EVIDENCE VERIFICATION — MANDATORY (fill "cross_doc_verification" in the output JSON):
 1. BANK ACCOUNT OWNERSHIP — for EVERY bank statement, emit {holder_name, entity_type: personal|business, is_applicant, statement_period}. is_applicant=true ONLY when the account holder name matches the applicant's name. A BUSINESS account, or ANY account whose holder ≠ applicant, MUST NOT be treated as evidence of the applicant's personal income — and details_en/details_zh.ability_to_pay MUST name it explicitly (e.g. "submitted statement is a business account of NLMA AUTO INC., not the applicant's personal account" / "提交的流水为 NLMA AUTO INC. 企业账户，非申请人个人账户").
-2. INCOME CORROBORATION — in PERSONAL accounts only, look for RECURRING payroll deposits within ±25% of the claimed monthly income. Emit {claimed_monthly, personal_payroll_seen, observed_pattern, verdict: corroborated|partial|uncorroborated, detail}. If no personal payroll trail exists, verdict=uncorroborated and detail states plainly what WAS observed (e.g. "only a business account receiving ~$18,194/mo from the employer, then transferring $2,000/mo to the applicant"). When verdict=uncorroborated: ability_to_pay MUST NOT exceed 60 and income_stability sub_coverage MUST be "action_pending" (backend enforces both).
+2. ${INCOME_TRAIL_RULE}
    OUTSOURCED PAYROLL: deposits whose payer is a payroll processing provider (OneSource Virtual / OSV for Workday, ADP, Ceridian/Dayforce, Payworks, Wagepoint, Rise, Humi, Nethris, Paychex, Payment Evolution, Deluxe) ARE the employer's payroll — mid/large employers outsource it, and the payer line then carries the processor's name, not the employer's. When the forensics block reports payroll_processor_recognized, a payer ≠ employer name is NOT a mismatch and must not lower verdict, ability_to_pay or verification. An employer name appearing as a counterparty (expense reimbursements) corroborates employment. A single larger payroll deposit that forensics reconciles as bonus_deposit_reconciled is the bonus payout, not a spike.
    NAME ORDER: PR cards, T4 slips, passports and many IDs print SURNAME(S) first ("REGUEIRO RODRIGUEZ CARLOS" = Carlos Regueiro Rodriguez); Hispanic and Portuguese names carry two surnames. Same tokens in a different order are the SAME name — never a discrepancy.
 3. RELATED-PARTY SIGNALS — compare (a) employment-letter signatory name/surname vs applicant name, (b) applicant email alias vs signatory/company name, (c) supervisor name on the application vs signatory, (d) employer address vs bank-statement entity address, (e) applicant listed as owner/director, (f) the credit report's Employment section vs the claimed employer — if the bureau lists the claimed employer as PREVIOUS (or lists a different current employer), that is an independent signal the employment claim is stale or false; name it explicitly in details. Emit {suspected, signals[]}. 2 or more signals → suspected=true, AND details_en/details_zh.verification MUST name the specific people and signals (e.g. "letter signed by Sia Allas (Director/Owner); applicant email alias 'allas' shares the surname; supervisor is Siavash Allas") and state that the income claim comes from a non-arm's-length party and requires independent proof (CRA NOA / T4 or personal-account payroll deposits).
@@ -1352,7 +1353,7 @@ EMIT ONLY this JSON — no markdown, no fences, no preamble.
  "bank_min_balance":<number or null>,
  "identity_match_score":<0-100 or null>,
  "credit_report":{"present":<true ONLY if a GENUINE consumer credit report (Equifax/TransUnion/SingleKey/FrontLobby/Borrowell) was uploaded; else false>,"subject_name":"<the person's name printed on the report header — with several applicants transcribe the PRIMARY applicant's report and say whose it is>","source_file":"<file name of the report transcribed>","bureau":"Equifax|TransUnion|Dual|other|null","credit_score":<300-900 integer or null>,"score_band":"Poor|Fair|Good|Very Good|Excellent|null","report_date":"YYYY-MM-DD or as shown or null","employment":{"current":"employer name as printed in the report's Employment section or null","previous":"or null"},"tradelines":[{"creditor":"","type":"Revolving|Installment|Open|Mortgage|Lease|other","date_opened":"","responsibility":"Individual|Joint|Authorized|null (the account responsibility/association column as printed)","balance":<number or null>,"credit_limit":<the ASSIGNED limit as printed, or null — distinct from high_credit>,"high_credit":<highest balance carried, or null>,"past_due":<number or null>,"payment_status":"","late_30_60_90":"0/0/0"}],"collections":[{"creditor":"","date_assigned":"","original_amount":<number or null>,"balance":<number or null>}],"bankruptcies":[{"date_filed":"","type":"","amount":<number or null>,"disposition":""}],"inquiries":[{"date":"","creditor":"","hard":<true if the report marks it as a hard inquiry (Equifax column \"May affect scores\" = Yes; TransUnion \"hard\"), false if marked soft/No, null if the report does not say>,"kind":"credit|account_review|non_credit|null — TransUnion lists Credit Related, Account Review and Non-Credit Related inquiries in separate tables: transcribe ALL of them (a collection agency under Non-Credit Related is the only place a debt in collection may show)"}],"total_debt":<number or null>,"monthly_debt_payments":<number or null>,"analysis_en":"REQUIRED when present=true, else null. 3-5 sentences, <=90 words, citing SPECIFIC accounts by creditor name: worst payment statuses, past-due amounts, utilisation on named cards, collections/bankruptcy context, inquiry velocity, and the trajectory (improving/stable/deteriorating from the late-payment history). Plain factual reading, no advice.","analysis_zh":"present=true 时必填，否则 null。3-5 句、<=160 字，点名具体账户：最差状态、逾期金额、哪张卡利用率多少、催收/破产背景、查询频率、趋势（好转/稳定/恶化）。只陈述事实，不给建议。"},
- "cross_doc_verification":{"bank_accounts":[{"holder_name":"","entity_type":"personal|business","is_applicant":<bool — true ONLY if holder name matches applicant>,"statement_period":"as shown or null"}],"income_corroboration":{"claimed_monthly":<number or null>,"personal_payroll_seen":<bool>,"observed_pattern":"≤25 words — what deposits ACTUALLY recur","observed_pattern_zh":"同上中文 ≤50 字","verdict":"corroborated|partial|uncorroborated","detail":"≤35 words, plain truth","detail_zh":"同上中文 ≤70 字"},"related_party":{"suspected":<bool>,"signals":["one signal per entry, name the people"],"signals_zh":["same signals in Chinese, SAME ORDER, one per entry"]},"employment_letter_signatory":{"name":"the person who SIGNED the employment/offer letter, exactly as signed, or null","title":"their printed title beside the signature (e.g. Director/Owner, HR Manager) or null"},"application_summary":{"applying_rent":<number or null>,"prev_residences":[{"address":"","period":"","landlord_name":"","landlord_phone":""}],"vacating_reason":"as stated or null","vehicles":["..."],"blank_sections":["form sections left empty"]},"suspicious_transfers":["amount + counterparty + which application name it matches"],"suspicious_transfers_zh":["same items in Chinese, SAME ORDER"],"verification_checklist":["3-6 executable steps, include phone numbers found in docs"],"verification_checklist_zh":["same steps in Chinese, SAME ORDER and count"]},
+ "cross_doc_verification":{"bank_accounts":[{"holder_name":"","entity_type":"personal|business","is_applicant":<bool — true ONLY if holder name matches applicant>,"statement_period":"as shown or null"}],"income_corroboration":{"claimed_monthly":<number or null>,"pay_frequency":"weekly|biweekly|semimonthly|monthly or null","deposit_amount":<number or null>,"stub_gross":<number or null>,"stub_net_matches":<true|false|null>,"personal_payroll_seen":<bool>,"observed_pattern":"≤25 words — what deposits ACTUALLY recur","observed_pattern_zh":"同上中文 ≤50 字","verdict":"corroborated|partial|uncorroborated","detail":"≤35 words, plain truth","detail_zh":"同上中文 ≤70 字"},"related_party":{"suspected":<bool>,"signals":["one signal per entry, name the people"],"signals_zh":["same signals in Chinese, SAME ORDER, one per entry"]},"employment_letter_signatory":{"name":"the person who SIGNED the employment/offer letter, exactly as signed, or null","title":"their printed title beside the signature (e.g. Director/Owner, HR Manager) or null"},"application_summary":{"applying_rent":<number or null>,"prev_residences":[{"address":"","period":"","landlord_name":"","landlord_phone":""}],"vacating_reason":"as stated or null","vehicles":["..."],"blank_sections":["form sections left empty"]},"suspicious_transfers":["amount + counterparty + which application name it matches"],"suspicious_transfers_zh":["same items in Chinese, SAME ORDER"],"verification_checklist":["3-6 executable steps, include phone numbers found in docs"],"verification_checklist_zh":["same steps in Chinese, SAME ORDER and count"]},
  "scores":{"ability_to_pay":<0-100>,"credit_health":<0-100>,"rental_history":<0-100>,"verification":<0-100>,"communication":<0-100>},
  "sub_coverage":{"only_non_measured_keys":"action_pending|missing"},
  "details_en":{"ability_to_pay":"","credit_health":"","rental_history":"","verification":"","communication":""},
@@ -1976,6 +1977,13 @@ If the uploaded evidence does not support the dimension, score it per the rubric
       const incomeCorroboration = (ic && typeof ic === 'object' && icVerdict)
         ? {
             claimed_monthly: num(ic.claimed_monthly),
+            // Figures copied off the documents; the backend brings them to a
+            // month and compares them (2026-12-10) — see the settlement right
+            // after this block.
+            pay_frequency: payFrequency(ic.pay_frequency),
+            deposit_amount: num(ic.deposit_amount),
+            stub_gross: num(ic.stub_gross),
+            stub_net_matches: typeof ic.stub_net_matches === 'boolean' ? ic.stub_net_matches : null,
             personal_payroll_seen: ic.personal_payroll_seen === true,
             observed_pattern: str(ic.observed_pattern),
             verdict: icVerdict,
@@ -2046,6 +2054,37 @@ If the uploaded evidence does not support the dimension, score it per the rubric
       }
     })()
 
+    // Whether the AMOUNTS support the claim is settled here, not by the model
+    // (2026-12-10, lib/screening/incomeTrail.ts): it copies the figures, the
+    // arithmetic is done here, and they are compared like with like — the stub's gross against the claim
+    // when the deposits match a stub's net pay, otherwise the deposits against
+    // the take-home to expect on the claimed gross. The model's verdict speaks
+    // to the trail; the lower of the two stands. A corroborated trail with a
+    // claim and no figure to hold against it is partial.
+    if (crossDocVerification?.income_corroboration) {
+      const ic = crossDocVerification.income_corroboration
+      const figures = trailFiguresFrom({
+        verdict: ic.verdict,
+        claimedMonthly: ic.claimed_monthly ?? (monthlyIncome || null),
+        payFrequency: ic.pay_frequency ?? null,
+        depositAmount: ic.deposit_amount ?? null,
+        stubGross: ic.stub_gross ?? null,
+        stubNetMatches: ic.stub_net_matches ?? null,
+      })
+      const settled = settleIncomeTrail(figures)
+      ic.deposits_monthly = figures.depositsMonthly
+      ic.stub_gross_monthly = figures.stubGrossMonthly
+      ic.amount_basis = settled.basis
+      // An annual figure reported as the monthly claim (twelve times the
+      // stub): the report shows the monthly one.
+      if (settled.claimWasAnnual && settled.claimedMonthly) ic.claimed_monthly = Math.round(settled.claimedMonthly * 100) / 100
+      if (settled.verdict !== ic.verdict) {
+        ic.verdict = settled.verdict
+        ic.detail = `${ic.detail || ''} ${settled.note_en}`.trim().slice(0, 400)
+        ic.detail_zh = `${ic.detail_zh || ''}${settled.note_zh}`.trim().slice(0, 400)
+      }
+    }
+
     // Deterministic backstop for the rule the prompt states but the model is
     // free to ignore: a business account is not a personal payroll trail. If
     // every account we saw belongs to a business (or to someone other than the
@@ -2098,9 +2137,13 @@ If the uploaded evidence does not support the dimension, score it per the rubric
         const est = bankFacts.payroll_monthly_estimate
         bankVerifiedMonthly = est
         const claimed = monthlyIncome || null
-        const ratio = claimed ? est / claimed : null
-        const verdict: 'corroborated' | 'partial' | 'uncorroborated' =
-          ratio === null ? 'corroborated' : ratio >= 0.75 ? 'corroborated' : ratio >= 0.5 ? 'partial' : 'uncorroborated'
+        // Deposits are take-home, the self-reported figure is gross: compared
+        // against the take-home to expect on it (lib/screening/incomeTrail.ts),
+        // not one-to-one. est / claimed >= 0.75 failed every honest earner
+        // above about $75,000 (2026-12-10).
+        const trail = claimed ? trailVerdict(est, claimed) : null
+        const ratio = trail ? trail.ofExpected : null
+        const verdict: 'corroborated' | 'partial' | 'uncorroborated' = trail ? trail.verdict : 'corroborated'
         const labels = bankFacts.recurring_deposits.slice(0, 3).map((d) => `${d.label} ~$${Math.round(d.avg_amount)} every ${Math.round(d.avg_interval_days)}d`).join('; ')
         const base = crossDocVerification ?? ({} as CrossDocVerification)
         base.income_corroboration = {
@@ -2110,11 +2153,11 @@ If the uploaded evidence does not support the dimension, score it per the rubric
           verdict,
           detail: ratio === null
             ? 'Applicant-authorised bank connection; no self-reported income to compare.'
-            : `Bank-verified recurring deposits are ${Math.round(ratio * 100)}% of the self-reported $${Math.round(claimed!)}/mo.`,
+            : `Bank-verified recurring deposits (take-home) are ${Math.round(ratio * 100)}% of the ~$${Math.round(trail!.expected)}/mo take-home to expect on the self-reported $${Math.round(claimed!)}/mo gross.`,
           observed_pattern_zh: `银行直连核实（Flinks，${bankFacts.window_days} 天）：每月约 $${Math.round(est)} 固定入账`,
           detail_zh: ratio === null
             ? '申请人授权的银行直连；没有自报收入可比。'
-            : `银行核实的固定入账是自报月收入 $${Math.round(claimed!)} 的 ${Math.round(ratio * 100)}%。`,
+            : `银行核实的固定入账是拿到手的工资，相当于自报月收入 $${Math.round(claimed!)}（税前）估算实得（约 $${Math.round(trail!.expected)}）的 ${Math.round(ratio * 100)}%。`,
         }
         if (!crossDocVerification) crossDocVerification = base
       }
