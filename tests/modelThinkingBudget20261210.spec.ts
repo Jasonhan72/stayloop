@@ -2,9 +2,10 @@
 //
 // What went wrong: the forensics slot was switched to Claude Haiku 5.5 by the weekly upgrade. That
 // model thinks before it answers unless told otherwise, the thinking counts against `max_tokens`, and
-// llmChat sent the call sites' limits unchanged — limits set for a model that does not think. 13 of
-// 54 answers stopped at the limit; the credit-report verdict could not be parsed, and a forged report
-// no longer capped the tier. Every such call was recorded as a success.
+// llmChat sent the call sites' limits unchanged — limits set for a model that does not think. In the
+// hour it was the default, 13 of 54 answers (all from test scoring) stopped at the limit; the
+// credit-report verdict could not be parsed, and a forged report no longer capped the tier. Every
+// such call was recorded as a success.
 //
 // What holds now, and what these tests pin:
 //   1. a call site's `maxTokens` is room for the ANSWER: on a model that thinks by default llmChat

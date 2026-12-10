@@ -379,8 +379,8 @@ export function supportsAssistantPrefill(model: string): boolean {
  * think counts against `max_tokens` (vendor docs: Haiku 5.5, Sonnet 5, Sonnet 5.5 and Opus 5 run
  * adaptive thinking when `thinking` is omitted; Opus 5.5 and the Fable line always think). Haiku 4.5,
  * Sonnet 4.6 and the Opus 4 line think only when asked. Every call site's output limit was set for a
- * model that does not think: 2026-12-09, a day on Haiku 5.5, 13 of 54 forensics answers stopped at
- * the limit with the JSON unfinished. llmChat adds the room (lib/llmChat.ts `anthropicThinkingPlan`).
+ * model that does not think: 2026-12-09, in the hour Haiku 5.5 was the forensics default, 13 of 54
+ * answers (all from test scoring) stopped at the limit with the JSON unfinished. llmChat adds the room (lib/llmChat.ts `anthropicThinkingPlan`).
  */
 export function thinksByDefault(model: string): boolean {
   return /^claude-(opus-5|sonnet-5|haiku-5|fable|mythos)/.test(model)

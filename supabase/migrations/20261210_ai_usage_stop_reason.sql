@@ -1,9 +1,9 @@
 -- ai_usage.stop_reason — how each model answer ended (2026-12-10).
 --
 -- A call that stops at its output limit is a successful call as far as the provider is concerned
--- (`ok = true`) and is still not a whole answer. 2026-12-09: the forensics slot ran a day on a model
--- that thinks by default; 13 of 54 answers stopped at the limit with the JSON unfinished, every one
--- of them recorded as ok, so the daily watch over switched defaults saw nothing.
+-- (`ok = true`) and is still not a whole answer. 2026-12-09: the forensics slot ran for an hour on a
+-- model that thinks by default; 13 of 54 answers (all from test scoring) stopped at the limit with
+-- the JSON unfinished, every one recorded as ok, so a watch over switched defaults could see nothing.
 --
 -- Written by lib/llmUsage.ts (service role only, like the rest of the row); values are normalised:
 -- 'end', 'max_tokens', or the provider's own word ('refusal', 'content_filter', …). Null on rows
