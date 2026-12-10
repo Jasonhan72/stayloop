@@ -96,6 +96,8 @@ await probe('stripe/connect/onboard anon → 401', `${BASE}/api/stripe/connect/o
 await probe('stripe/connect/settle anon → 401', `${BASE}/api/stripe/connect/settle`, { method: 'POST', ...J, body: '{}' }, { status: 401 })
 await probe('retired trust/verify → 404', `${BASE}/api/trust/verify`, { method: 'POST', ...J, body: '{}' }, { status: [404, 405] })
 await probe('admin/model-discover anon → 401', `${BASE}/api/admin/model-discover`, {}, { status: [401, 403] })
+await probe('admin/model-upgrade anon → 401', `${BASE}/api/admin/model-upgrade`, { method: 'POST', ...J, body: '{"action":"run"}' }, { status: [401, 403] })
+await probe('cron/model-upgrade no secret → 401', `${BASE}/api/cron/model-upgrade`, { method: 'POST', ...J, body: '{"task":"upgrade"}' }, { status: 401 })
 await probe('admin/diag-pdftext anon → 401', `${BASE}/api/admin/diag-pdftext`, {}, { status: [401, 403] })
 await probe('models/catalog anon', `${BASE}/api/models/catalog`, {}, { status: [200, 401] })
 await probe('verify/[token] unknown → 404', `${BASE}/api/verify/not-a-token`, {}, { status: [404, 400, 401] })

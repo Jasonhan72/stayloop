@@ -24,6 +24,7 @@ import { useAuth } from '@/lib/useAuth'
 import { useAdmin } from '@/lib/useAdmin'
 import { useT } from '@/lib/i18n'
 import { inferDefaults, type ProviderDiff } from '@/lib/modelDiscovery'
+import ModelUpgradePanel from '@/components/admin/ModelUpgradePanel'
 import {
   DEFAULT_MODELS,
   MODEL_SLOTS,
@@ -57,11 +58,13 @@ type FormState = {
   allowed_slots: ModelSlot[]; omit_temperature: boolean; max_tokens_param: 'max_tokens' | 'max_completion_tokens'; pdf_input: 'text' | 'file' | 'image_url'
   user_selectable: boolean; enabled: boolean; sort_order: number
   price_in: string; price_out: string; price_cache_read: string; price_cache_write: string
+  /** Set while the price is the one the weekly job took from a public table; typing a price, or 「标为已核对」, clears it. */
+  price_source: string | null
 }
 const EMPTY_FORM: FormState = {
   id: '', label: '', note: '', api_key_env: 'OPENAI_API_KEY', base_url: PROVIDER_KEYS.OPENAI_API_KEY.defaultBaseUrl || '', vision: false, cost_tier: '中',
   allowed_slots: ['turn'], omit_temperature: false, max_tokens_param: 'max_tokens', pdf_input: 'text', user_selectable: true, enabled: true, sort_order: 1000,
-  price_in: '', price_out: '', price_cache_read: '', price_cache_write: '',
+  price_in: '', price_out: '', price_cache_read: '', price_cache_write: '', price_source: null,
 }
 function modelToForm(m: CatalogModel): FormState {
   return {
@@ -70,6 +73,7 @@ function modelToForm(m: CatalogModel): FormState {
     user_selectable: m.userSelectable, enabled: m.enabled, sort_order: m.sortOrder,
     price_in: m.pricing ? String(m.pricing.input) : '', price_out: m.pricing ? String(m.pricing.output) : '',
     price_cache_read: m.pricing?.cacheRead != null ? String(m.pricing.cacheRead) : '', price_cache_write: m.pricing?.cacheWrite != null ? String(m.pricing.cacheWrite) : '',
+    price_source: m.priceSource ?? null,
   }
 }
 function formToRow(f: FormState, userId: string | null, builtin: boolean): CatalogRow & { pdf_input: string; builtin: boolean; updated_at: string; updated_by: string | null } {
@@ -82,6 +86,7 @@ function formToRow(f: FormState, userId: string | null, builtin: boolean): Catal
     allowed_slots: f.vision ? f.allowed_slots : f.allowed_slots.filter((s) => !VISION_SLOTS.includes(s)), omit_temperature: f.omit_temperature, max_tokens_param: f.max_tokens_param, pdf_input: provider === 'anthropic' ? 'text' : f.pdf_input,
     user_selectable: f.user_selectable, enabled: f.enabled, sort_order: Number.isFinite(f.sort_order) ? Math.round(f.sort_order) : 1000,
     price_input_per_m: num(f.price_in), price_output_per_m: num(f.price_out), price_cache_read_per_m: num(f.price_cache_read), price_cache_write_per_m: num(f.price_cache_write),
+    price_source: num(f.price_in) === null || num(f.price_out) === null ? null : f.price_source,
     builtin, updated_at: new Date().toISOString(), updated_by: userId,
   }
 }
@@ -94,6 +99,8 @@ export default function AdminModelsPage() {
 
   // ── slots
   const [values, setValues] = useState<Record<ModelSlot, string>>({ ...DEFAULT_MODELS })
+  // What is stored, as opposed to what the selects show before 「保存槽位」.
+  const [savedValues, setSavedValues] = useState<Record<ModelSlot, string>>({ ...DEFAULT_MODELS })
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
   const [rowLoading, setRowLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -145,6 +152,7 @@ export default function AdminModelsPage() {
       if (typeof v === 'string' && def && def.allowedSlots.includes(slot)) next[slot] = v
     }
     setValues(next)
+    setSavedValues(next)
     setUpdatedAt(data?.updated_at ?? null)
     setDirty(false)
     setRowLoading(false)
@@ -382,6 +390,8 @@ export default function AdminModelsPage() {
           {dirty && !busy && <span className="text-[12.5px] text-body-3">{zh ? '有未保存的修改' : 'Unsaved changes'}</span>}
         </div>
 
+        <ModelUpgradePanel zh={zh} catalog={catalog} values={savedValues} onChanged={load} />
+
         {/* ── Panel 2: catalogue ─────────────────────────────────────────── */}
         {/* The two buttons sit in their own right-aligned group and nothing else shares it: the
             weekly-check note used to be a flex item between them, so its line wrapping (viewport
@@ -407,7 +417,7 @@ export default function AdminModelsPage() {
             <button className="sl-btn-primary whitespace-nowrap" onClick={() => { setForm({ ...EMPTY_FORM }); setFormBuiltin(false); setCatMsg(null) }}>{zh ? '＋ 添加模型' : '+ Add model'}</button>
           </div>
         </div>
-        <p className="mt-2 text-[11.5px] text-body-3" data-testid="auto-discover-note">{zh ? '每周一自动检查一次：新模型连通测试通过即加入并对用户开放（单价留空待填），厂商下架且测试失败的自动停用，结果发邮件给管理员。' : 'Checked automatically every Monday: new models that pass the probe are added and made user-selectable (price left blank), delisted ones that fail are disabled; admins get an email.'}</p>
+        <p className="mt-2 text-[11.5px] text-body-3" data-testid="auto-discover-note">{zh ? '每周一自动检查一次：新模型连通测试通过即加入并对用户开放，厂商下架且测试失败的自动停用，结果发邮件给管理员。单价：Anthropic / OpenAI / Google 的随后按公开价目表补上并标「待核对」，其余留空待填。' : 'Checked automatically every Monday: new models that pass the probe are added and made user-selectable, delisted ones that fail are disabled; admins get an email. Prices: Anthropic / OpenAI / Google models are then filled from a public price table and marked unverified; the rest stay blank.'}</p>
         {catMsg && <Banner ok={catMsg.ok} text={catMsg.text} />}
 
         {discovery && (
@@ -557,12 +567,18 @@ export default function AdminModelsPage() {
               </Field>
               <Field label={zh ? '单价（USD / 1M tokens：输入 · 输出 · 缓存读 · 缓存写）' : 'Prices (USD per 1M tokens: input · output · cache read · cache write)'}>
                 <div className="flex flex-wrap gap-2">
-                  <input className="sl-input w-[88px]" placeholder={zh ? '输入' : 'in'} value={form.price_in} onChange={(e) => setForm({ ...form, price_in: e.target.value })} />
-                  <input className="sl-input w-[88px]" placeholder={zh ? '输出' : 'out'} value={form.price_out} onChange={(e) => setForm({ ...form, price_out: e.target.value })} />
-                  <input className="sl-input w-[88px]" placeholder={zh ? '缓存读' : 'cache rd'} value={form.price_cache_read} onChange={(e) => setForm({ ...form, price_cache_read: e.target.value })} />
-                  <input className="sl-input w-[88px]" placeholder={zh ? '缓存写' : 'cache wr'} value={form.price_cache_write} onChange={(e) => setForm({ ...form, price_cache_write: e.target.value })} />
+                  <input className="sl-input w-[88px]" placeholder={zh ? '输入' : 'in'} value={form.price_in} onChange={(e) => setForm({ ...form, price_in: e.target.value, price_source: null })} />
+                  <input className="sl-input w-[88px]" placeholder={zh ? '输出' : 'out'} value={form.price_out} onChange={(e) => setForm({ ...form, price_out: e.target.value, price_source: null })} />
+                  <input className="sl-input w-[88px]" placeholder={zh ? '缓存读' : 'cache rd'} value={form.price_cache_read} onChange={(e) => setForm({ ...form, price_cache_read: e.target.value, price_source: null })} />
+                  <input className="sl-input w-[88px]" placeholder={zh ? '缓存写' : 'cache wr'} value={form.price_cache_write} onChange={(e) => setForm({ ...form, price_cache_write: e.target.value, price_source: null })} />
                 </div>
                 <div className="mt-1 text-[11px] text-body-3">{zh ? '留空 = 未定价（用量看板会标出未定价的调用）。内置模型已按官方价预填。' : 'Blank = unpriced (the usage dashboard flags unpriced calls). Builtins are prefilled with list prices.'}</div>
+                {form.price_source && (
+                  <div className="mt-1 text-[11px]" style={{ color: '#B45309' }} data-testid="price-source-note">
+                    {zh ? `这个单价是每周检查从公开价目表取的（${form.price_source.replace(/^public:/, '')}），不是厂商页面上核对过的。` : `This price was taken from a public table by the weekly check (${form.price_source.replace(/^public:/, '')}); it has not been checked against the vendor's page.`}{' '}
+                    <button type="button" className="font-semibold underline" onClick={() => setForm({ ...form, price_source: null })}>{zh ? '标为已核对' : 'Mark as verified'}</button>
+                  </div>
+                )}
               </Field>
               <Field label={zh ? '开关' : 'Switches'}>
                 <div className="flex flex-wrap gap-3 pt-1.5 text-[13px]">
@@ -612,7 +628,7 @@ export default function AdminModelsPage() {
                       {m.baseUrl && <div className="truncate font-mono text-[10px] text-body-3" title={m.baseUrl}>{m.baseUrl.replace(/^https:\/\//, '')}</div>}
                     </td>
                     <td className="px-3 py-2.5">{m.allowedSlots.map((s) => (zh ? SLOT_SHORT[s].zh : SLOT_SHORT[s].en)).join(' · ')}{m.vision && <span className="ml-1 text-[10px] text-body-3" title={zh ? '支持图片' : 'vision'}>👁</span>}{m.provider !== 'anthropic' && m.vision && <div className="font-mono text-[10px] text-body-3">PDF: {m.pdfInput === 'file' ? (zh ? '原生' : 'native') : m.pdfInput === 'image_url' ? (zh ? '原生(image_url)' : 'native (image_url)') : (zh ? '文本+OCR' : 'text+OCR')}</div>}</td>
-                    <td className="px-3 py-2.5">{zh ? COST_LABEL[m.costTier].zh : COST_LABEL[m.costTier].en}{m.pricing ? <div className="font-mono text-[10px] text-body-3">${m.pricing.input}/${m.pricing.output}</div> : <div className="text-[10px]" style={{ color: '#B45309' }}>{zh ? '未定价' : 'unpriced'}</div>}</td>
+                    <td className="px-3 py-2.5">{zh ? COST_LABEL[m.costTier].zh : COST_LABEL[m.costTier].en}{m.pricing ? <div className="font-mono text-[10px] text-body-3">${m.pricing.input}/${m.pricing.output}{m.priceSource && <span className="ml-1 font-sans" style={{ color: '#B45309' }} title={m.priceSource}>{zh ? '待核对' : 'unverified'}</span>}</div> : <div className="text-[10px]" style={{ color: '#B45309' }}>{zh ? '未定价' : 'unpriced'}</div>}</td>
                     <td className="px-3 py-2.5"><Toggle on={m.userSelectable} onChange={(v) => quickToggle(m, { user_selectable: v })} /></td>
                     <td className="px-3 py-2.5"><Toggle on={m.enabled} onChange={(v) => quickToggle(m, { enabled: v })} /></td>
                     <td className="px-3 py-2.5">

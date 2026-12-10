@@ -503,7 +503,7 @@ end $d$;
 do $e$
 declare j text;
 begin
-  foreach j in array array['agent-proactive-daily','agent-registration-sweep','delegation-expiry-sweep','household-lease-promote','screening-stuck-sweep','model-discover-weekly'] loop
+  foreach j in array array['agent-proactive-daily','agent-registration-sweep','delegation-expiry-sweep','household-lease-promote','screening-stuck-sweep','model-discover-weekly','model-upgrade-weekly','model-upgrade-watch'] loop
     insert into result select 5000, 'cron', 'audit:cron_job', j, 'active', coalesce((select case when active then 'active' else 'inactive' end from cron.job where jobname = j), 'MISSING'), coalesce((select schedule from cron.job where jobname = j), ''), null;
   end loop;
   foreach j in array array['realtor-freshness','trreb-rent-refresh'] loop

@@ -131,8 +131,11 @@ export function inferDefaults(apiKeyEnv: string, id: string, providerLabel?: str
   // Text-only families: DeepSeek and Zhipu chat models; Qwen text lines.
   const textOnly = apiKeyEnv === 'DEEPSEEK_API_KEY' || apiKeyEnv === 'ZHIPU_API_KEY' || /^(glm|deepseek)/.test(l) || /-text\b|qwen-mt/.test(l)
   const vision = !textOnly && (isAnthropic || isOpenAI || isGemini || isMoonshot || (isDashscope && /qwen|omni|vl/.test(l)))
+  // A guess from the name, until a price says otherwise (lib/models/autoUpgrade.ts sets the tier from the
+  // public list price for the three first-party vendors). The words must START a name token: matched
+  // anywhere, "mini" called every Gemini model 低 (ge-mini) — the whole family, Pro included.
   const costTier: InferredDefaults['costTier'] =
-    /nano|lite|mini|flash|haiku|turbo|fast|air/.test(l) ? '低' : /pro|opus|max|ultra|astra/.test(l) ? '高' : '中'
+    /(?:^|[-_./])(?:nano|lite|mini|flash|haiku|turbo|fast|air)/.test(l) ? '低' : /(?:^|[-_./])(?:pro|opus|max|ultra|astra|fable|mythos)/.test(l) ? '高' : '中'
   const reasoningParams = isOpenAI && /^(gpt-5|gpt-6|o\d)/.test(l)
   const pdfInput: InferredDefaults['pdfInput'] = !vision ? 'text' : isGemini ? 'image_url' : isOpenAI || (isDashscope && /qwen3\.[8-9]|qwen[4-9]/.test(l)) ? 'file' : 'text'
   const pretty = id

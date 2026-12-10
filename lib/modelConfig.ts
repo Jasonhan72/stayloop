@@ -108,6 +108,10 @@ export interface CatalogModel extends ModelDef {
   /** 来自代码内置清单（可被后台覆盖，不可删除——删除行即恢复内置定义）。 */
   builtin: boolean
   sortOrder: number
+  /** Where the row's price came from when nobody typed it in: `public:<table> <date>` (lib/models/publicPrices.ts). Unset = entered by an admin, or the builtin list price. */
+  priceSource?: string
+  /** The vendor's release date as the public price table gives it (ISO). Only used to order models of one vendor by age. */
+  releasedAt?: string
 }
 
 /** @deprecated 用 ModelDef */
@@ -272,6 +276,8 @@ export interface CatalogRow {
   enabled: boolean | null
   sort_order: number | null
   builtin?: boolean | null
+  price_source?: string | null
+  released_at?: string | null
 }
 
 /**
@@ -314,6 +320,8 @@ export function rowToModel(row: unknown): CatalogModel | null {
     enabled: r.enabled !== false,
     builtin: !!BUILTIN_MODELS.find((m) => m.id === r.id),
     sortOrder: typeof r.sort_order === 'number' && Number.isFinite(r.sort_order) ? r.sort_order : 1000,
+    priceSource: typeof r.price_source === 'string' && r.price_source.trim() ? r.price_source.trim().slice(0, 80) : undefined,
+    releasedAt: typeof r.released_at === 'string' && Number.isFinite(Date.parse(r.released_at)) ? new Date(r.released_at).toISOString() : undefined,
   }
 }
 
