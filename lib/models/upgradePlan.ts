@@ -22,6 +22,7 @@
 // Pure. The orchestration (prices, trials, writes, email) is lib/models/autoUpgrade.ts.
 import { MODEL_SLOTS, VISION_SLOTS, type CatalogModel, type ModelSlot } from '@/lib/modelConfig'
 import { compareVersions, isSmallerTier, isSpecialisedVariant, parseModelLine } from './line'
+import { tierFromPricing } from './publicPrices'
 
 export const UPGRADE_CONFIG_KEY = 'model_upgrade'
 export const DEFAULT_PRICE_RATIO = 1.15
@@ -48,6 +49,7 @@ export type Verdict =
   | 'eligible'
   | 'no_price' // the candidate, or the current model, has no price to compare
   | 'pricier' // above the allowed ratio
+  | 'higher_tier' // inside the 15%, but its price is in the next 费用档 up: the ceiling that does not move
   | 'documents' // takes PDFs or images differently from the current model
   | 'declined' // an admin said no to this very move
   | 'rolled_back' // it was tried on this slot and taken back
@@ -95,6 +97,8 @@ const pdfMode = (m: CatalogModel) => (m.provider === 'anthropic' ? 'native' : m.
 const sameHost = (a: CatalogModel, b: CatalogModel) => a.apiKeyEnv === b.apiKeyEnv && (a.baseUrl || '') === (b.baseUrl || '')
 const bare = (p: CatalogModel['pricing']) => (p ? { input: p.input, output: p.output } : undefined)
 
+const TIER_RANK = { 低: 0, 中: 1, 高: 2 } as const
+
 export function planSlot(slot: ModelSlot, currentId: string, catalog: CatalogModel[], cfg: UpgradeConfig, ctx: PlanContext): SlotPlan {
   const mode: SlotMode = cfg.enabled ? cfg.slots[slot] : 'off'
   const current = catalog.find((m) => m.id === currentId)
@@ -113,6 +117,8 @@ export function planSlot(slot: ModelSlot, currentId: string, catalog: CatalogMod
     else if ((VISION_SLOTS.includes(slot) && pdfMode(m) !== pdfMode(current)) || (current.vision && !m.vision)) c.verdict = 'documents'
     else if (c.priceRatio === undefined) c.verdict = 'no_price'
     else if (c.priceRatio > cfg.maxPriceRatio + 1e-9) c.verdict = 'pricier'
+    // The relative allowance compounds release after release; the 费用档 (by output price) is the ceiling that does not.
+    else if (TIER_RANK[tierFromPricing(m.pricing!)] > TIER_RANK[tierFromPricing(current.pricing!)]) c.verdict = 'higher_tier'
     return c
   }
 
@@ -136,7 +142,7 @@ export function planSlot(slot: ModelSlot, currentId: string, catalog: CatalogMod
   const sameVendor = [...newestPerLine.values()]
     .map((x) => judge(x.m, 'same_vendor'))
     // Outside the band it is not this tier at all, so it is not listed as a near miss either.
-    .filter((c) => c.verdict !== 'no_price' && c.priceRatio !== undefined && c.priceRatio >= SAME_VENDOR_FLOOR && c.verdict !== 'pricier')
+    .filter((c) => c.verdict !== 'no_price' && c.priceRatio !== undefined && c.priceRatio >= SAME_VENDOR_FLOOR && c.verdict !== 'pricier' && c.verdict !== 'higher_tier')
     .sort((a, b) => (b.releasedAt || '').localeCompare(a.releasedAt || '') || (b.priceRatio || 0) - (a.priceRatio || 0))
 
   plan.candidates = [...sameLine, ...sameVendor]
@@ -221,6 +227,7 @@ export function verdictText(c: Candidate, lang: 'zh' | 'en'): string {
     case 'eligible': return tierText(c.priceRatio, zh)
     case 'no_price': return zh ? '查不到单价，没法判断是不是同档' : 'no price on record, so the tier cannot be judged'
     case 'pricier': return zh ? `比现用的贵 ${pct(c.priceRatio || 1)}，不算同档` : `${pct(c.priceRatio || 1)} dearer than the current model: not the same tier`
+    case 'higher_tier': return zh ? '单价进了更高一档的费用档，不算同档' : 'its price is in the next cost tier up: not the same tier'
     case 'documents': return zh ? '收 PDF / 图片的方式和现用的不一样' : 'takes PDFs / images differently from the current model'
     case 'declined': return zh ? '管理员说过不换' : 'an admin declined this move'
     case 'rolled_back': return zh ? '换过，出错多，又换回来了' : 'tried before and rolled back'

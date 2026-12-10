@@ -202,6 +202,21 @@ describe('planSlot — same kind, same tier, newest', () => {
     // The same model on another slot is unaffected.
     expect(planSlot('turn', 'gemini-3.7-flash', CATALOG, ON, { usable, declined: new Set(['classify:gemini-3.8-flash']) }).toTry).toHaveLength(1)
   })
+  it('the 15% does not compound past the 费用档: a step that crosses into the next tier up is refused, a step down is fine', () => {
+    // Output $5.60 → $6.10 is 9% dearer and crosses the 低 / 中 line at $6.
+    const creep = [m('gemini-3.9-flash', G, [1.1, 5.6], '2026-12-01T00:00:00.000Z'), m('gemini-3.10-flash', G, [1.2, 6.1], '2027-01-10T00:00:00.000Z')]
+    const p = planSlot('turn', 'gemini-3.9-flash', creep, ON, { usable })
+    expect(p.candidates[0]).toMatchObject({ id: 'gemini-3.10-flash', verdict: 'higher_tier' })
+    expect(p.candidates[0].priceRatio).toBeLessThan(1.15)
+    expect(p.toTry).toEqual([])
+    // The same step inside one tier is taken; a newer model in a lower tier on the same line is too.
+    expect(planSlot('turn', 'gemini-3.7-flash', CATALOG, ON, { usable }).toTry[0].verdict).toBe('eligible')
+    const down = [m('claude-sonnet-5-5', A, [2, 10]), m('claude-sonnet-6', A, [1, 5], '2027-03-01T00:00:00.000Z')]
+    expect(planSlot('classify', 'claude-sonnet-5-5', down, ON, { usable }).toTry[0]).toMatchObject({ id: 'claude-sonnet-6', verdict: 'eligible' })
+    // On a renamed line it is not even listed.
+    const renamed = [m('gpt-5.4', O, [5, 19], '2026-03-05T00:00:00.000Z'), m('gpt-7-sol', O, [5, 21], '2027-02-01T00:00:00.000Z')]
+    expect(planSlot('screening', 'gpt-5.4', renamed, ON, { usable }).candidates).toEqual([])
+  })
   it('price ratio is the worse of input and output', () => {
     expect(priceRatio({ input: 1, output: 10 }, { input: 2, output: 5 })).toBe(2)
     expect(priceRatio({ input: 1, output: 1 }, { input: 0, output: 1 })).toBe(Infinity)
@@ -441,7 +456,7 @@ describe('what the admin reads', () => {
     expect(page.match(/price_source: null \}\)\}/g)?.length).toBeGreaterThanOrEqual(4) // typing any of the four prices clears the mark
     const panel = read('components/admin/ModelUpgradePanel.tsx')
     for (const t of ['model-upgrade-enabled', 'model-upgrade-rules', 'model-upgrade-proposals', 'model-upgrade-history', 'model-upgrade-check', 'model-upgrade-run', 'model-upgrade-report']) expect(panel).toContain(`data-testid="${t}"`)
-    expect(panel).toContain('单价查不到、或比现用的贵 15% 以上的不换')
+    expect(panel).toContain('单价查不到、或比现用的贵 15% 以上的不换，也不会换进更高一档的费用档')
     expect(panel).toContain('厂商换了型号线名字的，只提议、不自动换')
     expect(panel).toContain('const canRevert = (r: Row) => r.status === \'applied\' && values[r.slot] === r.to_model')
     expect(panel).not.toMatch(/window\.(confirm|alert)|[^.]confirm\(/)

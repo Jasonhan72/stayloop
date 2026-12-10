@@ -361,7 +361,7 @@ export async function emailUpgradeSummary(admin: SupabaseClient, r: UpgradeRepor
   const switched = r.slots.filter((s) => s.result === 'switched').length
   const proposed = r.slots.filter((s) => s.result === 'proposed').length
   const html = `<div style="${WRAP}">
-<p>默认模型每周检查（${r.checked_at.slice(0, 16).replace('T', ' ')} UTC）。只在同一家厂商、同一条型号线上换更新的版本；单价查不到或比现用的贵 15% 以上的不换；换之前先做一遍这一格的验收。</p>
+<p>默认模型每周检查（${r.checked_at.slice(0, 16).replace('T', ' ')} UTC）。只在同一家厂商、同一条型号线上换更新的版本；单价查不到、比现用的贵 15% 以上、或进了更高一档费用档的不换；换之前先做一遍这一格的验收。</p>
 <ul>${r.slots.map((s) => li(slotLine(s))).join('')}</ul>
 <p>${r.prices.read ? `公开价目表补了 ${r.prices.filled.length} 个模型的单价${r.prices.filled.length ? `（${r.prices.filled.map(esc).join('、')}）——来自第三方价目表，后台标着「待核对」` : ''}。` : '这次没读到公开价目表，没有单价的模型照旧不参与比较。'}</p>
 <p>自动换的每一格之后七天里出错明显变多会自动换回来。要手动换回、接受或拒绝建议、改每一格的方式：<a href="https://www.stayloop.ai/admin/models">/admin/models</a></p></div>`
