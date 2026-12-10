@@ -56,6 +56,11 @@ export interface RubricFacts {
    *  applicant's (accounts opened in childhood, etc.). Scored as a hard
    *  negative, not as unknown: the applicant submitted it as theirs. */
   creditReportUnreliable?: boolean
+  /** Forensics judged the uploaded credit report forged. True whether or not
+   *  the model transcribed it, so both paths land on the same rule: nothing
+   *  the report prints is scored either way (lib/screening/forgedCreditReport.ts).
+   *  The forgery itself is priced by `document_forged` and the decline band. */
+  creditReportForged?: boolean
   monthly_rent: number | null
   /** What the applicant CLAIMS, from the form or an employment letter. */
   claimed_monthly_income: number | null
@@ -361,6 +366,18 @@ export function scoreRubric(f: RubricFacts): RubricResult {
     creditScore = 45
     add('credit_health', 'credit_report_other_subject', 45,
       'the transcribed bureau report belongs to another person in the file — the applicant\'s own report is not usable here; re-check the upload')
+  } else if ((f.creditReportForged && !f.creditReportUnreliable) || (f.creditReportUnreliable && f.credit?.unreliable_kind === 'judged_forged')) {
+    // Forensics judged the uploaded report forged. What it prints is not
+    // evidence in either direction: a good score on it must not lift the
+    // dimension, and collections on it must not sink it — before 2026-12-10
+    // the same forged file scored 82, 0 or 45 depending on whether the model
+    // transcribed it and what it said. One outcome now, the same as having
+    // no report; the forgery is priced once, by `document_forged`. A report
+    // the date-of-birth check proved impossible keeps its own rule below.
+    creditScore = 45
+    unknown.push('credit_health')
+    add('credit_health', 'credit_report_judged_forged', 45,
+      'the uploaded bureau report was judged forged by forensics — nothing printed on it is scored either way')
   } else if (f.creditReportUnreliable) {
     // The report was submitted as the applicant's own and a deterministic
     // check proved it cannot be (e.g. accounts opened when they were a
@@ -401,25 +418,28 @@ export function scoreRubric(f: RubricFacts): RubricResult {
   // skipped when stale. Collections and bankruptcies below are historical
   // facts that a stale report still proves, so they always count.
   const util = revolvingUtilisation(f.credit)
-  if (!stale && !f.creditReportUnreliable && util.pct != null) {
+  // Belt and braces: a forged report is marked unreliable by the route, but
+  // the rule above must hold even if a caller sets only `creditReportForged`.
+  const notEvidence = f.creditReportUnreliable === true || f.creditReportForged === true
+  if (!stale && !notEvidence && util.pct != null) {
     const d = util.pct >= 0.9 ? -22 : util.pct >= 0.75 ? -14 : util.pct >= 0.5 ? -6 : util.pct <= 0.1 ? +4 : 0
     if (d) creditScore += add('credit_health', 'revolving_utilisation', d,
       `${(util.pct * 100).toFixed(0)}% of $${util.limit.toLocaleString()} revolving`)
   }
-  if (!stale && !f.creditReportUnreliable && util.overLimit > 0) {
+  if (!stale && !notEvidence && util.overLimit > 0) {
     creditScore += add('credit_health', 'account_over_limit', -8, `${util.overLimit} account(s) above limit`)
   }
-  const openCollections = f.creditReportUnreliable ? [] : (f.credit?.collections ?? []).filter((c) => (Number(c.balance) || 0) > 0)
+  const openCollections = notEvidence ? [] : (f.credit?.collections ?? []).filter((c) => (Number(c.balance) || 0) > 0)
   if (openCollections.length) {
     creditScore += add('credit_health', 'open_collections', -20, `${openCollections.length} unsettled`)
   }
-  if (!f.creditReportUnreliable && (f.credit?.bankruptcies ?? []).length) {
+  if (!notEvidence && (f.credit?.bankruptcies ?? []).length) {
     creditScore += add('credit_health', 'bankruptcy', -35, `${f.credit!.bankruptcies!.length} on file`)
   }
   // Payment behaviour — the bureau score already prices it, but a current
   // past-due balance is the single best predictor of a missed rent payment
   // and used to move nothing here (a 700 with $2,000 past due scored 82).
-  if (!stale && !f.creditReportUnreliable && sc != null) {
+  if (!stale && !notEvidence && sc != null) {
     if ((f.creditPastDue ?? 0) > 0) {
       creditScore += add('credit_health', 'past_due_balance', (f.creditLateAccounts ?? 1) >= 2 ? -25 : -18, `$${Math.round(f.creditPastDue!).toLocaleString()} currently past due`)
     } else if ((f.creditLateAccounts ?? 0) > 0) {

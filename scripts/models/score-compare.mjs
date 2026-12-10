@@ -141,6 +141,10 @@ async function scoreOnce(id, asked) {
     income_trail_basis: typeof trail.amount_basis === 'string' ? trail.amount_basis : null,
     income_trail_figures: [trail.claimed_monthly, trail.deposits_monthly, trail.stub_gross_monthly].map((n) => (num(n) == null ? '–' : Math.round(n))).join(' / ') + ` / ${trail.stub_net_matches ?? '–'}`,
     rules: (Array.isArray(rec(v3.rubric).hits) ? rec(v3.rubric).hits : []).map((h) => `${h.code}${typeof h.delta === 'number' ? ` ${h.delta > 0 ? '+' : ''}${h.delta}` : ''}`),
+    // Did the model transcribe the uploaded credit report, and was it counted? Whether it transcribes a
+    // report forensics judged forged varies run to run; the credit item must not (lib/screening/forgedCreditReport.ts).
+    credit_file: !v3.credit_report ? 'not transcribed' : rec(v3.credit_report).unreliable === true ? `transcribed, not counted (${rec(v3.credit_report).unreliable_kind || 'unreliable'})` : 'transcribed and counted',
+    credit_rules: (Array.isArray(rec(v3.rubric).hits) ? rec(v3.rubric).hits : []).filter((h) => h.dim === 'credit_health').map((h) => h.code),
     gate_cap: num(v3.gate_cap),
     anomalies: anomalies.map((a) => `[${a.severity || '?'}] ${String(a.claim_en || '').slice(0, 220)}`),
     coverage: num(v3.evidence_coverage),
@@ -194,6 +198,7 @@ for (const id of ids) {
     console.log(`  income    ${ok.map((r) => r.income ?? '–').join(', ')}`)
     console.log(`  bank trail ${count(ok.map((r) => r.income_trail || 'none'))}`)
     for (const r of ok) if (r.income_trail_why) console.log(`     · ${r.income_trail} (amounts settled on: ${r.income_trail_basis || 'not reported'}; claimed / deposits / stub gross, monthly / deposits match the stub: ${r.income_trail_figures}): ${r.income_trail_why}`)
+    console.log(`  credit file ${count(ok.map((r) => r.credit_file))} · credit rules: ${count(ok.map((r) => r.credit_rules.join('+') || 'none'))}`)
     console.log(`  gates     ${count(ok.flatMap((r) => r.gates))}`)
     console.log(`  red flags ${count(ok.flatMap((r) => r.red_flags))}`)
     console.log(`  anomalies ${ok.map((r) => r.anomalies.length).join(', ')} a run`)

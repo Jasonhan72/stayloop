@@ -19,6 +19,7 @@ import { matchPortalParty, isRespondentSide, planPortalQueries, portalMatchKey, 
 import { nameCovers, sameName } from '@/lib/screening/coApplicants'
 import { countMaterialBlanks } from '@/lib/screening/rubric'
 import { INCOME_TRAIL_RULE, payFrequency, settleIncomeTrail, trailFiguresFrom, trailVerdict } from '@/lib/screening/incomeTrail'
+import { carriesCreditReport, forgedCreditFinding, forgedCreditReport, forgedCreditReportReason, type ForgedCreditFile } from '@/lib/screening/forgedCreditReport'
 import { scanBureauDelinquencies } from '@/lib/screening/bureauTextScan'
 import { checkResidenceTimeline, footprintFromFacts } from '@/lib/screening/residenceTimeline'
 import { pickLandlordRow } from '@/lib/billing/subscriptionState'
@@ -1853,6 +1854,9 @@ If the uploaded evidence does not support the dimension, score it per the rubric
     // document(s)", and a forged file of a kind with no KIND_TO_ZERO_DIMS entry
     // counted as zero and never reached the rubric's decline rule at all.
     let forgedDocCount = 0
+    // Forged files that carry the credit report — what such a report prints is
+    // not scored either way (lib/screening/forgedCreditReport.ts, 2026-12-10).
+    const forgedCreditFiles: ForgedCreditFile[] = []
 
     for (const pf of forensicsReport.per_file) {
       // Review 2026-09-14: "any critical flag" counted a SIN checksum typo on
@@ -1863,6 +1867,8 @@ If the uploaded evidence does not support the dimension, score it per the rubric
       )
       if (!isForged) continue
       forgedDocCount++
+      const forgedCredit = forgedCreditFinding(pf, FORGERY_INDICATING_CODES)
+      if (forgedCredit) forgedCreditFiles.push(forgedCredit)
       // file_kind can be a comma-joined bundle ("employment_letter,pay_stub") —
       // exact-match lookup made bundled forgeries count without annotating any
       // dimension. First listed kind with a mapping wins.
@@ -2765,6 +2771,30 @@ If the uploaded evidence does not support the dimension, score it per the rubric
       }
     }
 
+    // ── A credit report forensics judged forged (2026-12-10) ──────────
+    // The prompt has the model transcribe a report even when it looks fake,
+    // so the landlord can check it against the original. Whether it did so
+    // varied run to run, and the rubric priced whatever came back — the same
+    // forged file scored 82, 0 or 45 on credit. Mark it here, before anything
+    // below reads its content: one outcome, nothing on it scored either way.
+    // An applicant-authorised bureau pull is the bureau's data, not the
+    // upload, and is left alone.
+    const forgedCreditUpload = creditReport?.source === 'bureau_pull' ? null : forgedCreditReport({
+      forged: forgedCreditFiles,
+      creditFiles: forensicsReport.per_file.filter(carriesCreditReport).map(pf => pf.file_name),
+      sourceFile: creditReport?.source_file ?? null,
+    })
+    if (creditReport && forgedCreditUpload && !creditReport.unreliable) {
+      const why = forgedCreditReportReason(forgedCreditUpload)
+      creditReport.unreliable = true
+      creditReport.unreliable_kind = 'judged_forged'
+      creditReport.unreliable_reason_en = why.en
+      creditReport.unreliable_reason_zh = why.zh
+      // A cheerful "credit score 742" note beside a forged verdict reads as an
+      // endorsement of the number (same clean-up as the DOB case below).
+      if (Array.isArray(parsed.flags)) parsed.flags = parsed.flags.filter((fl: any) => !(fl && fl.type === 'info' && /信用分|credit score/i.test(`${fl.text_zh || ''} ${fl.text_en || ''}`)))
+    }
+
     // A collection agency on the bureau file — as an inquiry (TransUnion
     // "Non-Credit Related") or a tradeline — is a debt in collection even
     // when the collections section is empty.
@@ -2846,6 +2876,9 @@ If the uploaded evidence does not support the dimension, score it per the rubric
           // Excellent"), the dimension text is rewritten, the credit section
           // gets a banner, and the finding sits on the credit file's own card.
           creditReport.unreliable = true
+          // The deterministic proof outranks a forensics judgement on the same
+          // file: this report keeps the DOB rule and its number.
+          if (creditReport.unreliable_kind !== 'subject_mismatch') creditReport.unreliable_kind = 'dob_contradiction'
           creditReport.unreliable_reason_zh = `${rows.length} 个账户在申请人（${applicantDob.slice(0, 4)} 年生）未成年时开立：${listZh}。这份报告不能作为该申请人的信用历史。`
           creditReport.unreliable_reason_en = `${rows.length} account(s) were opened when the applicant (born ${applicantDob.slice(0, 4)}) was a minor: ${listEn}. This report cannot be treated as the applicant's credit history.`
           const dz = (parsed.details_zh && typeof parsed.details_zh === 'object') ? parsed.details_zh : (parsed.details_zh = {})
@@ -3053,6 +3086,7 @@ If the uploaded evidence does not support the dimension, score it per the rubric
               : null),
         credit: creditReport ?? null,
         creditReportUnreliable: creditReport?.unreliable === true,
+        creditReportForged: !!forgedCreditUpload,
         crossDoc: crossDocVerification,
         ltbCorroborated: ltbCheck?.corroborated.length ?? 0,
         // 0, deliberately: the only court gates the backend derives now come

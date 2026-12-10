@@ -68,6 +68,7 @@ export function rubricObservedZh(code: string, observed: string): string {
       break
     case 'credit_report_other_subject': return '转录的征信报告属于档案里的另一个人，申请人本人的报告不可用；请复核上传'
     case 'credit_report_unreliable': return '征信报告与申请人的出生日期矛盾，不能当作其信用记录'
+    case 'credit_report_judged_forged': return '上传的征信报告被取证判定为伪造，报告上印的内容不计入评分'
     case 'credit_report_stale':
       if ((m = o.match(/(\d+) months before/))) return `报告早于本次筛查 ${m[1]} 个月，视为没有当前报告`
       break
