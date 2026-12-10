@@ -249,7 +249,7 @@ describe('the trial', () => {
   it('a model that refuses the thinking setting fails the turn trial: the route\'s retry-without-it is not mirrored', () => {
     const src = read('lib/models/trial.ts')
     expect(src).not.toContain('LlmHttpError')
-    expect(src).toContain("meta: { userId: actorId, slot: 'test', source: `model-upgrade/trial:${slot}` }") // never counted as the slot's own traffic
+    expect(src).toContain("meta: { userId: actorId, slot: 'test', source: `model-upgrade/trial:${slot}${i === 0 ? '' : ':tight'}` }") // never counted as the slot's own traffic
   })
   it('document answers are checked value by value, by code', () => {
     const good = JSON.stringify({ employer: 'Maple Test Foods Ltd', net_pay: 2468.13, pay_date: '2026-11-27', monthly_rent: 2150, lease_start: '2027-02-01' })

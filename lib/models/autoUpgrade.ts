@@ -295,9 +295,12 @@ export type WatchReport = { checked_at: string; watched: number; reverted: { slo
 
 async function callStats(admin: SupabaseClient, slot: string, model: string, fromIso: string, toIso: string): Promise<{ calls: number; failures: number } | null> {
   const base = () => admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('slot', slot).eq('model', model).gte('created_at', fromIso).lt('created_at', toIso)
-  const [all, bad] = await Promise.all([base(), base().eq('ok', false)])
-  if (all.error || bad.error) return null
-  return { calls: all.count ?? 0, failures: bad.count ?? 0 }
+  // A failure is a call that errored, or one whose answer stopped at the output limit: the provider
+  // counts the second as a success and the caller still got half an answer (ai_usage.stop_reason,
+  // 2026-12-10). The two never overlap — an errored call has no stop reason — so the counts add up.
+  const [all, bad, cut] = await Promise.all([base(), base().eq('ok', false), base().eq('ok', true).eq('stop_reason', 'max_tokens')])
+  if (all.error || bad.error || cut.error) return null
+  return { calls: all.count ?? 0, failures: (bad.count ?? 0) + (cut.count ?? 0) }
 }
 
 /** Switches of the last WATCH_DAYS days whose model is still the slot's default: taken back when it fails clearly more often than the old one did. */
@@ -323,7 +326,7 @@ export async function watchRecentSwitches(admin: SupabaseClient): Promise<WatchR
     const before = await callStats(admin, row.slot, row.from_model, new Date(Date.parse(row.decided_at) - 30 * 86_400_000).toISOString(), row.decided_at)
     // Unreadable usage is not evidence of anything.
     if (!after || !before || !shouldRollBack(after, before)) continue
-    const r = await revertChange(admin, row.id, null, `auto: ${after.failures}/${after.calls} calls failed (before: ${before.failures}/${before.calls})`)
+    const r = await revertChange(admin, row.id, null, `auto: ${after.failures}/${after.calls} calls failed or were cut off (before: ${before.failures}/${before.calls})`)
     out.reverted.push({ slot: row.slot, from: row.from_model, to: row.to_model, calls: after.calls, failures: after.failures, ok: r.ok })
   }
   return out
@@ -375,7 +378,7 @@ export async function emailRollbacks(admin: SupabaseClient, w: WatchReport): Pro
   if (!emails.length) return 0
   const html = `<div style="${WRAP}">
 <p>自动换上去的默认模型出错明显变多，已经换回原来的：</p>
-<ul>${w.reverted.map((x) => li(`<b>${SLOT_NAMES[x.slot].zh}</b>：${esc(x.to)} 换上之后 ${x.calls} 次调用失败了 ${x.failures} 次 → ${x.ok ? `已换回 ${esc(x.from)}` : `<b>换回没有成功</b>（这一格被改过，或 ${esc(x.from)} 已停用），请到后台看一下`}`)).join('')}</ul>
+<ul>${w.reverted.map((x) => li(`<b>${SLOT_NAMES[x.slot].zh}</b>：${esc(x.to)} 换上之后 ${x.calls} 次调用里有 ${x.failures} 次失败或回答被截断 → ${x.ok ? `已换回 ${esc(x.from)}` : `<b>换回没有成功</b>（这一格被改过，或 ${esc(x.from)} 已停用），请到后台看一下`}`)).join('')}</ul>
 <p>这个型号不会再自动换到这一格上。<a href="https://www.stayloop.ai/admin/models">/admin/models</a></p></div>`
   const res = await sendEmail({ to: emails, subject: `Stayloop 默认模型：${w.reverted.length} 格已自动换回`, html, text: JSON.stringify(w, null, 1) })
   return res.ok ? emails.length : 0

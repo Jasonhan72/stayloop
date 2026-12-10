@@ -26,7 +26,7 @@
 //
 // NEVER import from client components — it reads process.env[apiKeyEnv].
 // -----------------------------------------------------------------------------
-import { type ModelDef, supportsAssistantPrefill, supportsTemperature } from './modelConfig'
+import { type ModelDef, supportsAssistantPrefill, supportsTemperature, thinkingOffSetting, thinksByDefault } from './modelConfig'
 import { normalizeUsage, recordUsage, type LlmUsageMeta, type UsageTokens } from './llmUsage'
 
 export type ChatSource =
@@ -89,9 +89,11 @@ export interface LlmChatParams {
   cacheSystem?: boolean
   /**
    * How much the model may think before it answers (2026-11-17). Sent as `reasoning_effort` to Gemini's
-   * OpenAI-compatible endpoint only (docs: minimal / low / medium / high for Gemini 3 Flash; thinking
-   * cannot be switched off there). Other providers ignore it: their models either do not think or name
-   * the control differently. Unset = the model's own default.
+   * OpenAI-compatible endpoint (docs: minimal / low / medium / high for Gemini 3 Flash; thinking
+   * cannot be switched off there), and as `output_config.effort` to the Claude models that think by
+   * default (`thinksByDefault`; minimal counts as low). Other models ignore it: they do not think
+   * unless asked. Unset = the model's own default — except on those Claude models, where unset means
+   * `low`: every call site was written for a model that does not think (see `anthropicThinkingPlan`).
    */
   reasoningEffort?: 'minimal' | 'low' | 'medium' | 'high'
   signal?: AbortSignal
@@ -105,6 +107,8 @@ export interface LlmChatResult {
   usage?: Record<string, unknown>
   /** anthropic stop_reason / openai finish_reason, normalised: 'end' | 'max_tokens' | other. */
   stopReason?: string
+  /** The first answer stopped at the output limit and this one came from a second call with thinking off. */
+  retriedWithoutThinking?: boolean
 }
 
 export async function llmChat(p: LlmChatParams): Promise<LlmChatResult> {
@@ -113,7 +117,7 @@ export async function llmChat(p: LlmChatParams): Promise<LlmChatResult> {
   const t0 = Date.now()
   try {
     const r = p.model.provider === 'anthropic' ? await anthropicChat(p, apiKey) : await openaiCompatChat(p, apiKey)
-    await recordUsage({ model: p.model, usage: normalizeUsage(p.model.provider, r.usage), latencyMs: Date.now() - t0, ok: true, meta: p.meta })
+    await recordUsage({ model: p.model, usage: normalizeUsage(p.model.provider, r.usage), latencyMs: Date.now() - t0, ok: true, stopReason: r.stopReason, meta: p.meta })
     return r
   } catch (e) {
     await recordUsage({ model: p.model, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, latencyMs: Date.now() - t0, ok: false, error: (e as Error)?.message, meta: p.meta })
@@ -146,7 +150,7 @@ export async function llmChatStream(p: LlmStreamParams): Promise<LlmStreamResult
   const t0 = Date.now()
   try {
     const r = p.model.provider === 'anthropic' ? await anthropicStream(p, apiKey) : await openaiCompatStream(p, apiKey)
-    await recordUsage({ model: p.model, usage: r.usage || { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, latencyMs: Date.now() - t0, ok: !r.streamError, error: r.streamError, meta: p.meta })
+    await recordUsage({ model: p.model, usage: r.usage || { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, latencyMs: Date.now() - t0, ok: !r.streamError, error: r.streamError, stopReason: r.stopReason, meta: p.meta })
     return r
   } catch (e) {
     await recordUsage({ model: p.model, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, latencyMs: Date.now() - t0, ok: false, error: (e as Error)?.message, meta: p.meta })
@@ -169,14 +173,44 @@ export function anthropicText(data: unknown): string {
   return parts.join('')
 }
 
-function anthropicBody(p: LlmChatParams, stream: boolean) {
+export type AnthropicEffort = 'low' | 'medium' | 'high'
+
+/**
+ * Room for thinking, added on top of the caller's `maxTokens` on a model that thinks by default.
+ * Measured 2026-12-10 on the product's own calls at effort `low` (see design/history/2026-12.md):
+ * the allowance is several times the most either model was seen to use.
+ */
+export const THINKING_ALLOWANCE: Record<AnthropicEffort, number> = { low: 4096, medium: 8192, high: 16384 }
+
+/**
+ * What a model that thinks by default is sent, or null for every other model (their request is
+ * unchanged, byte for byte).
+ *
+ * `maxTokens` at a call site means "room for the answer": every limit in the product was set on a
+ * model that does not think (400 for the credit-report judge, 800 for pay-stub fields, 1000 for a
+ * lease). On Claude 5-series models thinking is on unless the request says otherwise and counts
+ * against `max_tokens`, so the same number silently became "room for thinking and the answer" and
+ * answers stopped half-written. The vendor's guidance for a route moved from a non-thinking model is
+ * what this does: keep adaptive thinking, lower the effort, raise the limit.
+ */
+export function anthropicThinkingPlan(p: Pick<LlmChatParams, 'model' | 'maxTokens' | 'reasoningEffort'>): { effort: AnthropicEffort; maxTokens: number } | null {
+  if (!thinksByDefault(p.model.id)) return null
+  const effort: AnthropicEffort = p.reasoningEffort === 'medium' || p.reasoningEffort === 'high' ? p.reasoningEffort : 'low'
+  return { effort, maxTokens: p.maxTokens + THINKING_ALLOWANCE[effort] }
+}
+
+function anthropicBody(p: LlmChatParams, stream: boolean, thinkingOff = false) {
   const prefill = !!p.prefillJson && supportsAssistantPrefill(p.model.id)
   const messages: ChatMessage[] = prefill ? [...p.messages, { role: 'assistant', content: '{' }] : p.messages
+  const plan = anthropicThinkingPlan(p)
+  const off = thinkingOff ? thinkingOffSetting(p.model.id) : null
   return {
     prefill,
     body: {
       model: p.model.id,
-      max_tokens: p.maxTokens,
+      max_tokens: plan ? plan.maxTokens : p.maxTokens,
+      ...(plan ? { output_config: { effort: plan.effort } } : {}),
+      ...(off ? { thinking: off } : {}),
       // Sonnet 5 / Opus 4.8 / Claude 5 reject sampling params (400) — omit there.
       ...(p.temperature !== undefined && supportsTemperature(p.model.id) ? { temperature: p.temperature } : {}),
       system: [{ type: 'text', text: p.system, ...(p.cacheSystem === false ? {} : { cache_control: { type: 'ephemeral' } }) }],
@@ -192,8 +226,8 @@ const ANTHROPIC_HEADERS = (apiKey: string) => ({
   'anthropic-version': '2023-06-01',
 })
 
-async function anthropicChat(p: LlmChatParams, apiKey: string): Promise<LlmChatResult> {
-  const { prefill, body } = anthropicBody(p, false)
+async function anthropicOnce(p: LlmChatParams, apiKey: string, thinkingOff: boolean): Promise<LlmChatResult> {
+  const { prefill, body } = anthropicBody(p, false, thinkingOff)
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: ANTHROPIC_HEADERS(apiKey),
@@ -205,6 +239,37 @@ async function anthropicChat(p: LlmChatParams, apiKey: string): Promise<LlmChatR
   }
   const data = (await res.json()) as { content?: Array<{ type?: string; text?: string }>; usage?: Record<string, unknown>; stop_reason?: string }
   return { text: (prefill ? '{' : '') + anthropicText(data), usage: data.usage, stopReason: data.stop_reason === 'end_turn' ? 'end' : (data.stop_reason || undefined) }
+}
+
+const ANTHROPIC_USAGE_KEYS = ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens'] as const
+
+/** Both calls were billed: the recorded usage is their sum. */
+function sumAnthropicUsage(a: Record<string, unknown> | undefined, b: Record<string, unknown> | undefined): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const k of ANTHROPIC_USAGE_KEYS) {
+    const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+    out[k] = n(a?.[k]) + n(b?.[k])
+  }
+  return out
+}
+
+async function anthropicChat(p: LlmChatParams, apiKey: string): Promise<LlmChatResult> {
+  const first = await anthropicOnce(p, apiKey, false)
+  if (first.stopReason !== 'max_tokens' || !thinksByDefault(p.model.id)) return first
+  // A model that thinks by default ran into the limit even with the allowance. Where the model can
+  // answer without thinking, ask once more that way: the caller then gets what a non-thinking model
+  // would have given it, instead of half an answer it cannot parse. A failed second call changes
+  // nothing — the first answer stands as it is.
+  if (thinkingOffSetting(p.model.id)) {
+    try {
+      const second = await anthropicOnce(p, apiKey, true)
+      return { ...second, usage: sumAnthropicUsage(first.usage, second.usage), retriedWithoutThinking: true }
+    } catch { /* fall through to the first answer */ }
+  }
+  // Nothing visible at all: the limit went on thinking. An error is recorded as a failed call; an
+  // empty string would be recorded as a success and read by the caller as "the model said nothing".
+  if (!first.text.replace(/^\{$/, '').trim()) throw new LlmTruncatedError('anthropic stop_reason=max_tokens, no text')
+  return first
 }
 
 async function anthropicStream(p: LlmStreamParams, apiKey: string): Promise<LlmStreamResult> {

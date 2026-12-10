@@ -75,6 +75,12 @@ export interface UsageRecord {
   latencyMs: number
   ok: boolean
   error?: string | null
+  /**
+   * How the answer ended, normalised: 'end' | 'max_tokens' | the provider's own word. A call that
+   * stopped at the output limit is `ok` (the provider answered) and still not a whole answer — the
+   * daily watch over a switched default counts it (lib/models/autoUpgrade.ts).
+   */
+  stopReason?: string | null
   meta?: LlmUsageMeta
 }
 
@@ -106,6 +112,7 @@ export async function recordUsage(rec: UsageRecord): Promise<number | null> {
       latency_ms: Math.max(0, Math.round(rec.latencyMs)),
       ok: rec.ok,
       error: rec.error ? String(rec.error).slice(0, 300) : null,
+      stop_reason: rec.stopReason ? String(rec.stopReason).slice(0, 40) : null,
     })
     if (error) console.warn('[ai-usage] insert failed:', error.message)
   } catch (e) {

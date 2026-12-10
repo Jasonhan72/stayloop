@@ -19,6 +19,15 @@
 //   classify   app/api/classify-files/route.ts  jsonMode, 2500
 //   forensics  lib/forensics/image-ocr.ts       prefillJson, 4000
 //   screening  app/api/screen-score/route.ts    streamed, temperature 0, jsonMode, 6000
+//
+// A slot is more than one call site, and the one that breaks first is the one with the least room for
+// the answer (2026-12-09: Haiku 5.5 passed the 4000-token OCR trial and then cut off the 400-token
+// credit-report verdict in production, because it thinks before answering and thinking counts against
+// the limit). So the two document slots are tried a second time at the smallest limit any of their
+// call sites uses (`TIGHTEST_CALL`, pinned to the call sites by tests/modelThinkingBudget20261210):
+//   classify   app/api/household/extract/route.ts   1000, no JSON flag
+//   forensics  lib/forensics/index.ts (the judge)    400, jsonMode
+// And an answer that stops at the output limit fails the trial whatever was read out of it.
 import { llmChat, llmChatStream, type ChatContentBlock, type LlmChatParams } from '@/lib/llmChat'
 import type { CatalogModel, ModelSlot } from '@/lib/modelConfig'
 import { TRIAL_LETTER_PDF_BASE64, TRIAL_STUB_PNG_BASE64 } from './trialFixtures'
@@ -107,6 +116,24 @@ function documentContent(): ChatContentBlock[] {
 
 type Call = { params: Omit<LlmChatParams, 'model' | 'signal' | 'meta'>; stream: boolean; check: (raw: string) => string | null; timeoutMs: number }
 
+/**
+ * The smallest answer limit among a slot's call sites, with that call site's JSON flags. The other
+ * two slots have one caller-set limit each and the main trial already uses it.
+ */
+export const TIGHTEST_CALL: Partial<Record<ModelSlot, { maxTokens: number; jsonMode?: true; prefillJson?: true }>> = {
+  classify: { maxTokens: 1000 },
+  forensics: { maxTokens: 400, jsonMode: true },
+}
+
+/** Every call of a slot's trial: the main one first, then the tightest call site's limit where the slot has one. */
+export function trialCalls(slot: ModelSlot, model: Pick<CatalogModel, 'provider'>): Call[] {
+  const main = trialCall(slot, model)
+  const tight = TIGHTEST_CALL[slot]
+  if (!tight) return [main]
+  const { jsonMode: _j, prefillJson: _p, ...rest } = main.params
+  return [main, { ...main, params: { ...rest, ...tight } }]
+}
+
 export function trialCall(slot: ModelSlot, model: Pick<CatalogModel, 'provider'>): Call {
   const compat = model.provider === 'openai-compat'
   const docs = { messages: [{ role: 'user' as const, content: documentContent() }], check: checkDocumentAnswer }
@@ -122,26 +149,47 @@ export function trialCall(slot: ModelSlot, model: Pick<CatalogModel, 'provider'>
   }
 }
 
-/** One trial of one model on one slot's task. Never throws. Recorded in ai_usage under slot `test`, so it never counts as the slot's own traffic. */
+/** The answer stopped at the output limit: whatever was read out of it, a real call with a longer answer would have been cut. */
+export const CUT_OFF = 'the answer was cut off at the output limit (max_tokens)'
+/** llmChat had to ask a second time with thinking off (lib/llmChat.ts): the model thinks past the allowance on a five-value answer. */
+export const NEEDED_RETRY = 'the answer only fitted on a second call with thinking off'
+
+/**
+ * One trial of one model on one slot's task (two calls on the document slots). Never throws. The time
+ * reported is all of the slot's calls together, so a current default and a candidate are compared on
+ * the same work. Recorded in ai_usage under slot `test`, so it never counts as the slot's own traffic.
+ */
 export async function runTrial(slot: ModelSlot, model: CatalogModel, actorId: string | null = null): Promise<TrialResult> {
-  const call = trialCall(slot, model)
-  const base: LlmChatParams = { ...call.params, model, signal: AbortSignal.timeout(call.timeoutMs), meta: { userId: actorId, slot: 'test', source: `model-upgrade/trial:${slot}` } }
   const t0 = Date.now()
-  try {
-    let text: string
-    if (call.stream) {
-      const r = await llmChatStream(base)
-      if (r.streamError) return { ok: false, latencyMs: Date.now() - t0, error: `stream error: ${r.streamError}` }
-      if (!r.sawStop) return { ok: false, latencyMs: Date.now() - t0, error: 'the stream ended without a clean stop' }
-      text = r.text
-    } else {
-      text = (await llmChat(base)).text
+  const calls = trialCalls(slot, model)
+  for (let i = 0; i < calls.length; i++) {
+    const call = calls[i]
+    const where = i === 0 ? '' : ` (at the slot's smallest limit, ${call.params.maxTokens})`
+    const fail = (error: string): TrialResult => ({ ok: false, latencyMs: Date.now() - t0, error: `${error}${where}`.slice(0, 300) })
+    const base: LlmChatParams = { ...call.params, model, signal: AbortSignal.timeout(call.timeoutMs), meta: { userId: actorId, slot: 'test', source: `model-upgrade/trial:${slot}${i === 0 ? '' : ':tight'}` } }
+    try {
+      let text: string
+      let stopReason: string | undefined
+      if (call.stream) {
+        const r = await llmChatStream(base)
+        if (r.streamError) return fail(`stream error: ${r.streamError}`)
+        if (!r.sawStop) return fail('the stream ended without a clean stop')
+        text = r.text
+        stopReason = r.stopReason
+      } else {
+        const r = await llmChat(base)
+        if (r.retriedWithoutThinking) return fail(NEEDED_RETRY)
+        text = r.text
+        stopReason = r.stopReason
+      }
+      if (stopReason === 'max_tokens') return fail(CUT_OFF)
+      const wrong = call.check(text || '')
+      if (wrong) return fail(wrong)
+    } catch (e) {
+      return fail(String(e instanceof Error ? e.message : e))
     }
-    const wrong = call.check(text || '')
-    return wrong ? { ok: false, latencyMs: Date.now() - t0, error: wrong } : { ok: true, latencyMs: Date.now() - t0 }
-  } catch (e) {
-    return { ok: false, latencyMs: Date.now() - t0, error: String(e instanceof Error ? e.message : e).slice(0, 300) }
   }
+  return { ok: true, latencyMs: Date.now() - t0 }
 }
 
 /**

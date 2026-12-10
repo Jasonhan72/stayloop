@@ -374,6 +374,30 @@ export function supportsAssistantPrefill(model: string): boolean {
   return /^claude-haiku-4-5/.test(model)
 }
 
+/**
+ * Claude 5-series models think before they answer unless the request says otherwise, and what they
+ * think counts against `max_tokens` (vendor docs: Haiku 5.5, Sonnet 5, Sonnet 5.5 and Opus 5 run
+ * adaptive thinking when `thinking` is omitted; Opus 5.5 and the Fable line always think). Haiku 4.5,
+ * Sonnet 4.6 and the Opus 4 line think only when asked. Every call site's output limit was set for a
+ * model that does not think: 2026-12-09, a day on Haiku 5.5, 13 of 54 forensics answers stopped at
+ * the limit with the JSON unfinished. llmChat adds the room (lib/llmChat.ts `anthropicThinkingPlan`).
+ */
+export function thinksByDefault(model: string): boolean {
+  return /^claude-(opus-5|sonnet-5|haiku-5|fable|mythos)/.test(model)
+}
+
+/**
+ * The `thinking` value that turns thinking off, or null where the model has none. Sonnet 5.5 rejects
+ * `disabled` and takes `between_tools`; no other model takes `between_tools`; Opus 5.5 and the Fable
+ * line cannot be turned off at all.
+ */
+export function thinkingOffSetting(model: string): { type: 'disabled' } | { type: 'between_tools' } | null {
+  if (!thinksByDefault(model)) return null
+  if (/^claude-sonnet-5-5(?!\d)/.test(model)) return { type: 'between_tools' }
+  if (/^claude-(opus-5-5(?!\d)|fable|mythos)/.test(model)) return null
+  return { type: 'disabled' }
+}
+
 // ── Server-side resolution with per-isolate cache ────────────────────────────
 
 const CACHE_TTL_MS = 60_000
