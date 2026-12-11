@@ -195,7 +195,10 @@ export default function ModelUpgradePanel({ zh, catalog, values, onChanged }: { 
               </ul>
               <div className="mt-2 text-body-3">
                 {report.prices.read
-                  ? (zh ? `公开价目表${report.dry_run ? '能补' : '补了'} ${report.prices.filled.length} 个模型的单价${report.prices.filled.length ? `（${report.prices.filled.join('、')}）` : ''}。` : `The public price table ${report.dry_run ? 'can fill' : 'filled'} ${report.prices.filled.length} model price(s)${report.prices.filled.length ? ` (${report.prices.filled.join(', ')})` : ''}.`)
+                  ? (zh ? `公开价目表${report.dry_run ? '能补' : '补了'} ${report.prices.filled.length} 个模型的单价${report.prices.filled.length ? `（${report.prices.filled.join('、')}）` : ''}。` : `The public price table ${report.dry_run ? 'can fill' : 'filled'} ${report.prices.filled.length} model price(s)${report.prices.filled.length ? ` (${report.prices.filled.join(', ')})` : ''}.`) +
+                    ((report.prices.updated || []).length
+                      ? (zh ? `有 ${report.prices.updated.length} 个模型的单价${report.dry_run ? '会' : '已经'}跟着价目表更新：${report.prices.updated.join('；')}。` : ` ${report.prices.updated.length} price(s) ${report.dry_run ? 'would follow' : 'followed'} the table: ${report.prices.updated.join('; ')}.`)
+                      : '')
                   : (zh ? '这次没读到公开价目表：没有单价的模型不参与比较。' : 'The public price table could not be read: unpriced models were not compared.')}
               </div>
             </>

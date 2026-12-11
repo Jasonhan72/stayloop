@@ -13,7 +13,8 @@ import { carriesForwardedMail, ownWords } from '@/lib/assistantMail/handoff'
 import { RECEIPT_MAX_LINES, type TurnReceipt } from '@/lib/agent/receipt'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import type { AgentRole, DraftListing, ListingCard, MemoryItem, WorkflowState } from '@/lib/agent/types'
-import { buildSystemPrompt, RENEWAL_INTENT_RE, renewalPlaybook, renewalLeaseFallback, landlordRenewalFacts, landlordListingsBlock, OUT_OF_PROVINCE_FACTS_HEADING } from '@/lib/agent/prompts'
+import { asksAboutRentIncrease } from '@/lib/agent/rentIncreaseAsk'
+import { buildSystemPrompt, RENEWAL_INTENT_RE, renewalPlaybook, renewalLeaseFallback, landlordRenewalFacts, landlordListingsBlock, OUT_OF_PROVINCE_FACTS_HEADING, OUTPUT_FORMAT_TAIL, REFORMAT_ASK } from '@/lib/agent/prompts'
 import { parseTurnDocuments, extractAttachmentTexts, renderDocumentBlocks, detectDocumentProvince, type TurnDocument } from '@/lib/agent/attachmentText'
 import { ANON_TURNS_PER_HOUR, ANON_TURNS_SITE_PER_HOUR } from '@/lib/agent/anonLimits'
 import { hasUnfilledTemplate, applyGuardrail, dropDoneSignOff, plainLiveWording, sanitizeDraftListing, dropUnsaidDraftFacts, nonOntarioProvince, provinceOfDraft, provinceOfOwnedListingInMessage, type TurnOutput } from '@/lib/agent/guardrail'
@@ -473,8 +474,11 @@ export async function POST(req: Request) {
   // Landlords asking about renewal get the same RTA facts (guideline by effective year, N1, the 2018
   // exemption) — without them the model quotes an old 2.5% (homepage example, 2026-10-01).
   // (Turned off below when the turn is clearly about the landlord's listing in another province.)
+  // 2026-12-10: also when the question never says 涨租 —「月租 2400，2027 年最多能涨到多少」 got no facts and
+  // three models answered that the 2027 guideline was not published (lib/agent/rentIncreaseAsk.ts).
   let landlordRenewalCtx =
-    role === 'landlord' && (RENEWAL_INTENT_RE.test(message) || RENEWAL_INTENT_RE.test(histUserText))
+    role === 'landlord' &&
+    (RENEWAL_INTENT_RE.test(message) || RENEWAL_INTENT_RE.test(histUserText) || asksAboutRentIncrease(message) || asksAboutRentIncrease(histUserText))
   // Lease-derived market hints (area/beds), used when the model's search
   // object doesn't carry them — the negotiation evidence should be priced
   // against WHERE THE TENANT LIVES, not a generic Toronto sample.
@@ -822,6 +826,10 @@ export async function POST(req: Request) {
     }
   }
 
+  // Everything that is appended after the 输出格式 section is in place (account facts, retrieved passages,
+  // notices, another province's facts): the last thing the model reads is the output contract again.
+  system += OUTPUT_FORMAT_TAIL
+
   // Build the user turn — text (+ attachment note) and any image blocks for Vision.
   // PDFs that went through extraction carry their own block above; the "not extracted" note is
   // only for the other non-image files (e.g. .docx).
@@ -993,6 +1001,27 @@ export async function POST(req: Request) {
   // Log the head of what came back and retry ONCE on the built-in default before the canned line.
   if (!parsed || typeof parsed.reply !== 'string') {
     console.warn(`[agent/turn] unparseable reply from ${modelUsed} (${raw.length} chars): ${raw.slice(0, 300).replace(/\s+/g, ' ')}`)
+    // 2026-12-10: a real answer written as plain prose, outside the JSON object (Gemini 4 Hydrogen: about one
+    // turn in six). Ask the SAME model to put that answer into the contract — one more call on the model the
+    // account is on, streamed like any other — instead of a second answer from the built-in default at several
+    // times the price and twice the wait. If that does not parse either, the prose itself is the reply
+    // (salvageReply, below); the built-in default is asked only when there is no prose to fall back on.
+    const prose = turnDef ? salvageReply(raw) : ''
+    if (prose && turnDef) {
+      try {
+        const { text: rawFix } = await callTurnModel({
+          model: turnDef, system,
+          messages: [{ role: 'user', content: userContent }, { role: 'assistant', content: raw.slice(0, 8000) }, { role: 'user', content: REFORMAT_ASK }],
+          maxTokens: turnDef.provider === 'openai-compat' ? 4000 : 2500, temperature: 0.2, jsonMode: turnDef.provider === 'openai-compat',
+          signal: AbortSignal.timeout(45000), meta: { userId: linked ? linked.userId : anonymous ? null : turnUserId, slot: 'turn', source: 'agent/turn-reformat' },
+        })
+        const fixed = safeParseJson(rawFix)
+        if (fixed && typeof fixed.reply === 'string') { parsed = fixed; raw = rawFix }
+        else { replyStreamer?.reset(); console.warn(`[agent/turn] reformat on ${turnDef.id} still unparseable (${rawFix.length} chars)`) }
+      } catch (e) { replyStreamer?.reset(); console.warn('[agent/turn] reformat after a prose reply failed', String((e as Error)?.message || '').slice(0, 160)) }
+    }
+  }
+  if ((!parsed || typeof parsed.reply !== 'string') && !salvageReply(raw)) {
     const catalogForRetry = await getCatalog()
     const retryDef = (turnDef && turnDef.id !== DEFAULT_MODELS.turn ? (findModel(DEFAULT_MODELS.turn, catalogForRetry) as CatalogModel | undefined) : null) ?? turnDef
     if (retryDef) {

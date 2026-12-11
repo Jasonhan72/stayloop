@@ -15,6 +15,7 @@
 // - 全部命中时总长 ≤ 2,500 字（tests/v1stage2_tenantFacts.spec.ts 钉住）。
 // - 这是信息，不是个案法律意见（Law Society Act s.1(5)–(6)）：末尾固定给 LTB /
 //   社区法律诊所入口。
+import { RENT_INCREASE_ASK_RE } from '@/lib/agent/rentIncreaseAsk'
 import { GUIDELINE_TEXT, N1_NOTICE_DAYS, N4_MAIL_DEEMED_SERVICE_DAYS, N4_TERMINATION_DAYS, PERSISTENT_LATE_COUNT, PERSISTENT_LATE_GRACE_DAYS, PERSISTENT_LATE_WINDOW_MONTHS } from '@/lib/ontario/rules'
 
 export type TenantFactKey =
@@ -75,7 +76,8 @@ export const TENANT_FACTS: TenantFact[] = [
   {
     key: 'rentIncrease',
     title: '涨租(指针;续约专线激活时跳过)',
-    keywords: /涨租|漲租|加租|涨房租|租金上涨|涨租金|rent\s*increase|\bN1\b|指导比例|指导线|guideline/i,
+    // 2026-12-10: plus the wider net — 「房东明年最多能涨多少」 has none of the fixed words (lib/agent/rentIncreaseAsk.ts).
+    keywords: new RegExp(`涨租|漲租|加租|涨房租|租金上涨|涨租金|rent\\s*increase|\\bN1\\b|${RENT_INCREASE_ASK_RE.source}`, 'i'),
     text: `- 涨租:提前至少 ${N1_NOTICE_DAYS} 天书面 N1、12 个月一次;不超过生效年份的指导比例(${GUIDELINE_TEXT.zh};2018-11-15 后首次入住的不受上限)(RTA s.116、s.119、s.120、s.6.1);超线须 LTB 批准 AGI(s.126)。`,
   },
   {

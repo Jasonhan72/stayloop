@@ -10,7 +10,7 @@ import { compareVersions, isNewerOnSameLine, isSmallerTier, isSpecialisedVariant
 import { PRICED_VENDORS, parsePublicPriceList, priceSourceMark, publicPriceKey, tierFromPricing } from '@/lib/models/publicPrices'
 import { DEFAULT_PRICE_RATIO, decide, outcomeText, parseUpgradeConfig, planSlot, priceRatio, shouldRollBack, type SlotOutcome, type UpgradeConfig } from '@/lib/models/upgradePlan'
 import { TRIAL_EXPECTED, TRIAL_TURN_REASONING, checkDocumentAnswer, checkTurnAnswer, firstJsonObject, latencyAcceptable, trialCall } from '@/lib/models/trial'
-import { pricePatches, withPatches } from '@/lib/models/autoUpgrade'
+import { pricePatches, repricedLine, withPatches } from '@/lib/models/autoUpgrade'
 import { inferDefaults } from '@/lib/modelDiscovery'
 import { MODEL_SLOTS, type CatalogModel } from '@/lib/modelConfig'
 
@@ -335,6 +335,40 @@ describe('public list prices', () => {
     expect(after[1].pricing).toEqual({ input: 0.7, output: 3.5 })
     expect(after[3].pricing).toBeUndefined()
     expect(priceSourceMark('2026-12-14T13:55:00.000Z')).toBe('public:openrouter 2026-12-14')
+  })
+  it('2026-12-10: a price that came from the table follows the table; a typed price and an unchanged one do not move', () => {
+    const mark = 'public:openrouter 2026-12-10'
+    const cat = [
+      // filled from the table at the introductory price; the table now carries another figure
+      m('gemini-3.8-flash', G, [0.4, 2], '2026-09-02T00:00:00.000Z', { priceSource: mark, note: 'Google · 由「发现新模型」加入 · 自动发现 2026-10-12', costTier: '低' }),
+      // filled from the table and still what the table says (cache prices included): nothing to write
+      m('claude-sonnet-5-5', A, undefined, '2026-09-29T00:00:00.000Z', { pricing: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }, priceSource: mark }),
+      // typed by an admin (no mark): never touched, whatever the table says
+      m('gpt-6.2-sol', O, [9, 9], '2026-11-17T00:00:00.000Z'),
+    ]
+    const patches = pricePatches(cat, table, '2027-01-04T13:55:00.000Z')
+    expect(patches.map((p) => p.id)).toEqual(['gemini-3.8-flash'])
+    expect(patches[0]).toMatchObject({ priced: false, repriced: { was: { input: 0.4, output: 2 }, now: { input: 0.825, output: 4.125 } } })
+    expect(patches[0].patch).toMatchObject({ price_input_per_m: 0.825, price_output_per_m: 4.125, price_cache_read_per_m: 0.0825, price_cache_write_per_m: null, price_source: 'public:openrouter 2027-01-04' })
+    expect(patches[0].patch).toMatchObject({ cost_tier: '低' }) // the label was the discovery's guess, so it follows the price ($4.125 is still 低)
+    expect(repricedLine(patches[0])).toBe('gemini-3.8-flash $0.4 / $2 → $0.825 / $4.125')
+    const after = withPatches(cat, patches)
+    expect(after[0]).toMatchObject({ pricing: { input: 0.825, output: 4.125, cacheRead: 0.0825 }, priceSource: 'public:openrouter 2027-01-04' })
+    expect(after[2].pricing).toEqual({ input: 9, output: 9 })
+    // the column holds four decimals: a figure that differs only past that is the same price
+    const fine = pricePatches([m('claude-sonnet-5-5', A, undefined, '2026-09-29T00:00:00.000Z', { pricing: { input: 2, output: 10, cacheRead: 0.10004, cacheWrite: 2.5 }, priceSource: mark })], table, '2027-01-04T13:55:00.000Z')
+    expect(fine).toEqual([])
+    // a cache price alone is corrected without being reported as a price change
+    const cacheOnly = pricePatches([m('claude-sonnet-5-5', A, undefined, '2026-09-29T00:00:00.000Z', { pricing: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 }, priceSource: mark })], table, '2027-01-04T13:55:00.000Z')
+    expect(cacheOnly).toHaveLength(1)
+    expect(cacheOnly[0].repriced).toBeUndefined(); expect(cacheOnly[0].priced).toBe(false)
+    expect(cacheOnly[0].patch).toMatchObject({ price_cache_read_per_m: 0.1 })
+    // the report names what moved, and the weekly email and the back office both say so
+    const src = read('lib/models/autoUpgrade.ts')
+    expect(src).toContain("const fromPublicTable = (m: CatalogModel) => !!m.pricing && /^public:/.test(m.priceSource || '')")
+    expect(src).toContain('if (p.repriced) report.prices.updated.push(repricedLine(p))')
+    expect(src).toContain('个模型的单价跟着价目表变了')
+    expect(read('components/admin/ModelUpgradePanel.tsx')).toContain('report.prices.updated')
   })
   it('an unreadable table is "not read", never "no prices"; the request carries no key', () => {
     const src = read('lib/models/publicPrices.ts')

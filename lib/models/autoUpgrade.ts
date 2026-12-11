@@ -26,7 +26,7 @@ import { sendEmail } from '@/lib/email'
 import { fetchPublicPrices, priceSourceMark, publicPriceKey, tierFromPricing, type PublicPrice } from './publicPrices'
 import { latencyAcceptable, runTrial } from './trial'
 import {
-  SLOT_NAMES, UPGRADE_CONFIG_KEY, WATCH_DAYS, decide, outcomeText, parseUpgradeConfig, planSlot, shouldRollBack,
+  SLOT_NAMES, UPGRADE_CONFIG_KEY, WATCH_DAYS, decide, outcomeText, parseUpgradeConfig, planSlot, shouldRollBack, usd,
   type Basis, type Candidate, type SlotOutcome, type SlotPlan, type TrialResult, type UpgradeConfig, type UpgradeReport,
 } from './upgradePlan'
 
@@ -72,9 +72,23 @@ async function readDefaults(admin: SupabaseClient, catalog: CatalogModel[]): Pro
 /** Rows whose 费用档 nobody chose: the discovery wrote it from the model's name. */
 const tierWasGuessed = (m: CatalogModel) => !m.builtin && /自动发现|由「发现新模型」加入/.test(m.note || '')
 
-export type PricePatch = { id: string; patch: Record<string, unknown>; priced: boolean }
+/** `priced` = a price where there was none; `repriced` = a price this job filled earlier that the table has since changed. */
+export type PricePatch = { id: string; patch: Record<string, unknown>; priced: boolean; repriced?: { was: { input: number; output: number }; now: { input: number; output: number } } }
 
-/** What the public table adds to the catalogue: a price where there is none, a release date where there is none. Pure. */
+/** A price this job wrote itself: taken from the public table, and nobody has typed over it since (an admin's edit clears the mark). */
+const fromPublicTable = (m: CatalogModel) => !!m.pricing && /^public:/.test(m.priceSource || '')
+/** The price columns are numeric(10,4): compare what the column can hold, or a five-decimal cache price would be rewritten every week. */
+const stored = (n: number | undefined): number | null => (n === undefined ? null : Math.round(n * 1e4) / 1e4)
+const samePrice = (a: NonNullable<CatalogModel['pricing']>, p: PublicPrice) =>
+  stored(a.input) === stored(p.input) && stored(a.output) === stored(p.output) && stored(a.cacheRead) === stored(p.cacheRead) && stored(a.cacheWrite) === stored(p.cacheWrite)
+
+/**
+ * What the public table adds to the catalogue: a price where there is none, a release date where there is
+ * none — and (2026-12-10) the table's current figure for a price that came from the table in the first
+ * place. A vendor's price moves (Gemini 3.8 Flash doubles on 2027-01-01); a price filled once and never
+ * read again would leave the usage ledger at half the bill and the tier comparison judging against a price
+ * nobody pays. A price an admin typed, and a builtin list price, are never touched. Pure.
+ */
 export function pricePatches(catalog: CatalogModel[], table: Map<string, PublicPrice>, nowIso: string): PricePatch[] {
   const out: PricePatch[] = []
   for (const m of catalog) {
@@ -82,7 +96,8 @@ export function pricePatches(catalog: CatalogModel[], table: Map<string, PublicP
     const p = key ? table.get(key) : undefined
     if (!p) continue
     const patch: Record<string, unknown> = {}
-    if (!m.pricing) {
+    const moved = fromPublicTable(m) && !samePrice(m.pricing!, p)
+    if (!m.pricing || moved) {
       patch.price_input_per_m = p.input
       patch.price_output_per_m = p.output
       patch.price_cache_read_per_m = p.cacheRead ?? null
@@ -91,10 +106,19 @@ export function pricePatches(catalog: CatalogModel[], table: Map<string, PublicP
       if (tierWasGuessed(m)) patch.cost_tier = tierFromPricing(p)
     }
     if (!m.releasedAt && p.releasedAt) patch.released_at = p.releasedAt
-    if (Object.keys(patch).length) out.push({ id: m.id, patch, priced: 'price_input_per_m' in patch })
+    if (!Object.keys(patch).length) continue
+    // Reported as repriced only when the input or output price moved; a cache price alone is updated quietly.
+    const headline = moved && (stored(m.pricing!.input) !== stored(p.input) || stored(m.pricing!.output) !== stored(p.output))
+    out.push({
+      id: m.id, patch, priced: !m.pricing,
+      ...(headline ? { repriced: { was: { input: m.pricing!.input, output: m.pricing!.output }, now: { input: p.input, output: p.output } } } : {}),
+    })
   }
   return out
 }
+
+/** 「gemini-3.8-flash $0.825 / $4.125 → $1.65 / $8.25」 — one repriced model, for the report. */
+export const repricedLine = (p: PricePatch): string => (p.repriced ? `${p.id} ${usd(p.repriced.was)} → ${usd(p.repriced.now)}` : p.id)
 
 /** The same patches applied in memory — what a dry run plans against. */
 export function withPatches(catalog: CatalogModel[], patches: PricePatch[]): CatalogModel[] {
@@ -159,7 +183,7 @@ export async function runAutoUpgrade(admin: SupabaseClient, opts: { dryRun?: boo
   const dryRun = !!opts.dryRun
   const actorId = opts.actorId ?? null
   const now = new Date().toISOString()
-  const report: UpgradeReport = { checked_at: now, enabled: false, dry_run: dryRun, prices: { read: false, filled: [], dated: 0 }, slots: [] }
+  const report: UpgradeReport = { checked_at: now, enabled: false, dry_run: dryRun, prices: { read: false, filled: [], updated: [], dated: 0 }, slots: [] }
   const cfg = await readUpgradeConfig(admin)
   report.enabled = cfg.enabled
   if (!cfg.enabled) return report
@@ -175,6 +199,7 @@ export async function runAutoUpgrade(admin: SupabaseClient, opts: { dryRun?: boo
     if (dryRun) {
       catalog = withPatches(catalog, patches)
       report.prices.filled = patches.filter((p) => p.priced).map((p) => p.id)
+      report.prices.updated = patches.filter((p) => p.repriced).map(repricedLine)
       report.prices.dated = patches.filter((p) => 'released_at' in p.patch).length
     } else {
       const written = new Set<string>()
@@ -184,6 +209,7 @@ export async function runAutoUpgrade(admin: SupabaseClient, opts: { dryRun?: boo
         if (error || !(data || []).length) continue
         written.add(p.id)
         if (p.priced) report.prices.filled.push(p.id)
+        if (p.repriced) report.prices.updated.push(repricedLine(p))
         if ('released_at' in p.patch) report.prices.dated++
       }
       __resetModelConfigCaches()
@@ -366,7 +392,7 @@ export async function emailUpgradeSummary(admin: SupabaseClient, r: UpgradeRepor
   const html = `<div style="${WRAP}">
 <p>默认模型每周检查（${r.checked_at.slice(0, 16).replace('T', ' ')} UTC）。只在同一家厂商、同一条型号线上换更新的版本；单价查不到、比现用的贵 15% 以上、或进了更高一档费用档的不换；换之前先做一遍这一格的验收。</p>
 <ul>${r.slots.map((s) => li(slotLine(s))).join('')}</ul>
-<p>${r.prices.read ? `公开价目表补了 ${r.prices.filled.length} 个模型的单价${r.prices.filled.length ? `（${r.prices.filled.map(esc).join('、')}）——来自第三方价目表，后台标着「待核对」` : ''}。` : '这次没读到公开价目表，没有单价的模型照旧不参与比较。'}</p>
+<p>${r.prices.read ? `公开价目表补了 ${r.prices.filled.length} 个模型的单价${r.prices.filled.length ? `（${r.prices.filled.map(esc).join('、')}）——来自第三方价目表，后台标着「待核对」` : ''}。${r.prices.updated.length ? `有 ${r.prices.updated.length} 个模型的单价跟着价目表变了：${r.prices.updated.map(esc).join('；')}——用量记账和「同档」的比较从现在起按新价算。` : ''}` : '这次没读到公开价目表，没有单价的模型照旧不参与比较。'}</p>
 <p>自动换的每一格之后七天里出错明显变多会自动换回来。要手动换回、接受或拒绝建议、改每一格的方式：<a href="https://www.stayloop.ai/admin/models">/admin/models</a></p></div>`
   const res = await sendEmail({ to: emails, subject: `Stayloop 默认模型：换了 ${switched} 格 · ${proposed} 条建议等你定`, html, text: JSON.stringify(r, null, 1) })
   return res.ok ? emails.length : 0

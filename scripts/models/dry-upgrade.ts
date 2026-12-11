@@ -44,7 +44,7 @@ async function main() {
   const started = Date.now()
   const r = await up.runAutoUpgrade(admin, { dryRun: true })
   if (!r.enabled) { console.log('The switch (app_config.model_upgrade) is off: nothing was checked.'); return }
-  console.log(r.prices.read ? `Public price table read: it can fill ${r.prices.filled.length} price(s) and date ${r.prices.dated} model(s).` : 'The public price table could not be read: unpriced models are not compared.')
+  console.log(r.prices.read ? `Public price table read: it can fill ${r.prices.filled.length} price(s), update ${r.prices.updated.length}${r.prices.updated.length ? ` (${r.prices.updated.join('; ')})` : ''} and date ${r.prices.dated} model(s).` : 'The public price table could not be read: unpriced models are not compared.')
   for (const s of r.slots) {
     console.log(`\n[${s.slot}] mode=${s.mode} result=${s.result}${s.note ? ` note=${s.note}` : ''}`)
     console.log('  ' + plan.outcomeText(s, 'zh', true))

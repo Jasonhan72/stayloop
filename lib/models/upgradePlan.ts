@@ -199,7 +199,8 @@ export type UpgradeReport = {
   checked_at: string
   enabled: boolean
   dry_run: boolean
-  prices: { read: boolean; filled: string[]; dated: number }
+  /** filled = a price where there was none; updated = a price taken from the table earlier that the table has since changed (「id $a / $b → $c / $d」). */
+  prices: { read: boolean; filled: string[]; updated: string[]; dated: number }
   slots: SlotOutcome[]
 }
 

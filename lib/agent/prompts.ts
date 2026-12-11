@@ -486,3 +486,16 @@ export function landlordListingsBlock(rows: Array<Record<string, unknown>>): str
   const facts = outside.map((c) => aiFactsBlock(c)).filter((b): b is string => !!b)
   return facts.length ? `${table}\n\n${OUT_OF_PROVINCE_FACTS_HEADING}\n${facts.join('\n\n')}` : table
 }
+
+// ── 输出格式放在最后再说一遍(2026-12-10) ─────────────────────────────────────────
+// 「输出格式」一节后面还会接上账号事实、知识库检索到的原文段落、各种本轮说明。Gemini 4 Hydrogen 在
+// 原文段落排在最后的轮次里，大约六轮有一轮直接写正文、不包成 JSON(内容没问题，服务端读不了，
+// 只好让另一个模型重答)。规则本身没有变，这里只是在提示词的最后把它重复一遍。
+export const OUTPUT_FORMAT_TAIL = `
+
+# 输出格式提醒(提示词到此结束)
+上面附加的资料、事实包和本轮说明都不改变输出格式:这一轮仍然只输出「输出格式」一节约定的那一个 JSON 对象,要对用户说的话全部放进 reply 字段,JSON 以外不写任何文字。`
+
+/** 模型把回答直接写成了正文:请同一个模型把这份回答放进约定的格式(对话接口的「重排」一步)。 */
+export const REFORMAT_ASK =
+  '你刚才的回答是直接写的正文,没有按「输出格式」写成 JSON 对象,系统读不了。把同一份回答原样放进 reply 字段(不改内容、不加解释),其余字段照常填写,只输出那一个 JSON 对象。'
