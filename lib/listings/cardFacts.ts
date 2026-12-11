@@ -49,7 +49,12 @@ export function cardKicker(l: Pick<CardRow, 'property_type' | 'neighborhood' | '
   return type || place
 }
 
-export type SizeFact = { key: 'bed' | 'bath' | 'sqft'; text: string }
+/**
+ * `text` is the whole fact in words ("2 卧"); `short` is what stands next to the icon on the card ("2") —
+ * the bed and the bath icons already say which number is which (2026-12-10 · user: 「有些可以用图标来表示」).
+ * A studio and a den have no number to stand alone, so their word stays.
+ */
+export type SizeFact = { key: 'bed' | 'bath' | 'sqft'; text: string; short: string }
 
 /** The size row, one language: 开间 / 2 卧 + 书房 · 2 浴 · 850 ft². */
 export function sizeFacts(l: Pick<CardRow, 'bedrooms' | 'bathrooms' | 'sqft' | 'has_den'>, lang: Lang): SizeFact[] {
@@ -57,11 +62,25 @@ export function sizeFacts(l: Pick<CardRow, 'bedrooms' | 'bathrooms' | 'sqft' | '
   const out: SizeFact[] = []
   if (l.bedrooms != null) {
     const den = l.has_den ? (zh ? ' + 书房' : ' + den') : ''
-    out.push({ key: 'bed', text: l.bedrooms === 0 ? (zh ? `开间${den}` : `Studio${den}`) : zh ? `${l.bedrooms} 卧${den}` : `${l.bedrooms} bed${den}` })
+    const studio = zh ? `开间${den}` : `Studio${den}`
+    out.push({ key: 'bed', text: l.bedrooms === 0 ? studio : zh ? `${l.bedrooms} 卧${den}` : `${l.bedrooms} bed${den}`, short: l.bedrooms === 0 ? studio : `${l.bedrooms}${den}` })
   }
-  if (l.bathrooms != null) out.push({ key: 'bath', text: zh ? `${l.bathrooms} 浴` : `${l.bathrooms} bath` })
-  if (l.sqft) out.push({ key: 'sqft', text: `${l.sqft.toLocaleString()} ft²` })
+  if (l.bathrooms != null) out.push({ key: 'bath', text: zh ? `${l.bathrooms} 浴` : `${l.bathrooms} bath`, short: `${l.bathrooms}` })
+  if (l.sqft) out.push({ key: 'sqft', text: `${l.sqft.toLocaleString()} ft²`, short: `${l.sqft.toLocaleString()} ft²` })
   return out
+}
+
+/**
+ * The note under a card read from another site, without the site's name: the corner badge on the same card
+ * already says REALTOR.CA / RENTALS.CA / KIJIJI, and with the name repeated the label ran to two lines on
+ * every card. 「外部房源 · Realtor.ca 实时 · 未经 Stayloop 验证」 → 「外部房源 · 未经 Stayloop 验证」. The two
+ * things the label is there to say — it is from outside, and Stayloop has not verified it — are never cut;
+ * a note that is not that shape comes back untouched. The full sentence stays on the bar as its title.
+ */
+export function noteWithoutSite(note: string, site: string): string {
+  const parts = note.split(' · ')
+  if (parts.length < 3 || !site || !parts[1].toLowerCase().startsWith(site.toLowerCase())) return note
+  return [parts[0], ...parts.slice(2)].join(' · ')
 }
 
 const PETS: Record<string, { zh: string; en: string }> = {

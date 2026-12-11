@@ -986,7 +986,7 @@ function FavSnapshotCard({ f, zh, onToggleFav }: {
     <>
       <div
         style={{
-          aspectRatio: '1.5',
+          aspectRatio: '16 / 9',
           background: f.image
             ? `url(${f.image}) center/cover no-repeat, linear-gradient(135deg,#D4C4A8,#94815C)`
             : 'linear-gradient(135deg,#D4C4A8,#94815C)',

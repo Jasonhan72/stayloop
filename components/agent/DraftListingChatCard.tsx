@@ -201,7 +201,7 @@ export default function DraftListingChatCard({ draft, onPublished }: Props) {
 
       {/* image — same aspect as ListingChatCard */}
       <div
-        className="relative aspect-[1.5/1] w-full cursor-pointer bg-surface-chip"
+        className="relative aspect-[16/9] w-full cursor-pointer bg-surface-chip"
         style={hasPhotos ? { backgroundImage: `url(${photos[photoIdx]})`, backgroundSize: 'cover', backgroundPosition: 'center' } : undefined}
         onClick={() => !hasPhotos && fileRef.current?.click()}
       >

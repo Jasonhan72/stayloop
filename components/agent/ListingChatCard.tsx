@@ -5,13 +5,17 @@
 // search result into the card's words and the few parts that differ. Stayloop
 // listings link internally; cards read from another site (Realtor.ca / Rentals.ca /
 // Kijiji) open that site in a new tab and carry their note bar; commercial spaces show their own price basis and specs.
+//
+// 2026-12-10 (the card was too tall): a card from another site said the site three times — the corner badge,
+// a 「挂牌 · Realtor.ca」 line and the note bar. The badge stays; the line is shown only when it has a
+// brokerage to name; the note bar keeps 「外部房源 · 未经 Stayloop 核验」 and drops the name (noteWithoutSite).
 import { resolveList } from '@/lib/listingLang'
 import { listedByName } from '@/lib/listings/listedBy'
 import { EXTERNAL_SOURCE_LABEL, isExternalSource } from '@/lib/listings/externalSources'
 import ListingCardView, { type CardSize } from '@/components/listings/ListingCardView'
 import { useT } from '@/lib/i18n'
 import { favKey, useFavorites } from '@/lib/favorites'
-import { cardAddress, cardFacts, cardKicker, sizeFacts } from '@/lib/listings/cardFacts'
+import { cardAddress, cardFacts, cardKicker, noteWithoutSite, sizeFacts } from '@/lib/listings/cardFacts'
 import { stampForTier } from '@/lib/passportStamps'
 import type { ListingCard } from '@/lib/agent/types'
 
@@ -59,14 +63,22 @@ export default function ListingChatCard({ l }: { l: ListingCard }) {
           ? `${l.sqft.toLocaleString()} sqft`
           : null
     : null
+  // The same three facts as sizeFacts, as ranges: the icon carries the number, the words are for a screen reader.
+  const rangedSize = (): CardSize[] => {
+    const out: CardSize[] = []
+    const beds = rng(l.beds, l.beds_max)
+    const studio = zh ? '开间' : 'Studio'
+    if (beds) out.push({ key: 'bed', text: `${beds} ${zh ? '卧' : 'bed'}`, short: beds })
+    else out.push({ key: 'bed', text: l.beds === 0 ? studio : `${l.beds} ${zh ? '卧' : 'bed'}`, short: l.beds === 0 ? studio : `${l.beds}` })
+    if (l.baths) { const b = `${rng(l.baths, l.baths_max) ?? l.baths}`; out.push({ key: 'bath', text: `${b} ${zh ? '浴' : 'bath'}`, short: b }) }
+    const area = rng(l.sqft_min, l.sqft_max) ? `${rng(l.sqft_min, l.sqft_max)} ft²` : l.sqft ? `${l.sqft.toLocaleString()} ft²` : null
+    if (area) out.push({ key: 'sqft', text: area, short: area })
+    return out
+  }
   const size: CardSize[] = commercial
     ? ([(zh ? l.property_type : l.property_type_en || l.property_type) || (zh ? '商业空间' : 'Commercial'), sqftLabel].filter(Boolean) as string[]).map((text) => ({ text }))
     : ranged
-      ? ([
-          rng(l.beds, l.beds_max) ? `${rng(l.beds, l.beds_max)} ${zh ? '卧' : 'bed'}` : l.beds === 0 ? (zh ? '开间' : 'Studio') : `${l.beds} ${zh ? '卧' : 'bed'}`,
-          l.baths ? `${rng(l.baths, l.baths_max) ?? l.baths} ${zh ? '卫' : 'bath'}` : null,
-          rng(l.sqft_min, l.sqft_max) ? `${rng(l.sqft_min, l.sqft_max)} sqft` : l.sqft ? `${l.sqft.toLocaleString()} sqft` : null,
-        ].filter(Boolean) as string[]).map((text) => ({ text }))
+      ? rangedSize()
       : sizeFacts({ bedrooms: l.beds, bathrooms: l.baths ?? null, sqft: l.sqft ?? null, has_den: den }, L)
   const kicker = commercial
     ? [l.neighborhood, l.city].filter(Boolean).join(zh ? '，' : ', ')
@@ -77,7 +89,7 @@ export default function ListingChatCard({ l }: { l: ListingCard }) {
   const noteText = zh ? l.note : l.note_en || l.note
 
   const priceNode = commercial && l.rate_psf ? (
-    <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.01em', marginTop: 6 }} data-testid="card-price">
+    <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.01em', lineHeight: 1.25 }} data-testid="card-price">
       ${l.rate_psf.toLocaleString()}
       <span className="ml-1 text-[12px] font-medium text-body-3">{zh ? '/sqft/年 净租' : '/sqft/yr net'}</span>
       {l.monthly_all_in ? (
@@ -87,20 +99,20 @@ export default function ListingChatCard({ l }: { l: ListingCard }) {
       ) : null}
     </div>
   ) : commercial && l.price_basis === 'unknown' ? (
-    <div style={{ fontSize: 20, fontWeight: 700, marginTop: 6 }} data-testid="card-price">{zh ? '价格面议' : 'Price on request'}</div>
+    <div style={{ fontSize: 20, fontWeight: 700, lineHeight: 1.25 }} data-testid="card-price">{zh ? '价格面议' : 'Price on request'}</div>
   ) : external && l.price_max != null && l.price_max > l.price ? (
-    <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.01em', marginTop: 6 }} data-testid="card-price">
+    <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.01em', lineHeight: 1.25 }} data-testid="card-price">
       ${l.price.toLocaleString()}–${l.price_max.toLocaleString()}
       <span className="ml-1 text-[12px] font-medium text-body-3">{zh ? '/月 · 按户型' : '/mo · by unit'}</span>
     </div>
   ) : undefined
 
-  const sourceLine = (
+  // A card from another site: the line is there for the listing brokerage (no smaller than the facts above) and,
+  // on a commercial space, the MLS number. With neither it would only say the site's name a second time.
+  const sourceLine = external && !(l.source === 'realtor' && (l.brokerage || (commercial && l.mls))) ? null : (
     <div style={{ fontSize: 13, color: '#3F3F46', marginTop: 4 }} data-testid="card-brokerage">
       {external
-        ? l.source === 'realtor'
-          ? <>{zh ? '挂牌 · ' : 'Listed by '}<b style={{ fontWeight: 600, color: '#171717' }}>{l.brokerage || 'Realtor.ca'}</b>{commercial && l.mls ? ` · MLS ${l.mls}` : ''}</>
-          : <>{zh ? '来源 · ' : 'From '}<b style={{ fontWeight: 600, color: '#171717' }}>{siteName}</b></>
+        ? <>{zh ? '挂牌 · ' : 'Listed by '}<b style={{ fontWeight: 600, color: '#171717' }}>{l.brokerage || 'Realtor.ca'}</b>{commercial && l.mls ? ` · MLS ${l.mls}` : ''}</>
         : l.listed_by
         ? <>{zh ? '经纪挂牌 · ' : 'Listed by '}{listedByName(l.listed_by, zh)}{' · '}<b style={{ fontWeight: 600, color: '#171717' }}>{l.listed_by.brokerage}</b></>
         : <>{zh ? '房东直租 · ' : 'Direct from landlord · '}<b style={{ fontWeight: 600, color: '#171717' }}>Stayloop</b></>}
@@ -145,7 +157,7 @@ export default function ListingChatCard({ l }: { l: ListingCard }) {
       sourceLine={sourceLine}
       amenities={amenities}
       chips={warns.length || (!external && l.tier) ? chips : null}
-      note={noteText ? { text: noteText, tone: external ? 'external' : 'info' } : null}
+      note={noteText ? { text: external ? noteWithoutSite(noteText, siteName) : noteText, full: noteText, tone: external ? 'external' : 'info' } : null}
     />
   )
 }
