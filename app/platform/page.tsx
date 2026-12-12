@@ -33,6 +33,8 @@ import { useT, type Lang } from '@/lib/i18n'
 import { PRODUCT_PAGE_MODULES, RESOURCE_NAV } from '@/lib/nav/siteNav'
 import { PROVIDER_ACCENT, ROLE_THEME } from '@/lib/roleTheme'
 import { moduleInChat, type ModuleAsk } from '@/lib/agent/productModules'
+import { inChatOnPage } from '@/lib/agent/inChatIndex'
+import InChatLine from '@/components/agent/InChatLine'
 import { assistantPromptHref } from '@/lib/homeDeepLink'
 
 type Bi = { zh: string; en: string }
@@ -176,11 +178,11 @@ const H2 = 'mt-2 text-[26px] font-semibold leading-tight tracking-[-0.02em] text
 const JUMP = 'flex min-h-[40px] items-center rounded-full border border-line-divider bg-white px-4 text-[13.5px] font-semibold text-ink transition hover:border-brand hover:text-brand'
 
 /** The sentences that start a module in the AI conversation: each one a link into that role's AI Agent page, sent on arrival. */
-function ModuleAsks({ asks, lang, dark = false }: { asks: ModuleAsk[]; lang: Lang; dark?: boolean }) {
+function ModuleAsks({ asks, lang, dark = false, tight = false }: { asks: ModuleAsk[]; lang: Lang; dark?: boolean; /** sits right under the 「对话里能办」 line */ tight?: boolean }) {
   if (!asks.length) return null
   const zh = lang === 'zh'
   return (
-    <div className="mt-5" data-testid="platform-module-asks">
+    <div className={tight ? 'mt-3' : 'mt-5'} data-testid="platform-module-asks">
       <div className="flex items-center gap-1.5 text-[12.5px] font-semibold" style={{ color: dark ? '#93C5FD' : '#0E7FAE' }}>
         <svg aria-hidden width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></svg>
         {zh ? '也可以直接跟 AI 助理说' : 'Or just tell the AI Agent'}
@@ -276,7 +278,9 @@ export default function PlatformPage() {
                   ))}
                 </ul>
                 {d.more && <Link href={d.more.href} className="mt-4 inline-block text-[13.5px] font-semibold text-brand underline-offset-2 hover:underline">{pick(d.more.t, lang)} →</Link>}
-                <ModuleAsks asks={moduleInChat(m.href)?.asks ?? []} lang={lang} />
+                {/* what the conversation finishes of this module, named exactly (lib/agent/inChatIndex.ts) */}
+                <InChatLine items={inChatOnPage(m.href)} zh={zh} className="mt-5" testid="platform-module-inchat" />
+                <ModuleAsks asks={moduleInChat(m.href)?.asks ?? []} lang={lang} tight={inChatOnPage(m.href).length > 0} />
                 <div className="mt-auto pt-6">
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-divider pt-4">
                     <div className="flex flex-wrap gap-1.5" data-testid="platform-module-who">

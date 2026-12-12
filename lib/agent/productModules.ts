@@ -25,8 +25,10 @@
 //     the same list and a module added to the product list cannot be unknown to the conversation
 //     (tests/moduleChat20261124).
 //
-// `reach` says how far the conversation takes the module TODAY — it is a record, not a promise, and
-// nothing shows it to visitors:
+// `reach` says how far the conversation takes the module TODAY — it is a record, not a promise. Nothing
+// renders it; what visitors see is the 「对话里能办」 line under a module (lib/agent/inChatIndex.ts), which names
+// the capabilities one by one, and tests/inChatLine20261212 holds that line to this record: a role's reach is
+// 'finishes' exactly when the line names something that role has.
 //   'finishes'  the service is completed in the conversation (a card the person approves);
 //   'guides'    the conversation explains and points at the page where the person does it;
 //   'outside'   the module is itself the way other AI conversations call Stayloop.

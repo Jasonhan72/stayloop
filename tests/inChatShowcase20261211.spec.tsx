@@ -3,9 +3,10 @@
 // 这个要有个地方表达出来」 → design/ai-agent-showcase-plan-2026-12-11.md → 「按建议做」).
 //
 // Between the film and 「它提议，你决定」 the homepage shows what a sentence and a file do in the conversation:
-// one phone that plays three short scenes — a signed lease brought in, an applicant screened, a pay stub put
-// into the application pack. The rule for a demo of the product is that it uses the product's real components,
-// so the phone is the product's own chat and the product's own three cards. What keeps that honest and harmless:
+// one phone that plays five short scenes — a signed lease brought in, a month's rent recorded, an applicant
+// screened, a pay stub put into the application pack, a plumber looked for in the directory (the second and the
+// last since 2026-12-12: 「接着做第二批」). The rule for a demo of the product is that it uses the product's real
+// components, so the phone is the product's own chat and the product's own five cards. What keeps that honest and harmless:
 //   · the cards are given a sample (lib/agent/cardSamples.tsx) and, with one, read nobody's rows, call no model,
 //     upload nothing and store nothing — signed out or signed in, and even if a control in them were pressed;
 //   · only the homepage's picture mounts a sample: everywhere else the cards are exactly what they were;
@@ -49,12 +50,18 @@ import { monthlyFromPay } from '../lib/profile/packExtract'
 import { wantsLeaseImport } from '../lib/agent/leaseImportIntent'
 import { wantsScreening } from '../lib/agent/screeningIntent'
 import { wantsPackFill } from '../lib/agent/packFillIntent'
+import { wantsRentRecord } from '../lib/agent/rentRecordIntent'
+import { directoryAsk } from '../lib/agent/directoryIntent'
+import { torontoDate } from '../lib/household/ledger'
 import { replyClaimsExecution } from '../lib/agent/guardrail'
 
 const CARD: Record<SceneKey, { testid: string; step: string }> = {
   lease: { testid: 'lease-import-card', step: 'form' },
+  rent: { testid: 'rent-record-card', step: 'pick' },
   screening: { testid: 'screening-chat-card', step: 'ready' },
   pack: { testid: 'pack-fill-card', step: 'form' },
+  // the directory card calls it its state
+  directory: { testid: 'directory-chat-card', step: 'ready' },
 }
 // What the composer of a signed-in visitor asks — the same two things the film's composers on this page already
 // ask, each cached: may this account screen in the conversation, and which models may it pick. Not the cards.
@@ -76,7 +83,8 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localSto
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve() })
 const mount = (sceneKey: SceneKey, zh = true, onPlayed?: () => void) => render(<I18nProvider><InChatShowcase sceneKey={sceneKey} zh={zh} onPlayed={onPlayed} /></I18nProvider>)
 const frame = (c: ParentNode) => only<HTMLElement>(c, '[data-testid="home-inchat-frame"]')
-const cardsIn = (c: ParentNode) => all<HTMLElement>(c, '[data-testid="lease-import-card"], [data-testid="screening-chat-card"], [data-testid="pack-fill-card"]')
+const cardsIn = (c: ParentNode) => all<HTMLElement>(c, '[data-testid="lease-import-card"], [data-testid="rent-record-card"], [data-testid="screening-chat-card"], [data-testid="pack-fill-card"], [data-testid="directory-chat-card"]')
+const stepOf = (x: HTMLElement) => x.dataset.step ?? x.dataset.state
 const cardCalls = () => db.calls.filter((x) => !COMPOSER.includes(x))
 const cardFetches = () => fetched.filter((x) => !COMPOSER_FETCH.includes(x))
 
@@ -88,7 +96,7 @@ describe('the phone shows the product’s own cards, filled from a sample', () =
       const f = frame(c)
       expect([f.dataset.scene, f.dataset.phase]).toEqual([scene.key, 'shown'])
       const cards = cardsIn(f)
-      expect(cards.map((x) => [x.dataset.testid, x.dataset.step]), scene.key).toEqual([[CARD[scene.key].testid, CARD[scene.key].step]])
+      expect(cards.map((x) => [x.dataset.testid, stepOf(x)]), scene.key).toEqual([[CARD[scene.key].testid, CARD[scene.key].step]])
       // the sentence and its files are in the thread, above the reply
       expect(textOf(f)).toContain(scene.say.zh)
       for (const file of scene.files) expect(textOf(f), file.name).toContain(file.name)
@@ -131,22 +139,69 @@ describe('the phone shows the product’s own cards, filled from a sample', () =
     // what the person had already entered is said to be left alone
     expect(textOf(card)).toMatch(/没有动/)
   })
+  it('the rent: one tenancy, this month’s period ticked, the day it was due as the day it came in — and nothing recorded', async () => {
+    const { container: c } = mount('rent')
+    await flush()
+    const card = only(c, '[data-testid="rent-record-card"]')
+    expect(textOf(only(card, '[data-testid="rent-record-tenancy-one"]'))).toBe('King St W · 1207 · Mia Chen')
+    const periods = all<HTMLElement>(card, '[data-testid="rent-record-period"]')
+    expect(periods.map((p) => p.dataset.on)).toEqual(['1'])
+    const due = periods[0].dataset.due!
+    // the first of this month, by Toronto's calendar — what the tenancy page's rent tab would offer
+    expect(due).toBe(`${torontoDate().slice(0, 7)}-01`)
+    expect(textOf(periods[0])).toContain('$2,800')
+    expect(only<HTMLInputElement>(card, '[data-testid="rent-record-paid-on"]').value).toBe(due)
+    // paid on the day it was due: the card has nothing to warn about
+    expect(all(card, '[data-testid="rent-record-date-note"]')).toEqual([])
+    expect(textOf(only(card, '[data-testid="rent-record-confirm"]'))).toBe('确认记为已收')
+    expect(textOf(card)).toContain('确认之前什么都不会记')
+    expect(textOf(card)).toContain('Stayloop 不经手资金')
+  })
+  it('the directory: its own cards in its own words — two providers nobody could take for a real business, no rating, no ranking', async () => {
+    const { container: c } = mount('directory')
+    await flush()
+    const card = only(c, '[data-testid="directory-chat-card"]')
+    expect(card.dataset.kind).toBe('repairs')
+    const rows = all<HTMLElement>(card, '[data-testid="provider-card"]')
+    expect(rows.map((r) => textOf(only(r, '[data-testid="provider-card-name"]')))).toEqual(['Sample Plumbing & Drain', 'Example Pipeworks'])
+    for (const r of rows) {
+      // the badge is the directory's own working-out from the sample's credentials
+      expect(textOf(only(r, '[data-testid="provider-card-badge"]'))).toMatch(/^资质已核 · \d{4}-\d{2}-\d{2}$/)
+      // nobody reviewed a sample
+      expect(textOf(only(r, '[data-testid="provider-rating"]'))).toBe('还没有评价')
+      expect(textOf(r)).not.toMatch(/★/)
+      // an address on a reserved domain and a number from the range kept for fiction
+      const contact = textOf(only(r, '[data-testid="provider-card-contact"]'))
+      expect(contact).toMatch(/@[a-z-]+\.example/)
+      expect(contact).toMatch(/\d{3}-555-01\d{2}$/)
+    }
+    expect(textOf(only(card, '[data-testid="directory-chat-filter-trade"]'))).toContain('工种：水管')
+    expect(textOf(only(card, '[data-testid="directory-chat-count"]'))).toContain('不是推荐，也不收排名费')
+    expect(textOf(card)).toContain('试点 · 多伦多及周边')
+  })
   it('signed in, the cards still ask for nothing — and pressing what is in them does nothing', async () => {
     db.user = { id: 'u-landlord', email: 'landlord@example.org' }
     for (const scene of IN_CHAT_SCENES) {
       const { container: c, unmount } = mount(scene.key)
       await flush()
-      expect(cardsIn(c).map((x) => x.dataset.step), scene.key).toEqual([CARD[scene.key].step])
+      expect(cardsIn(c).map(stepOf), scene.key).toEqual([CARD[scene.key].step])
       // `inert` keeps a visitor's pointer and keyboard out; these events go past it on purpose
       if (scene.key === 'lease') fireEvent.click(only(c, '[data-testid="lease-import-confirm"]'))
       if (scene.key === 'pack') fireEvent.click(only(c, '[data-testid="pack-fill-confirm"]'))
+      if (scene.key === 'rent') fireEvent.click(only(c, '[data-testid="rent-record-confirm"]'))
+      if (scene.key === 'directory') {
+        for (const b of all(c, '[data-testid="provider-card-message"]')) fireEvent.click(b)
+        await flush()
+        // no form to write to anybody opens in a picture
+        expect(all(c, '[data-testid="directory-chat-write"]')).toEqual([])
+      }
       if (scene.key === 'screening') {
         fireEvent.click(only(c, '[data-testid="screening-chat-notice-box"]'))
         await flush()
         fireEvent.click(only(c, '[data-testid="screening-chat-start"]'))
       }
       await flush()
-      expect(cardsIn(c).map((x) => x.dataset.step), scene.key).toEqual([CARD[scene.key].step])
+      expect(cardsIn(c).map(stepOf), scene.key).toEqual([CARD[scene.key].step])
       expect(cardCalls(), scene.key).toEqual([])
       expect(cardFetches(), scene.key).toEqual([])
       expect(Object.keys(localStorage)).toEqual(['stayloop_lang'])
@@ -257,10 +312,11 @@ describe('the phone is a picture', () => {
 describe('a sample is the homepage’s alone', () => {
   const files = (dir: string): string[] => readdirSync(dir).flatMap((n) => { const p = join(dir, n); return statSync(p).isDirectory() ? files(p) : /\.tsx?$/.test(n) ? [p] : [] })
   const sources = ['app', 'components', 'lib'].flatMap(files)
-  it('one place mounts it, three cards read it, and the chat itself knows nothing of it', () => {
+  it('one place mounts it, five cards read it, and the chat itself knows nothing of it', () => {
     expect(sources.filter((p) => /<CardSamplesProvider\b/.test(read(p)))).toEqual(['components/home/InChatShowcase.tsx'])
     expect(sources.filter((p) => /useCardSample\(/.test(read(p)) && p !== 'lib/agent/cardSamples.tsx').sort()).toEqual([
-      'components/agent/LeaseImportChatCard.tsx', 'components/agent/PackFillChatCard.tsx', 'components/agent/ScreeningChatCard.tsx',
+      'components/agent/DirectoryChatCard.tsx', 'components/agent/LeaseImportChatCard.tsx', 'components/agent/PackFillChatCard.tsx',
+      'components/agent/RentRecordChatCard.tsx', 'components/agent/ScreeningChatCard.tsx',
     ])
     expect(read('components/agent/AgentChat.tsx')).not.toMatch(/cardSamples|useCardSample/)
     // and nothing under the screening module was touched to make the picture
@@ -270,9 +326,9 @@ describe('a sample is the homepage’s alone', () => {
   })
   it('outside the picture a card gets no sample', () => {
     const got: unknown[] = []
-    const Probe = () => { got.push(useCardSample('leaseImport'), useCardSample('screening'), useCardSample('packFill')); return null }
+    const Probe = () => { got.push(useCardSample('leaseImport'), useCardSample('screening'), useCardSample('packFill'), useCardSample('rentRecord'), useCardSample('directory')); return null }
     render(<Probe />)
-    expect(got).toEqual([null, null, null])
+    expect(got).toEqual([null, null, null, null, null])
   })
   it('in each card, every path that reads, sends or stores steps aside for a sample', () => {
     // `if (sample …) return` at the head of a reader, a sender or a writer (not the effect that applies the sample itself)
@@ -283,6 +339,12 @@ describe('a sample is the homepage’s alone', () => {
     expect(guards('components/agent/ScreeningChatCard.tsx')).toBe(5)
     // pack: reading the files, the pack itself, the start, confirm
     expect(guards('components/agent/PackFillChatCard.tsx')).toBe(4)
+    // rent: reading the ledger, the done-check, confirm
+    expect(guards('components/agent/RentRecordChatCard.tsx')).toBe(3)
+    // directory: reading the directory, opening the form to write to someone, the form itself
+    expect(guards('components/agent/DirectoryChatCard.tsx')).toBe(3)
+    // and it asks for no configuration either
+    expect(read('components/agent/DirectoryChatCard.tsx')).toContain('useMarketplaceConfig(!!sample)')
   })
 })
 
@@ -325,11 +387,15 @@ describe('the script: only what the product does today', () => {
   it('each sentence is one the product answers with that card', () => {
     const check: Record<SceneKey, (s: string) => boolean> = {
       lease: (s) => wantsLeaseImport(s),
+      // recording rent comes after the lease import in the route's order: the sentence must not be an import
+      rent: (s) => wantsRentRecord(s) && !wantsLeaseImport(s),
       screening: (s) => wantsScreening(s, 'landlord') && wantsScreening(s, 'agent'),
       pack: (s) => wantsPackFill(s),
+      // a landlord or an agent gets the maintenance list; a tenant's broken thing is a repair request instead
+      directory: (s) => directoryAsk(s, 'landlord')?.kind === 'repairs' && directoryAsk(s, 'landlord')?.trade === 'plumbing' && directoryAsk(s, 'agent')?.kind === 'repairs' && directoryAsk(s, 'tenant') === null && !wantsLeaseImport(s) && !wantsRentRecord(s),
     }
     for (const scene of IN_CHAT_SCENES) for (const said of [scene.say.zh, scene.say.en]) expect(check[scene.key](said), said).toBe(true)
-    expect(IN_CHAT_SCENES.map((s) => [s.key, s.role, s.card])).toEqual([['lease', 'landlord', 'leaseImport'], ['screening', 'landlord', 'screening'], ['pack', 'tenant', 'packFill']])
+    expect(IN_CHAT_SCENES.map((s) => [s.key, s.role, s.card])).toEqual([['lease', 'landlord', 'leaseImport'], ['rent', 'landlord', 'rentRecord'], ['screening', 'landlord', 'screening'], ['pack', 'tenant', 'packFill'], ['directory', 'landlord', 'directory']])
   })
   it('the screening scene says who it is open to', () => {
     const s = IN_CHAT_SCENES.find((x) => x.key === 'screening')!
@@ -354,8 +420,35 @@ describe('the script: only what the product does today', () => {
       expect(said.attachments?.map((a) => a.name)).toEqual(scene.files.map((f) => f.name))
       // no file content rides on the page: the attachments are names only
       for (const a of said.attachments ?? []) expect(a.dataUrl).toBe('')
-      expect((reply as unknown as Record<string, unknown>)[scene.card]).toEqual({ id: `home-sample-${scene.key}` })
+      // the directory card is also told what was asked for: a plumber, nothing else
+      expect((reply as unknown as Record<string, unknown>)[scene.card]).toEqual(scene.card === 'directory' ? { id: `home-sample-${scene.key}`, kind: 'repairs', trade: 'plumbing', language: null, city: null } : { id: `home-sample-${scene.key}` })
       expect(Object.keys(sceneSample(scene, 'shown', now))).toEqual([scene.card])
     }
+  })
+})
+
+describe('the directory’s card in a narrow column', () => {
+  // The provider card is the directory's own (one card, two homes); in the homepage's phone — and in any chat
+  // column narrower than the viewport suggests — its foot used to put the buttons beside the e-mail and break
+  // the address over three lines. The foot now follows the card's own width.
+  it('the foot goes by the card’s width, not the viewport’s — and the directory pages keep their layout', () => {
+    const card = read('components/directory/ProviderCard.tsx')
+    expect(card).toContain('<div className={`${CARD_FOOT} sl-card-foot`}>')
+    expect(card).toContain('className="sl-card-foot-row flex flex-col gap-3 border-t border-line-divider pt-4 sm:flex-row sm:items-center sm:justify-between"')
+    expect(card).toContain('className="sl-card-foot-actions flex flex-none gap-2"')
+    const css = read('app/globals.css')
+    expect(css).toContain('.sl-card-foot { container-type: inline-size; }')
+    const rule = css.slice(css.indexOf('@container (max-width: 339px)'))
+    expect(rule).toContain('.sl-card-foot .sl-card-foot-row { flex-direction: column; align-items: stretch; }')
+    expect(rule).toContain('.sl-card-foot .sl-card-foot-row > .sl-card-foot-actions > * { flex: 1 1 0%; }')
+    // a directory grid's card is never that narrow at the widths where the two sit side by side (measured: 404px and up)
+    expect(Number(/@container \(max-width: (\d+)px\)/.exec(css)![1])).toBeLessThan(400)
+  })
+
+  it('a long card is not a long wait: the pan has a ceiling', () => {
+    const src = read('components/home/InChatShowcase.tsx')
+    expect(src).toMatch(/const PAN_MAX_MS = \d+/)
+    expect(src).toContain('Math.min((to - from) / PAN_PX_PER_MS, PAN_MAX_MS)')
+    expect(Number(/const PAN_MAX_MS = (\d+)/.exec(src)![1])).toBeLessThanOrEqual(5000)
   })
 })

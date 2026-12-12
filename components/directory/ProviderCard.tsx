@@ -85,16 +85,18 @@ export default function ProviderCard({ id, name, legalName, zh, badge, rating, c
         </div>
       )}
       {detail && <div className="mt-1.5 text-[12px] leading-relaxed text-body-3" data-testid="provider-card-detail">{detail}</div>}
-      <div className={CARD_FOOT}>
-        {/* The contact details and the two actions share the foot: the address and number on the left, the buttons on the right. */}
-        <div className="flex flex-col gap-3 border-t border-line-divider pt-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className={`${CARD_FOOT} sl-card-foot`}>
+        {/* The contact details and the two actions share the foot: the address and number on the left, the buttons on the right.
+            Side by side only where the card itself is wide enough for both (globals.css .sl-card-foot, a container query):
+            the card is also shown in a chat column and in the homepage's phone, where the viewport says nothing about its width. */}
+        <div className="sl-card-foot-row flex flex-col gap-3 border-t border-line-divider pt-4 sm:flex-row sm:items-center sm:justify-between">
           {(email || phone) ? (
             <div className="flex min-w-0 flex-col gap-0.5 text-[13px]" data-testid="provider-card-contact">
               {email && <a href={`mailto:${email}`} className="break-all text-brand underline-offset-2 hover:underline">{email}</a>}
               {phone && <a href={`tel:${phone.replace(/[^\d+]/g, '')}`} className="whitespace-nowrap text-brand underline-offset-2 hover:underline">{phone}</a>}
             </div>
           ) : <span />}
-          <div className="flex flex-none gap-2">
+          <div className="sl-card-foot-actions flex flex-none gap-2">
             <Link href={href} className={CARD_VIEW} data-testid="provider-card-view">{zh ? '看主页' : 'View profile'}</Link>
             {onMessage
               ? <button type="button" onClick={onMessage} aria-expanded={!!messageOpen} className={CARD_MESSAGE} data-testid="provider-card-message">{zh ? '发消息' : 'Message'}</button>

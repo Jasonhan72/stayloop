@@ -22,6 +22,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useT } from '@/lib/i18n'
 import { useAuth } from '@/lib/useAuth'
+import { SAMPLE_UID, useCardSample } from '@/lib/agent/cardSamples'
 import { notifyFactsChanged } from '@/lib/facts/useFacts'
 import { notifyPendingChanged } from '@/lib/agent/pendingCount'
 import { rentMonthHint, type RentRecordOffer } from '@/lib/agent/rentRecordIntent'
@@ -50,7 +51,10 @@ export default function RentRecordChatCard({ offer, role, said }: { offer: RentR
   const { lang } = useT()
   const zh = lang === 'zh'
   const { user } = useAuth()
-  const uid = user?.id ?? null
+  // On the homepage the card shows a sample (lib/agent/cardSamples.tsx): its state comes from the sample, and
+  // it reads no ledger, records nothing and stores nothing.
+  const sample = useCardSample('rentRecord')
+  const uid = sample ? SAMPLE_UID : (user?.id ?? null)
   const who: RentRole | null = role === 'landlord' || role === 'tenant' ? role : null
   const fid = useId()
   const today = useMemo(() => torontoDate(), [])
@@ -69,7 +73,7 @@ export default function RentRecordChatCard({ offer, role, said }: { offer: RentR
   const acted = useRef(false)
 
   const load = useCallback(async (preselect: boolean) => {
-    if (!uid || !who) return
+    if (sample || !uid || !who) return
     try {
       const list = await loadRentTenancies(uid, who)
       setTenancies(list)
@@ -83,11 +87,17 @@ export default function RentRecordChatCard({ offer, role, said }: { offer: RentR
     } catch {
       setStep('failed')
     }
-  }, [uid, who, said, month])
+  }, [uid, who, said, month, sample])
+
+  useEffect(() => {
+    if (!sample) return
+    const listed = sample.step === 'pick'
+    setTenancies(sample.tenancies); setAt(0); setTicked(listed ? sample.ticked : []); setPaidOn(listed ? sample.paidOn : {}); setStep(sample.step)
+  }, [sample])
 
   // Recorded from this card already (in this browser): say so; otherwise read the ledger — once per card and account.
   useEffect(() => {
-    if (!uid || !who || loadedFor.current === `${uid}:${offer.id}`) return
+    if (sample || !uid || !who || loadedFor.current === `${uid}:${offer.id}`) return
     loadedFor.current = `${uid}:${offer.id}`
     try {
       const raw = window.localStorage.getItem(rentRecordDoneKey(uid, offer.id))
@@ -95,7 +105,7 @@ export default function RentRecordChatCard({ offer, role, said }: { offer: RentR
       if (d && typeof d.id === 'string' && Array.isArray(d.recorded)) { setDone(d); setStep('done'); return }
     } catch { /* no storage: the card reads the ledger */ }
     void load(true)
-  }, [uid, who, offer.id, load])
+  }, [uid, who, offer.id, load, sample])
 
   // After the person acted, keep what changed in view (the thread scrolled to its end before the card filled in).
   useEffect(() => {
@@ -122,6 +132,7 @@ export default function RentRecordChatCard({ offer, role, said }: { offer: RentR
   }
 
   async function confirm() {
+    if (sample) return
     if (!t || !canConfirm) return
     acted.current = true
     setStep('saving')

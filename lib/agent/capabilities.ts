@@ -16,16 +16,14 @@
 // as that role, to the person's own AI Agent — so it carries no fact about anyone: no address, no date, no
 // amount (the same rule as lib/agent/productModules.ts asks).
 import type { AgentRole } from './types'
+import { inChatEntry, type InChatEntry, type Words } from './inChatIndex'
 
-export type Words = { zh: string; en: string }
+export type { Words } from './inChatIndex'
 /** How the conversation answers: a form card the person fills and confirms · an approval card the assistant drafts · cards of results. */
 export type CapabilityKind = 'form' | 'approval' | 'results'
 
-export type InChatCapability = {
-  key: 'lease' | 'rent' | 'screening' | 'pack' | 'directory' | 'listings' | 'repair'
-  title: Words
-  /** who has it, in the order shown */
-  roles: AgentRole[]
+/** A capability as /ai shows it: the index's entry (name, who has it, its page — lib/agent/inChatIndex.ts) and the page's own words. */
+export type InChatCapability = InChatEntry & {
   /** the role the sentence is sent as */
   sayAs: AgentRole
   say: Words
@@ -40,9 +38,7 @@ export type InChatCapability = {
 
 export const IN_CHAT: InChatCapability[] = [
   {
-    key: 'lease',
-    title: { zh: '导入已签的租约', en: 'Bring in a signed lease' },
-    roles: ['landlord', 'tenant', 'agent'],
+    ...inChatEntry('lease'),
     sayAs: 'landlord',
     say: { zh: '我有一份签好的租约，想放进来', en: 'I have a signed lease — bring it in for me' },
     kind: 'form',
@@ -53,9 +49,7 @@ export const IN_CHAT: InChatCapability[] = [
     ],
   },
   {
-    key: 'rent',
-    title: { zh: '记租金', en: 'Record the rent' },
-    roles: ['landlord', 'tenant'],
+    ...inChatEntry('rent'),
     sayAs: 'landlord',
     say: { zh: '这个月的租金收到了，帮我记一下', en: 'This month’s rent came in — record it for me' },
     kind: 'form',
@@ -66,9 +60,7 @@ export const IN_CHAT: InChatCapability[] = [
     ],
   },
   {
-    key: 'screening',
-    title: { zh: '租客筛查', en: 'Tenant screening' },
-    roles: ['landlord', 'agent'],
+    ...inChatEntry('screening'),
     sayAs: 'landlord',
     say: { zh: '帮我查一查这个租客', en: 'Check this applicant for me' },
     kind: 'form',
@@ -80,9 +72,7 @@ export const IN_CHAT: InChatCapability[] = [
     limit: { zh: '只对有已核验房源的房东和 RECO 注册有效的经纪开放。', en: 'Open to landlords with a verified listing and to agents with a live RECO registration.' },
   },
   {
-    key: 'pack',
-    title: { zh: '填申请包', en: 'Fill the application pack' },
-    roles: ['tenant'],
+    ...inChatEntry('pack'),
     sayAs: 'tenant',
     say: { zh: '帮我把工资单放进申请包', en: 'Help me put my pay stub into my application pack' },
     kind: 'form',
@@ -93,9 +83,7 @@ export const IN_CHAT: InChatCapability[] = [
     ],
   },
   {
-    key: 'directory',
-    title: { zh: '找经纪、找师傅', en: 'Find an agent or a tradesperson' },
-    roles: ['landlord', 'tenant', 'agent'],
+    ...inChatEntry('directory'),
     sayAs: 'landlord',
     say: { zh: '帮我找个水管工', en: 'Find me a plumber' },
     kind: 'results',
@@ -106,9 +94,7 @@ export const IN_CHAT: InChatCapability[] = [
     ],
   },
   {
-    key: 'listings',
-    title: { zh: '找房', en: 'Find a home' },
-    roles: ['tenant'],
+    ...inChatEntry('listings'),
     sayAs: 'tenant',
     say: { zh: '帮我找一套能养猫的一居室', en: 'Find me a one-bedroom that allows cats' },
     kind: 'results',
@@ -121,9 +107,7 @@ export const IN_CHAT: InChatCapability[] = [
     openToVisitors: true,
   },
   {
-    key: 'repair',
-    title: { zh: '报修', en: 'Report a repair' },
-    roles: ['tenant'],
+    ...inChatEntry('repair'),
     sayAs: 'tenant',
     say: { zh: '我要报修', en: 'I need to report a repair' },
     kind: 'approval',

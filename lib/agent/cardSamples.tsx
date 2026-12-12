@@ -21,6 +21,8 @@
 // looks filled in and does nothing.
 import { createContext, useContext } from 'react'
 import type { ImportField, ImportForm } from '@/lib/household/importForm'
+import type { RentTenancy } from '@/lib/household/rentRecord'
+import type { DirectoryCredential, DirectoryProvider } from '@/lib/marketplace/directory'
 import type { PackPay } from '@/lib/profile/packExtract'
 import type { PackFillField, PackFillValues } from '@/lib/profile/packFill'
 import type { ProfileFileKind } from '@/lib/profile/types'
@@ -41,7 +43,16 @@ export type PackFillSample = {
   /** the pay as printed, for the line that says what the monthly figure was worked out from */
   pay: PackPay | null
 }
-export type CardSamples = { leaseImport?: LeaseImportSample; screening?: ScreeningSample; packFill?: PackFillSample }
+/** The rent record card: the ledger is being read · the periods that can be recorded are listed, with the ones
+ *  the person ticked and the day they gave for each. */
+export type RentRecordSample = { step: 'loading' | 'pick'; tenancies: RentTenancy[]; ticked: string[]; paidOn: Record<string, string> }
+/** The directory card, on the maintenance list: the directory is being read · its rows are in. There are no
+ *  reviews in a sample — a rating would be a number nobody gave. */
+export type DirectorySample = { step: 'loading' | 'ready'; providers: DirectoryProvider[]; creds: DirectoryCredential[] }
+export type CardSamples = {
+  leaseImport?: LeaseImportSample; screening?: ScreeningSample; packFill?: PackFillSample
+  rentRecord?: RentRecordSample; directory?: DirectorySample
+}
 
 const Ctx = createContext<CardSamples | null>(null)
 

@@ -344,3 +344,13 @@ html, body {
     .sl-reveal { animation: sl-reveal linear both; animation-timeline: view(); animation-range: entry 0% cover 28%; }
   }
 }
+
+/* The provider card's foot — contact details and the two buttons (components/directory/ProviderCard.tsx).
+   The viewport decides nothing here: the same card sits in a wide directory grid, in a chat column and in the
+   homepage's phone. Where the card is too narrow for both, the buttons go under the contact details and share
+   the row, as they do on a phone. Browsers without container queries keep the viewport's answer. */
+.sl-card-foot { container-type: inline-size; }
+@container (max-width: 339px) {
+  .sl-card-foot .sl-card-foot-row { flex-direction: column; align-items: stretch; }
+  .sl-card-foot .sl-card-foot-row > .sl-card-foot-actions > * { flex: 1 1 0%; }
+}

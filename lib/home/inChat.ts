@@ -1,10 +1,15 @@
 // 「在对话里办完」 on the homepage (2026-12-11, design/ai-agent-showcase-plan-2026-12-11.md): what a sentence and
-// a file do in the conversation, as three short scenes the product's own chat and cards play
+// a file do in the conversation, as five short scenes the product's own chat and cards play
 // (components/home/InChatShowcase.tsx). This file is the script: who says what, which files ride on the
 // message, what the assistant answers, and the sample each card shows (lib/agent/cardSamples.tsx).
 //
 // What a scene may say is what the product does today for an ordinary signed-in account of that role:
 //   lease      any signed-in role brings a signed lease in (lib/agent/leaseImportIntent.ts);
+//   rent       a landlord or a tenant records a period of rent (lib/agent/rentRecordIntent.ts);
+//   directory  a landlord or an agent asks for a tradesperson and gets the directory's own rows
+//              (lib/agent/directoryIntent.ts — a tenant's broken thing is a repair request instead). The
+//              providers in the sample are named 「Sample …」 and 「Example …」 on purpose: a made-up name that
+//              sounded real could be a real business, shown here with a 「资质已核」 badge it never earned;
 //   screening  a landlord with a verified listing of their own, or an agent with a live RECO registration
 //              (lib/screening/chatGate.ts) — the scene carries that sentence as its `note`;
 //   pack       a tenant fills the application pack from a pay stub (lib/agent/packFillIntent.ts).
@@ -24,7 +29,7 @@ export type Bi = { zh: string; en: string }
 export const IN_CHAT_FRAME = 'h-[500px] sm:h-[560px] lg:h-[640px]'
 export const IN_CHAT_WIDTH = 'mx-auto w-full max-w-[400px]'
 
-export type SceneKey = 'lease' | 'screening' | 'pack'
+export type SceneKey = 'lease' | 'rent' | 'screening' | 'pack' | 'directory'
 export type SceneFile = { name: string; type: string; size: number }
 /** Whose phone a scene is on — two of the film's three people. */
 export type ScenePerson = 'sarah' | 'mia'
@@ -68,6 +73,19 @@ export const IN_CHAT_SCENES: InChatScene[] = [
     card: 'leaseImport',
   },
   {
+    key: 'rent',
+    person: 'sarah',
+    role: 'landlord',
+    who: { zh: '房东 · 租客', en: 'Landlord · tenant' },
+    say: { zh: '这个月的租金收到了', en: 'This month’s rent came in' },
+    files: [],
+    reply: {
+      zh: '好，在这里记。下面这张卡列出这份租约还没记的账期：勾上这一期，选好是哪天收到的，点确认才会记上。记上之后改不了，所以日期由你来定。',
+      en: 'Sure, right here. The card below lists the periods on this tenancy that are not recorded yet: tick this one, say which day it came in, and it is recorded only when you confirm. A record cannot be changed afterwards, so the date is yours to give.',
+    },
+    card: 'rentRecord',
+  },
+  {
     key: 'screening',
     person: 'sarah',
     role: 'landlord',
@@ -96,5 +114,18 @@ export const IN_CHAT_SCENES: InChatScene[] = [
       en: 'Sure. The card below reads the employer, the job title and the income from the pay stub and fills only what your pack still lacks; it is written once you have checked and confirmed.',
     },
     card: 'packFill',
+  },
+  {
+    key: 'directory',
+    person: 'sarah',
+    role: 'landlord',
+    who: { zh: '房东 · 经纪', en: 'Landlord · agent' },
+    say: { zh: '帮我找个水管工', en: 'Find me a plumber' },
+    files: [],
+    reply: {
+      zh: '可以。下面是目录卡，按目录固定的顺序列出做水管的服务商。卡上是谁我看不到，也不做推荐；看中了哪一家，可以在卡上直接给对方发消息。',
+      en: 'Yes. The card below is the directory’s own: providers who do plumbing, in the directory’s fixed order. I cannot see who is on it and I recommend nobody; you can write to any of them from the card.',
+    },
+    card: 'directory',
   },
 ]

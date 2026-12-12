@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useT } from '@/lib/i18n'
 import { useAuth } from '@/lib/useAuth'
+import { SAMPLE_UID, useCardSample } from '@/lib/agent/cardSamples'
 import AgentCard from '@/components/directory/AgentCard'
 import AgentContact from '@/components/directory/AgentContact'
 import ProviderCard from '@/components/directory/ProviderCard'
@@ -47,8 +48,11 @@ export default function DirectoryChatCard({ offer, role }: { offer: DirectoryOff
   const { lang } = useT()
   const zh = lang === 'zh'
   const { user } = useAuth()
-  const uid = user?.id ?? null
-  const { graceDays } = useMarketplaceConfig()
+  // On the homepage the card shows a sample (lib/agent/cardSamples.tsx): its rows come from the sample, and it
+  // reads no directory, asks for no configuration and opens no form to write to anybody.
+  const sample = useCardSample('directory')
+  const uid = sample ? SAMPLE_UID : (user?.id ?? null)
+  const { graceDays } = useMarketplaceConfig(!!sample)
   const [trade, setTrade] = useState<Trade | null>(offer.trade)
   const [language, setLanguage] = useState<string | null>(offer.language)
   const [city, setCity] = useState<string | null>(offer.city)
@@ -64,7 +68,7 @@ export default function DirectoryChatCard({ offer, role }: { offer: DirectoryOff
   const agentLanguage = kind === 'agents' ? language : null
   const agentArea = kind === 'agents' ? city : null
   const load = useCallback(async () => {
-    if (!uid) return
+    if (sample || !uid) return
     const n = ++seq.current
     setFailed(false)
     try {
@@ -77,8 +81,17 @@ export default function DirectoryChatCard({ offer, role }: { offer: DirectoryOff
     } catch {
       if (n === seq.current) { setData(null); setFailed(true) }
     }
-  }, [uid, kind, agentLanguage, agentArea])
+  }, [uid, kind, agentLanguage, agentArea, sample])
   useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    if (!sample) return
+    setFailed(false)
+    setData(sample.step === 'ready' ? { kind: 'repairs', providers: sample.providers, creds: sample.creds, reviews: [] } : null)
+  }, [sample])
+  const write = (key: string) => {
+    if (sample) return
+    setWriting((w) => (w === key ? null : key))
+  }
 
   const today = useMemo(() => new Date(), [])
   const rows = useMemo(() => {
@@ -165,17 +178,17 @@ export default function DirectoryChatCard({ offer, role }: { offer: DirectoryOff
             {page.map((r) => (
               <div key={r.key} data-testid="directory-chat-entry">
                 {r.agent
-                  ? <AgentCard agent={r.agent} zh={zh} onMessage={() => setWriting((w) => (w === r.key ? null : r.key))} messageOpen={writing === r.key} />
+                  ? <AgentCard agent={r.agent} zh={zh} onMessage={() => write(r.key)} messageOpen={writing === r.key} />
                   : r.card && (
                     <ProviderCard
                       id={r.card.id} name={r.card.name} legalName={r.card.legalName} zh={zh}
                       testid={r.card.professional ? 'professional-provider' : 'provider-card'}
                       badge={r.card.badge} rating={r.card.rating} chips={r.card.chips} cities={r.card.cities} detail={r.card.detail}
                       email={r.card.email} phone={r.card.phone} photoUrl={providerPhotoUrl(r.card.photoKey)} languages={r.card.languages}
-                      onMessage={() => setWriting((w) => (w === r.key ? null : r.key))} messageOpen={writing === r.key}
+                      onMessage={() => write(r.key)} messageOpen={writing === r.key}
                     />
                   )}
-                {writing === r.key && (
+                {writing === r.key && !sample && (
                   <div className="mt-2 rounded-xl border border-line-divider bg-white px-3 pb-3 pt-2.5" data-testid="directory-chat-write">
                     <div className="text-[13px] font-semibold text-ink">{zh ? `给 ${r.agent ? r.agent.name : r.card!.name} 发消息` : `Message ${r.agent ? r.agent.name : r.card!.name}`}</div>
                     {r.agent

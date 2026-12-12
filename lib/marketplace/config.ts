@@ -23,8 +23,14 @@ export function fetchMarketplaceConfig(): Promise<MarketplaceClientConfig> {
   return cached
 }
 
-export function useMarketplaceConfig(): MarketplaceClientConfig {
+/** `skip`: the caller is showing a sample (lib/agent/cardSamples.tsx) and asks the server nothing — it gets the defaults. */
+export function useMarketplaceConfig(skip = false): MarketplaceClientConfig {
   const [cfg, setCfg] = useState<MarketplaceClientConfig>(DEFAULT)
-  useEffect(() => { let on = true; void fetchMarketplaceConfig().then((c) => { if (on) setCfg(c) }); return () => { on = false } }, [])
+  useEffect(() => {
+    if (skip) return
+    let on = true
+    void fetchMarketplaceConfig().then((c) => { if (on) setCfg(c) })
+    return () => { on = false }
+  }, [skip])
   return cfg
 }

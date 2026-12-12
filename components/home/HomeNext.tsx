@@ -39,6 +39,8 @@ import { GUIDELINE_TEXT, ONTARIO_RULES, ruleById, type Rule } from '@/lib/ontari
 import type { AgentRole } from '@/lib/agent/types'
 import { ROLE_THEME } from '@/lib/roleTheme'
 import { IN_CHAT_FRAME, IN_CHAT_SCENES, IN_CHAT_WIDTH, type SceneKey } from '@/lib/home/inChat'
+import { inChatFor } from '@/lib/agent/inChatIndex'
+import InChatLine from '@/components/agent/InChatLine'
 
 type Bi = { zh: string; en: string }
 const pick = (b: Bi, lang: Lang) => (lang === 'zh' ? b.zh : b.en)
@@ -618,7 +620,7 @@ function InChat({ lang }: { lang: Lang }) {
                 ? '签好的租约、工资单、申请人的材料，直接发给 AI 助理。它读出内容、填好卡片；你核对、确认，才保存。'
                 : 'Send the AI Agent a signed lease, a pay stub or an applicant’s documents. It reads them and fills in a card; nothing is saved until you have checked it and confirmed.'}
             </p>
-            <ul className="mt-4 space-y-2 sm:mt-7 sm:space-y-2.5" data-testid="home-inchat-says">
+            <ul className="mt-4 space-y-2 sm:mt-7" data-testid="home-inchat-says">
               {IN_CHAT_SCENES.map((s) => {
                 const on = s.key === scene
                 return (
@@ -628,14 +630,17 @@ function InChat({ lang }: { lang: Lang }) {
                       aria-pressed={on}
                       onClick={() => { setAuto(false); setScene(s.key) }}
                       data-testid={`home-inchat-say-${s.key}`}
-                      className={`block w-full max-w-[540px] rounded-2xl border bg-white px-4 py-2.5 text-left transition sm:py-3 ${on ? 'border-[#00ACE4] shadow-[0_10px_24px_-18px_rgba(0,172,228,0.9)]' : 'border-line-divider hover:border-[#00ACE4]'}`}
+                      className={`block w-full max-w-[540px] rounded-2xl border bg-white px-4 py-2 text-left transition sm:py-2.5 ${on ? 'border-[#00ACE4] shadow-[0_10px_24px_-18px_rgba(0,172,228,0.9)]' : 'border-line-divider hover:border-[#00ACE4]'}`}
                     >
-                      <span className="flex items-center gap-1.5 text-[12px] font-semibold text-body-3">
-                        <span aria-hidden className="h-1.5 w-1.5 flex-none rounded-full" style={{ background: ROLE_THEME[s.role].accent }} />
-                        {pick(s.who, lang)}
+                      {/* five sentences: each is one row — the sentence, then who can say it (on a row of its own only where the two do not fit) */}
+                      <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                        <span className="min-w-0 text-[15px] font-semibold leading-[1.5] text-ink sm:text-[16px]">{zh ? `「${s.say.zh}」` : `“${s.say.en}”`}</span>
+                        <span className="flex flex-none items-center gap-1.5 text-[12px] font-semibold text-body-3">
+                          <span aria-hidden className="h-1.5 w-1.5 flex-none rounded-full" style={{ background: ROLE_THEME[s.role].accent }} />
+                          {pick(s.who, lang)}
+                        </span>
                       </span>
-                      <span className="mt-0.5 block text-[16px] font-semibold leading-[1.5] text-ink">{zh ? `「${s.say.zh}」` : `“${s.say.en}”`}</span>
-                      {s.note && <span className="mt-1 block text-[13px] leading-[1.6] text-body-3">{pick(s.note, lang)}</span>}
+                      {s.note && <span className="mt-1 block text-[12.5px] leading-[1.55] text-body-3 sm:text-[13px]">{pick(s.note, lang)}</span>}
                     </button>
                   </li>
                 )
@@ -799,6 +804,8 @@ function RolePanel({ role, lang, tint, flip }: { role: HomeRole; lang: Lang; tin
           <Link key={m.href} href={m.href} className={TEXT_LINK} title={pick(m.s, lang)}>{pick(m.h, lang)} →</Link>
         ))}
       </div>
+      {/* what this identity's conversation finishes today, from the list /ai is built on (a provider has no AI Agent of its own) */}
+      {r.key !== 'provider' && <InChatLine items={inChatFor(r.key)} zh={zh} as={r.key} className="mt-3 max-w-[560px]" testid="role-inchat" />}
       <Link href={r.href} className="sl-btn-secondary mt-6 inline-flex text-center [text-wrap:balance] sm:mt-8">{withName(r.cta, lang)}</Link>
     </Panel>
   )

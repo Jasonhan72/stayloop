@@ -31,6 +31,8 @@ const AFTER_READING_MS = 1500
 /** how long the top of the filled-in card is held before the thread pans down it, how fast it pans, and how long its end is held */
 const HOLD_MS = 1700
 const PAN_PX_PER_MS = 0.11
+/** …but never longer than this: the directory's card is two cards long, and a pan that slow would be a wait */
+const PAN_MAX_MS = 4600
 const REST_MS = 2600
 /** how much of the card's head has to fit under the sentence for the thread to start at its very top */
 const CARD_HEAD_PX = 200
@@ -105,7 +107,7 @@ export default function InChatShowcase({ sceneKey, zh, onPlayed }: { sceneKey: S
         const from = thread.scrollTop
         const to = thread.scrollHeight - thread.clientHeight
         if (to <= from + 1) { finished(); return }
-        const ms = (to - from) / PAN_PX_PER_MS
+        const ms = Math.min((to - from) / PAN_PX_PER_MS, PAN_MAX_MS)
         let t0 = 0
         const step = (t: number) => {
           if (!t0) t0 = t
