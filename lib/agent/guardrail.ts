@@ -80,7 +80,8 @@ const NOT_A_DEED_AFTER = /^\s*(?:的|后|之后|以后|前|之前|时|期间|与
 const ZH_QUESTION = /吗|是否|有没有|是不是|有无|能否|可否|哪些|哪个|什么时候|何时|多久/
 const ZH_CONDITIONAL = /如果|如若|如已|假如|假设|要是|一旦|万一|除非|只要|只有|倘若|若(?!干)|当.{0,14}时|即使|哪怕|无论|不管|凡是|比如|例如|的话|情况下|情形下/
 // 请 as a request, not the 请 in 申请 / 邀请 / 聘请.
-const ZH_ADVICE = /(?:^|[^申邀聘])请|确认|确保|检查|核对|核实|记得|务必|建议|需要|应该|应当|必须|可以|才能|不得|不能|不要|是指|指的是|意味着|视为|通常|一般/
+// 就行 / 即可 / 才算 / 才行 (2026-12-11): 「邮件发给房东就行了」「本人提交了才算」 say what is enough, not what was done.
+const ZH_ADVICE = /(?:^|[^申邀聘])请|确认|确保|检查|核对|核实|记得|务必|建议|需要|应该|应当|必须|可以|才能|不得|不能|不要|是指|指的是|意味着|视为|通常|一般|就行|即可|才算|才行/
 const ZH_FIRST_PERSON = /我|(?:帮|替|为|给|代)(?:你|您)/
 const ZH_PARTY = '房东|业主|租客|房客|租户|对方|双方|申请人|担保人|经纪|中介|服务商|师傅|物业|管理处|LTB|委员会|仲裁庭|法庭|法院|法警|市府|政府|银行|雇主|保险公司|他们|她们|他|她|你们|你|您'
 // 「房东已…」 anywhere in the clause, or a clause whose subject is that party (「房东安排好了师傅」).
@@ -101,16 +102,42 @@ const EN_ADVICE = /\b(?:should|must|needs? to|can|could|would|will|may|might|hav
 const EN_FIRST_PERSON = /\b(?:i|we)\b|\b(?:i|we)['\u2019](?:ve|m|d)\b/i
 const EN_OTHER_SUBJECT = new RegExp(String.raw`\b(?:landlord|tenant|applicant|guarantor|agent|broker|provider|contractor|board|ltb|court|sheriff|bank|employer|they|he|she|you)\b(?:'s|\u2019s)?\s+(?:(?:has|have|had|already|just|then|also)\s+)*(?:${EXEC_VERBS_EN})\b`, 'i')
 
-function clauseClaimsExecution(text: string, hypothetical: boolean, question: boolean, inDraft: boolean): boolean {
+// ── Telling the reader where and how (2026-12-11) ───────────────────────────
+// A landlord asked where the verification link is sent from. The answer ended 「别的页面（包括租客申请列表）
+// 发不了。」 and got the note: the 「申请 / 消息 / 邮件 … 发 … 了」 pattern read the noun 「申请」 as the thing sent
+// and the 了 of 「不了」 as done. The same pattern put the note under the assistant's own 「我发不了邮件」.
+// An answer that points the way reports nothing; three shapes of it reached the patterns (the third, what
+// is enough — 「邮件发给房东就行了」 — is four words in ZH_ADVICE above):
+// 1. Cannot. 「发不了」「提交不了」「发不出去了」「无法发送」 say the thing can NOT be done. They are blanked before
+//    the clause is searched for a deed — only the verb and its own complement, so a claim beside it still
+//    counts (「之前发不了的邮件我已经发出去了」), and so does a 了 that belongs to another verb (「消息我发了
+//    但他回不了」). 「不到」 is not on the list: 「邮件已发送不到一小时」 is a report.
+// 2. The result of a step the reader takes. 「点一下发送，消息就发出去了」: an earlier clause of the same
+//    sentence is a step on the screen and nobody's 我, and this clause reaches its verb through 就. With 已
+//    in it, or 早就 / 昨天就, or any first person, it is a report again (「你打开申请页看一下，申请已经提交了」).
+const ZH_OUTBOUND = `${EXEC_VERBS_ZH}|交|递|发`
+const ZH_CANNOT = new RegExp(
+  `(?:无法|没法|没办法|未能|没能)(?:再|继续)?(?:${ZH_OUTBOUND})|(?:${ZH_OUTBOUND})不(?:了|出去|出来|上去?|过去)了?`,
+  'g',
+)
+// 「点」 as a tap, not the 点 of 「8 点」「一点」: only before what one taps.
+const ZH_READER_STEP = /点击|点选|点开|(?<![\d零一二三四五六七八九十两半几]\s?)点(?=一下|\s|提交|发送|确认|保存|完成|按钮)|按下|按一下|打开|进入(?!通知)|选中|勾选|填好|填完|填写|上传|复制|粘贴|输入/
+// 就 straight after the thing sent (or opening the clause): 「申请就发给房东了」, never 「申请早就提交了」.
+const ZH_THEN_RESULT = new RegExp(`(?:^[\\s·•\\-]*|邮件|消息|申请)就(?:会|能|可以|自动|直接|马上|立刻|立即)*(?:${ZH_OUTBOUND})`)
+
+function clauseClaimsExecution(text: string, hypothetical: boolean, question: boolean, inDraft: boolean, afterReaderStep = false): boolean {
+  const zh = CJK_CHAR.test(text)
+  const said = zh ? text.replace(ZH_CANNOT, ' ') : text
   let deed = false
-  for (const m of text.matchAll(new RegExp(EXECUTED_CLAIM.source, 'gi'))) {
-    if (!NOT_A_DEED_AFTER.test(text.slice((m.index ?? 0) + m[0].length))) { deed = true; break }
+  for (const m of said.matchAll(new RegExp(EXECUTED_CLAIM.source, 'gi'))) {
+    if (!NOT_A_DEED_AFTER.test(said.slice((m.index ?? 0) + m[0].length))) { deed = true; break }
   }
   if (!deed || hypothetical || question) return false
-  if (inDraft) return (CJK_CHAR.test(text) ? ZH_BENEFACTIVE : EN_BENEFACTIVE).test(text)
-  if (CJK_CHAR.test(text)) {
+  if (inDraft) return (zh ? ZH_BENEFACTIVE : EN_BENEFACTIVE).test(text)
+  if (zh) {
     if (ZH_QUESTION.test(text)) return false
     if (ZH_FIRST_PERSON.test(text)) return true
+    if (afterReaderStep && ZH_THEN_RESULT.test(text) && !/已|曾/.test(text)) return false
     return !ZH_ADVICE.test(text) && !ZH_OTHER_SUBJECT.test(text)
   }
   if (EN_QUESTION.test(text)) return false
@@ -130,10 +157,13 @@ export function replyClaimsExecution(reply: string): boolean {
       const asks = /[？?]\s*$/.test(sentence)
       const clauses = sentence.split(/[，,、：:]+|\s[—–-]\s/).filter((c) => c.trim())
       let hypothetical = false
+      let readerStep = false
       for (let i = 0; i < clauses.length; i++) {
         const c = clauses[i]
         if ((CJK_CHAR.test(c) ? ZH_CONDITIONAL : EN_CONDITIONAL).test(c)) hypothetical = true
-        if (clauseClaimsExecution(c, hypothetical, asks && i === clauses.length - 1, inDraft)) return true
+        // A step on the screen that is not the assistant's own (「我点了发送，消息就发出去了」 stays a claim).
+        if (ZH_READER_STEP.test(c) && !ZH_FIRST_PERSON.test(c)) readerStep = true
+        if (clauseClaimsExecution(c, hypothetical, asks && i === clauses.length - 1, inDraft, readerStep)) return true
       }
     }
     // The sentence that introduces a draft is still the assistant's own; what follows it is not.

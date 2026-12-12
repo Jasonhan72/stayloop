@@ -5,6 +5,11 @@
 // in the tenant's own voice (「我在 10 月 2 日提交了报修」). Production: 5 hits in ~107 turns; of the test
 // accounts' 60 stored replies the old rule flagged 6 — three model replies, all of them false alarms.
 // Now a reply claims execution only when a clause says so in the assistant's own voice.
+//
+// 2026-12-11 · the note again, under 「别的页面（包括租客申请列表）发不了。」 — the last sentence of an answer about
+// where the verification link is sent from. Saying a thing can NOT be done (发不了 / 提交不了 / 无法发送), what
+// follows from a step the reader takes (「点发送，消息就发出去了」) and what is enough (「交上去就行了」) are
+// directions, not reports. Both lists below grew: the directions, and the claims that sit right next to them.
 import { describe, expect, it } from 'vitest'
 import { applyGuardrail, replyClaimsExecution } from '@/lib/agent/guardrail'
 
@@ -28,6 +33,15 @@ const CLAIMS = [
   // a claim in the sentence that introduces a draft, and an explicit 「已帮你…」 after one
   '已帮你把催修信发给房东了，内容如下：\n\n你好，我在 10 月 2 日提交了报修。',
   '草稿如下：\n你好，我想问一下进度。\n\n另外，已帮你提交了报修工单。',
+  // 2026-12-11: a 「做不到」 beside a claim hides nothing — only the verb that cannot is set aside
+  '之前发不了的邮件我已经发出去了。', '消息我发了但他回不了。', '邮件已经发给房东了，附件太大发不了。', '之前未能发送的通知现已发出。',
+  // 「不到」 after the verb is 「less than」, not 「cannot」; 「发了解约通知」 is 发了 + 解约通知
+  '邮件已发送不到一小时，请耐心等待。', '已给房东发了解约通知。',
+  // a step on the screen, then a report: 已 / 早就 / 昨天就 / the assistant's own 我 keep it a claim
+  '你打开申请页看一下，申请已经提交了。', '点开申请页就能看到，申请早就提交了。', '打开消息中心看看，消息昨天就发出去了。',
+  '我点了发送，消息就发出去了。', '你点了确认，我就帮你发出去了。', '你上次点了确认，申请就已经提交给房东了。',
+  // 「就行 / 即可」 in the next clause does not excuse the claim before it
+  '申请已提交成功，等房东回复即可。', '资料已经发出去了，等通知就行。',
 ]
 
 // Somebody else's action, a condition, a question, advice, a label, a thing — or the reader's own words.
@@ -62,6 +76,19 @@ const NOT_CLAIMS = [
   '你可以这样说：\n房东你好，申请我已经提交了，麻烦看一下。',
   '已经为你起草好给房东的催修信，完整内容如下：\n\n主题：报修跟进\n\n正文：\n你好，\n\n我在 10 月 2 日提交了关于厨房水龙头的报修，目前尚未有师傅前来处理。',
   "Here's a draft you can send:\n\nHi, I already paid October's rent on the 3rd.",
+  // 2026-12-11 · telling the reader where and how. The first is the reply a landlord got to 「给申请人的核验链接在哪里发？」,
+  // whole; its last sentence drew the note (the noun 「申请」, then 「发不了」 read as 发…了).
+  '核验链接在筛查页 /screening/app 发送。打开对应筛查报告后，在「申请人本人核验」一栏生成并发出（需要 Pro 订阅或该份筛查已单次解锁）。申请人收到后逐项授权，结果会自动进你的筛查报告。别的页面（包括租客申请列表）发不了。',
+  '别的页面（包括租客申请列表）发不了。', '别的页面(包括看申请的页面)发不了。', '申请页发不了核验链接，要到筛查报告里发。', '申请在这个页面提交不了。',
+  '消息在这里发不出去了，要到消息中心发。', '消息现在无法发送了。', '申请已经无法提交。',
+  // where: a page, a section, no subject
+  '核验链接在筛查页 /screening/app 发送。', '在「申请人本人核验」一栏生成并发出。', '在筛查报告里生成链接，复制后自己发给申请人。', '申请在房源页提交，交了之后在申请页看进度。',
+  // the assistant saying it cannot is the opposite of a claim
+  '我发不了邮件，也回不了信。', '这封邮件我发不了，需要你自己在邮箱里发。', '消息只能本人发，我发不了。',
+  // how: a step the reader takes, then what follows from it
+  '点一下「发送」，消息就发出去了。', '点击发送后，消息就发出去了。', '你在申请页点提交，申请就发给房东了。', '填好之后点提交，申请就交上去了。',
+  // what is enough
+  '邮件发给房东就行了。', '申请交上去就行了。', '申请要本人提交了才算数。', '该份筛查已单次解锁后即可发出。',
 ]
 
 describe('who is claiming to have done it', () => {
@@ -79,6 +106,19 @@ describe('who is claiming to have done it', () => {
     const withClaim = applyGuardrail('tenant', out(answer + '\n\n我已给房东发送了提醒。'), 'zh')
     expect(withClaim.flags).toContain('executed_claim_in_reply')
     expect(withClaim.out.reply).toContain('尚未真正执行')
+  })
+  it('the answer to 「核验链接在哪里发」 comes back as written, for a landlord and for an agent', () => {
+    const answer = '核验链接在筛查页 /screening/app 发送。打开对应筛查报告后，在「申请人本人核验」一栏生成并发出（需要 Pro 订阅或该份筛查已单次解锁）。申请人收到后逐项授权，结果会自动进你的筛查报告。别的页面（包括租客申请列表）发不了。'
+    for (const role of ['landlord', 'agent'] as const) {
+      const r = applyGuardrail(role, out(answer), 'zh')
+      expect(r.flags).not.toContain('executed_claim_in_reply')
+      expect(r.out.reply).toBe(answer)
+      // the same answer, ending in a claim of the assistant's own, still gets the note — appended, the answer untouched
+      const withClaim = applyGuardrail(role, out(answer + '我已经把链接发给申请人了。'), 'zh')
+      expect(withClaim.flags).toContain('executed_claim_in_reply')
+      expect(withClaim.out.reply.startsWith(answer)).toBe(true)
+      expect(withClaim.out.reply).toContain('尚未真正执行')
+    }
   })
   it('every hat, both languages', () => {
     for (const role of ['tenant', 'landlord', 'agent'] as const) {
