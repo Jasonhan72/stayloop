@@ -88,6 +88,8 @@ export const DICT = {
   // Footer · product links
   'foot.pricing': { en: 'Pricing', zh: '定价' },
   'foot.platform': { en: 'Product overview', zh: '产品总览' },
+  // /ai — what the AI Agent does (2026-12-11); the second of the two overview pages on the product list
+  'foot.aiAgent': { en: 'What the AI Agent does', zh: 'AI 助理能做什么' },
   'foot.tools': { en: 'Free rental tools', zh: '租房小工具' },
   'foot.stayloopApi': { en: 'Stayloop API', zh: 'Stayloop API' },
   'foot.services': { en: 'Repairs & services network', zh: '维修与服务网络' },

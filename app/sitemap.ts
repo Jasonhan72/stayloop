@@ -10,6 +10,7 @@ const PUBLIC_ROUTES = [
   '/agent',
   '/screening',
   '/platform',
+  '/ai',
   '/rules',
   '/tools',
   '/services',

@@ -48,13 +48,19 @@ describe('the homepage hosts no conversation of its own (the ask box sends it to
     expect(home).not.toContain('data-testid="home-tiles"')
     expect(home).not.toContain('登录后，你会直接进入')
   })
-  it('the static sample exchange is gone — the film plays the real cards; the four-step loop sits under the film (user 2026-09-28: “动画和这个图片重复了”)', () => {
+  it('the static sample exchange is gone — the film plays the real cards; the approval rule sits under the film (user 2026-09-28: “动画和这个图片重复了”)', () => {
     for (const gone of ['const DEMO', 'data-testid="home-demo"', '示例对话 · 房东', 'RISK · HIGH', 'PROPOSE / DECIDE']) expect(home, gone).not.toContain(gone)
     const how = home.slice(home.indexOf('{/* ================= HOW IT WORKS'), home.indexOf('{/* ================= ROLES'))
     expect(how.indexOf('<ThreeRoleFilm />')).toBeLessThan(how.indexOf('data-testid="home-flow"'))
     expect(how).toContain("{zh ? '它提议，你决定。' : 'It proposes. You decide.'}")
     const flow = home.slice(home.indexOf('const FLOW:'), home.indexOf('// ── Ontario rules'))
-    for (const s of ['你说一句', '它去办', '你来批准', '执行并留痕', '批准后 60 秒内可撤销', 'undone for 60 seconds']) expect(flow, s).toContain(s)
+    for (const s of ['你来批准', '执行并留痕', '批准后 60 秒内可撤销', 'undone for 60 seconds']) expect(flow, s).toContain(s)
+    // 2026-12-11 (user: 「按建议做」, design/ai-agent-showcase-plan-2026-12-11.md): the loop was four steps; its first two —
+    // 「你说一句」「它去办」 — are what the block between the film and this one now shows (在对话里办完), so they are told once
+    expect((flow.match(/\{ h: \{ zh: /g) || []).length).toBe(2)
+    for (const gone of ['你说一句', '它去办']) expect(flow, gone).not.toContain(gone)
+    expect(how.indexOf('<ThreeRoleFilm />')).toBeLessThan(how.indexOf('<InChat lang={lang} />'))
+    expect(how.indexOf('<InChat lang={lang} />')).toBeLessThan(how.indexOf('data-testid="home-flow"'))
   })
   it('the rules section resolves real ids against the single source and counts them from it', () => {
     const ids = [...home.slice(home.indexOf('const RULE_IDS'), home.indexOf('] as const')).matchAll(/'([A-Za-z0-9-]+)'/g)].map((m) => m[1])

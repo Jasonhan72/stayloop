@@ -21,6 +21,7 @@ import Link from 'next/link'
 import { useT } from '@/lib/i18n'
 import { useAuth } from '@/lib/useAuth'
 import { notifyFactsChanged } from '@/lib/facts/useFacts'
+import { SAMPLE_UID, sampleFile, useCardSample } from '@/lib/agent/cardSamples'
 import type { LeaseImportOffer } from '@/lib/agent/leaseImportIntent'
 import type { AgentRole, ChatAttachment } from '@/lib/agent/types'
 import type { LeaseImportExtraction } from '@/lib/household/importExtract'
@@ -60,7 +61,10 @@ export default function LeaseImportChatCard({ offer, role, attachments }: { offe
   const { lang } = useT()
   const zh = lang === 'zh'
   const { user } = useAuth()
-  const uid = user?.id ?? null
+  // On the homepage the card shows a sample (lib/agent/cardSamples.tsx): its state comes from the sample, and
+  // every effect and handler below that reads, sends or stores returns first.
+  const sample = useCardSample('leaseImport')
+  const uid = sample ? SAMPLE_UID : (user?.id ?? null)
   const creator: ImportRole = role
   const fid = useId()
   const fileRef = useRef<HTMLInputElement>(null)
@@ -93,17 +97,23 @@ export default function LeaseImportChatCard({ offer, role, attachments }: { offe
   useEffect(() => { if (acted.current && matches?.length) bring(existingRef.current, 'center') }, [matches])
   useEffect(() => { if (acted.current && error) bring(errorRef.current, 'center') }, [error])
 
+  useEffect(() => {
+    if (!sample) return
+    setFiles(sample.files.map(sampleFile)); setForm(sample.form); setRead(sample.read); setStep(sample.step)
+  }, [sample])
+
   // Done already (in this browser): say so instead of offering the same import again.
   useEffect(() => {
-    if (!uid) return
+    if (!uid || sample) return
     try {
       const raw = window.localStorage.getItem(leaseImportDoneKey(uid, offer.id))
       const d = raw ? (JSON.parse(raw) as Done) : null
       if (d && typeof d.id === 'string') { setDone(d); setStep('done') }
     } catch { /* no storage: the card simply starts over */ }
-  }, [uid, offer.id])
+  }, [uid, offer.id, sample])
 
   const readFiles = useCallback(async (picked: File[]) => {
+    if (sample) return
     const take = acceptableLeaseFiles(picked)
     if (!take.length) { setError(zh ? '只能读 PDF 或照片（最多 3 个，共 10MB）。' : 'Only PDFs or photos can be read (up to 3 files, 10MB in all).'); return }
     acted.current = true
@@ -121,17 +131,17 @@ export default function LeaseImportChatCard({ offer, role, attachments }: { offe
       setForm(EMPTY_IMPORT_FORM); setRead([]); setNote(null); setReadFailed(true)
     }
     setStep('form')
-  }, [offer.id, zh])
+  }, [offer.id, zh, sample])
 
   // The lease that came with the message is read straight away — once.
   useEffect(() => {
-    if (started.current || !uid || !carried.length) return
+    if (sample || started.current || !uid || !carried.length) return
     let finished = false
     try { finished = !!window.localStorage.getItem(leaseImportDoneKey(uid, offer.id)) } catch { /* no storage */ }
     if (finished) return
     started.current = true
     void readFiles(carried)
-  }, [uid, carried, offer.id, readFiles])
+  }, [uid, carried, offer.id, readFiles, sample])
 
   const set = (k: ImportField) => (e: ChangeEvent<HTMLInputElement>) => {
     const v = e.target.value
@@ -141,6 +151,7 @@ export default function LeaseImportChatCard({ offer, role, attachments }: { offe
   }
 
   async function confirm(force = false) {
+    if (sample) return
     acted.current = true
     const bad = importFormError(form, zh)
     if (bad) { setError(bad); return }
@@ -170,7 +181,7 @@ export default function LeaseImportChatCard({ offer, role, attachments }: { offe
   }
 
   async function invite() {
-    if (!householdId) return
+    if (sample || !householdId) return
     if (!sendableInvites(invites).length) { finish(0); return }
     setError(null); setBusy(true)
     try {

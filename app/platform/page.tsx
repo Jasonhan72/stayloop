@@ -240,6 +240,8 @@ export default function PlatformPage() {
                 ? '一句话发到你的 AI 助理，在那里接着办。不用登录就能问；登录后它记得你，要对外发出的事先等你批准。'
                 : 'One sentence goes to your AI Agent, and the work continues there. No account needed to ask; signed in, it remembers you, and anything that reaches another person waits for your approval.'}
             </p>
+            {/* what that conversation can finish, card by card, is a page of its own (2026-12-11) */}
+            <Link href="/ai" className="mt-2 inline-block pl-1 text-[13.5px] font-semibold text-brand underline-offset-2 hover:underline" data-testid="platform-to-ai">{zh ? 'AI 助理能做什么 →' : 'What the AI Agent does →'}</Link>
           </div>
           {/* the page's own map: every block below is one tap away */}
           <nav className="mt-8 flex flex-wrap gap-2" aria-label={zh ? '本页内容' : 'On this page'} data-testid="platform-jump">

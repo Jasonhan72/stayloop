@@ -20,6 +20,7 @@ import { useT } from '@/lib/i18n'
 import { useAuth } from '@/lib/useAuth'
 import type { PackFillOffer } from '@/lib/agent/packFillIntent'
 import type { AgentRole, ChatAttachment } from '@/lib/agent/types'
+import { SAMPLE_UID, sampleFile, useCardSample } from '@/lib/agent/cardSamples'
 import { hasCurrentConsent } from '@/lib/profile/consent'
 import { EMPLOYMENT_STATUS_LABEL } from '@/lib/profile/exportPack'
 import { PACK_EXTRACT_MAX_BYTES, PACK_EXTRACT_MAX_FILES, PACK_EXTRACT_TYPES, type PackExtraction } from '@/lib/profile/packExtract'
@@ -65,7 +66,10 @@ export default function PackFillChatCard({ offer, role, attachments }: { offer: 
   const { lang } = useT()
   const zh = lang === 'zh'
   const { user } = useAuth()
-  const uid = user?.id ?? null
+  // On the homepage the card shows a sample (lib/agent/cardSamples.tsx): nobody's pack is read, and every
+  // effect and handler below that reads, sends or stores returns first.
+  const sample = useCardSample('packFill')
+  const uid = sample ? SAMPLE_UID : (user?.id ?? null)
   const mine = role === 'tenant'
   const fid = useId()
   const fileRef = useRef<HTMLInputElement>(null)
@@ -88,7 +92,16 @@ export default function PackFillChatCard({ offer, role, attachments }: { offer: 
   // after the applicant (or the files they sent) set it going, keep the new step in view — never when an old thread merely restores 「已写进」
   useEffect(() => { if (acted.current) { try { boxRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }) } catch { /* not scrollable here */ } } }, [step])
 
+  useEffect(() => {
+    if (!sample) return
+    setValues(sample.values); setRead(sample.read); setKept(sample.kept)
+    setX(sample.pay ? { first_name: null, last_name: null, employment_status: null, employer_name: null, job_title: null, employment_start_date: null, employer_phone: null, employer_email: null, pay: sample.pay, monthly_income: null, files: [] } : null)
+    setRows(sample.files.map((f) => ({ file: sampleFile(f), kind: f.kind, asOf: f.asOf, keep: true })))
+    setStep(sample.step)
+  }, [sample])
+
   const readFiles = useCallback(async (picked: File[], current: Partial<ApplicantProfile> | null) => {
+    if (sample) return
     const take: File[] = []
     let total = 0
     for (const f of picked) {
@@ -107,10 +120,10 @@ export default function PackFillChatCard({ offer, role, attachments }: { offer: 
     setX(extraction); setValues(s.fill); setRead(Object.keys(s.fill) as PackFillField[]); setKept(s.kept); setReadFailed(!extraction)
     setRows(take.map((file, i) => ({ file, kind: extraction?.files[i]?.kind ?? 'other', asOf: extraction?.files[i]?.as_of ?? '', keep: acceptProfileFile(file).ok })))
     setStep('form')
-  }, [offer.id, zh])
+  }, [offer.id, zh, sample])
 
   const start = useCallback(async () => {
-    if (!uid) return
+    if (sample || !uid) return
     try {
       const pack = await loadPack(uid)
       setProfile(pack.profile)
@@ -119,11 +132,11 @@ export default function PackFillChatCard({ offer, role, attachments }: { offer: 
     } catch {
       setStep('failed')
     }
-  }, [uid, carried, readFiles])
+  }, [uid, carried, readFiles, sample])
 
   // Written from this card already (in this browser): say so; otherwise read the pack, and the files that came with the message — once.
   useEffect(() => {
-    if (!uid || !mine || started.current === `${uid}:${offer.id}`) return
+    if (sample || !uid || !mine || started.current === `${uid}:${offer.id}`) return
     started.current = `${uid}:${offer.id}`
     try {
       const raw = window.localStorage.getItem(packFillDoneKey(uid, offer.id))
@@ -131,7 +144,7 @@ export default function PackFillChatCard({ offer, role, attachments }: { offer: 
       if (d && Array.isArray(d.fields)) { setDone(d); setStep('done'); return }
     } catch { /* no storage: the card starts over */ }
     void start()
-  }, [uid, mine, offer.id, start])
+  }, [uid, mine, offer.id, start, sample])
 
   if (!uid || !mine) return null
 
@@ -146,6 +159,7 @@ export default function PackFillChatCard({ offer, role, attachments }: { offer: 
   const nothing = Object.keys(patch).length === 0 && toStore.length === 0
 
   async function confirm() {
+    if (sample) return
     if (bad) { setError(bad); return }
     if (nothing || !uid) return
     acted.current = true

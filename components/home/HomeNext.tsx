@@ -37,6 +37,8 @@ import { getStoredAIName, resolveAccountNameFor } from '@/lib/aiName'
 import { assistantPromptHref } from '@/lib/homeDeepLink'
 import { GUIDELINE_TEXT, ONTARIO_RULES, ruleById, type Rule } from '@/lib/ontario/rules'
 import type { AgentRole } from '@/lib/agent/types'
+import { ROLE_THEME } from '@/lib/roleTheme'
+import { IN_CHAT_FRAME, IN_CHAT_SCENES, IN_CHAT_WIDTH, type SceneKey } from '@/lib/home/inChat'
 
 type Bi = { zh: string; en: string }
 const pick = (b: Bi, lang: Lang) => (lang === 'zh' ? b.zh : b.en)
@@ -197,12 +199,12 @@ const ROLES: {
   },
 ]
 
-// ── "It proposes, you decide": the loop the film plays, in four lines ────────
+// ── "It proposes, you decide": the approval rule, in two lines ──────────────
 // The only place on the page that spells out the approval rule in full; the
-// hero states it in one clause and the FAQ no longer repeats it.
+// hero states it in one clause and the FAQ no longer repeats it. It was four
+// lines until 2026-12-11: 「你说一句」 and 「它去办」 are now what the block above
+// this one shows (在对话里办完), so they are not told a second time here.
 const FLOW: { h: Bi; p: Bi }[] = [
-  { h: { zh: '你说一句', en: 'You say it' }, p: { zh: '「多大附近、能养猫、4000 以内」这样说就行；不想打字，也可以点卡片一步步选。', en: '"Near UofT, cats OK, under 4000" is enough; or tap a card and pick step by step.' } },
-  { h: { zh: '它去办', en: 'It does the work' }, p: { zh: '查 Stayloop 在租挂牌，对照 CMHC 分区均租与统计局季度挂牌租金；核材料真伪，查 LTB 与法院记录，起草租约与通知。', en: 'Searches Stayloop listings against CMHC and Statistics Canada rent benchmarks, checks documents, looks up LTB and court records, drafts leases and notices.' } },
   { h: { zh: '你来批准', en: 'You approve' }, p: { zh: '会影响到别人的动作先变成一张卡片，写明将分享什么、不分享什么；批准后 60 秒内可撤销。', en: 'Anything that reaches another person becomes a card first, saying what will and will not be shared; an approval can be undone for 60 seconds.' } },
   { h: { zh: '执行并留痕', en: 'Done, and logged' }, p: { zh: '每一步写进审计记录；一件租赁事务的聊天记录可以导出，带内容指纹。', en: 'Every step goes to the audit log; a rental matter’s chat history can be exported, fingerprinted.' } },
 ]
@@ -285,6 +287,14 @@ function fmt(n: number | null | undefined): string {
 const ApprovalSample = dynamic(() => import('@/components/home/ApprovalSample'), {
   ssr: false,
   loading: () => <div aria-hidden className="h-[440px] rounded-2xl bg-white/60" />,
+})
+
+// 在对话里办完 (2026-12-11): one phone playing the product's own chat with the product's own cards in a sample
+// state — components/home/InChatShowcase.tsx, lib/home/inChat.ts. Loaded after the hero like the film; the
+// placeholder is the phone's exact box.
+const InChatShowcase = dynamic(() => import('@/components/home/InChatShowcase'), {
+  ssr: false,
+  loading: () => <div aria-hidden className={`${IN_CHAT_WIDTH} ${IN_CHAT_FRAME} rounded-[22px] bg-white/70`} />,
 })
 
 const ThreeRoleFilm = dynamic(() => import('@/components/home/ThreeRoleFilm'), {
@@ -417,6 +427,9 @@ export default function HomeNext() {
           </div>
         </div>
       </section>
+
+      {/* ================= IN THE CONVERSATION: a sentence and a file, and the card that comes back ================= */}
+      <InChat lang={lang} />
 
       {/* ================= PANELS: one idea per block, picture and words alternating ================= */}
       {/* Muse's six full-height panels + america.gov's picture-and-short-text rows: approval, the four
@@ -574,6 +587,69 @@ function Fact({ n, s }: { n: string; s: ReactNode }) {
       <div className="sl-type-num text-[clamp(26px,8.5vw,44px)] font-semibold leading-none sm:text-[56px]" style={{ color: '#33BCEA' }}>{n}</div>
       <div className="mt-3 text-[15px] leading-[1.6] sm:mt-4" style={{ color: '#D3E3EF' }}>{s}</div>
     </div>
+  )
+}
+
+// 在对话里办完 (2026-12-11, user: 「这么多 ai native 的功能，我们在首页的介绍你没有表达出来」 → 「按建议做」). Since late
+// November the work is finished inside the conversation — a lease, a pay stub or an applicant's documents go
+// to the AI Agent and a filled-in card comes back to check and confirm — and the homepage showed none of it.
+// Three sentences a visitor can pick; the phone beside them plays what the product does with each
+// (lib/home/inChat.ts says what a scene may claim). The scenes take turns once, or until the visitor picks one.
+// Words first on phones — the sentences are the control, the phone is what they change.
+function InChat({ lang }: { lang: Lang }) {
+  const zh = lang === 'zh'
+  const [scene, setScene] = useState<SceneKey>(IN_CHAT_SCENES[0].key)
+  // the scenes take turns once and the picture comes to rest on the first; picking a sentence ends the turn-taking
+  const [auto, setAuto] = useState(true)
+  const next = () => {
+    const i = IN_CHAT_SCENES.findIndex((s) => s.key === scene) + 1
+    if (i >= IN_CHAT_SCENES.length) setAuto(false)
+    setScene(IN_CHAT_SCENES[i % IN_CHAT_SCENES.length].key)
+  }
+  return (
+    <section id="in-chat" className="scroll-mt-16 bg-white" data-testid="home-inchat">
+      <div className="mx-auto max-w-[1180px] px-4 py-12 sm:px-7 sm:py-24 sm:max-lg:py-16">
+        <div className="grid items-center gap-6 sm:gap-8 sm:rounded-[36px] sm:p-10 md:grid-cols-[minmax(0,1fr)_minmax(0,360px)] md:gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,420px)] lg:gap-16 lg:p-14 max-sm:!bg-none" style={{ backgroundImage: 'linear-gradient(160deg,#E9F5FD 0%,#F3F8FC 100%)' }}>
+          <div className="sl-reveal min-w-0">
+            <div className="text-[14px] font-semibold text-brand">{zh ? '对话' : 'In the conversation'}</div>
+            <h2 className="sl-type-head mt-2 text-[26px] leading-[1.2] text-ink sm:mt-3 sm:text-[36px] md:max-lg:text-[30px]">{zh ? `说一句话，${Z}事情就在对话里办完` : 'Say it once. It gets done in the conversation.'}</h2>
+            <p className={`mt-3 max-w-[540px] max-sm:hidden sm:mt-5 ${LEAD} md:max-lg:text-[18px]`}>
+              {zh
+                ? '签好的租约、工资单、申请人的材料，直接发给 AI 助理。它读出内容、填好卡片；你核对、确认，才保存。'
+                : 'Send the AI Agent a signed lease, a pay stub or an applicant’s documents. It reads them and fills in a card; nothing is saved until you have checked it and confirmed.'}
+            </p>
+            <ul className="mt-4 space-y-2 sm:mt-7 sm:space-y-2.5" data-testid="home-inchat-says">
+              {IN_CHAT_SCENES.map((s) => {
+                const on = s.key === scene
+                return (
+                  <li key={s.key}>
+                    <button
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => { setAuto(false); setScene(s.key) }}
+                      data-testid={`home-inchat-say-${s.key}`}
+                      className={`block w-full max-w-[540px] rounded-2xl border bg-white px-4 py-2.5 text-left transition sm:py-3 ${on ? 'border-[#00ACE4] shadow-[0_10px_24px_-18px_rgba(0,172,228,0.9)]' : 'border-line-divider hover:border-[#00ACE4]'}`}
+                    >
+                      <span className="flex items-center gap-1.5 text-[12px] font-semibold text-body-3">
+                        <span aria-hidden className="h-1.5 w-1.5 flex-none rounded-full" style={{ background: ROLE_THEME[s.role].accent }} />
+                        {pick(s.who, lang)}
+                      </span>
+                      <span className="mt-0.5 block text-[16px] font-semibold leading-[1.5] text-ink">{zh ? `「${s.say.zh}」` : `“${s.say.en}”`}</span>
+                      {s.note && <span className="mt-1 block text-[13px] leading-[1.6] text-body-3">{pick(s.note, lang)}</span>}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+            <p className={`mt-4 max-w-[540px] sm:mt-6 ${SMALL}`}>{zh ? '卡片上的每一项都能改；不确认，就什么都不保存。' : 'Every field on a card can be changed, and nothing is saved unless you confirm.'}</p>
+            <Link href="/ai" className={`mt-2 inline-block ${TEXT_LINK}`}>{zh ? 'AI 助理还能做什么 →' : 'What else the AI Agent does →'}</Link>
+          </div>
+          <div className="min-w-0">
+            <InChatShowcase sceneKey={scene} zh={zh} onPlayed={auto ? next : undefined} />
+          </div>
+        </div>
+      </div>
+    </section>
   )
 }
 

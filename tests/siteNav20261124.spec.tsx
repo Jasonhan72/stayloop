@@ -46,9 +46,10 @@ const mount = (node: React.ReactElement) => render(<I18nProvider>{node}</I18nPro
 const group = (c: ParentNode, k: string) => all<HTMLAnchorElement>(only(c, `[data-testid="foot-group-${k}"]`), 'a').map((a) => [a.getAttribute('href'), textOf(a)])
 
 describe('one list of product modules', () => {
-  it('six of them, in the order a tenancy meets them, the product page first; every one has a page', () => {
+  it('the two overviews first — the product page, and since 2026-12-11 what the AI Agent does — then the modules in the order a tenancy meets them; every one has a page', () => {
     expect(PRODUCT_NAV.map((m) => [m.key, m.href])).toEqual([
       ['foot.platform', '/platform'],
+      ['foot.aiAgent', '/ai'],
       ['foot.passport', '/tenant/passport'],
       ['foot.leases', '/leases/import'],
       ['foot.services', '/services'],
@@ -77,7 +78,7 @@ describe('the footer', () => {
     const { container: c } = mount(<Footer />)
     expect(all(c, 'footer h4').map(textOf)).toEqual(['产品', '常用入口', '为谁打造', '资源', '公司'])
     expect(group(c, 'product')).toEqual([
-      ['/platform', '产品总览'], ['/tenant/passport', '租客护照'], ['/leases/import', '租约与租金记录'], ['/services', '维修与服务网络'], ['/agents', '找经纪 · 服务商'], ['/stayloop-api', 'Stayloop API'],
+      ['/platform', '产品总览'], ['/ai', 'AI 助理能做什么'], ['/tenant/passport', '租客护照'], ['/leases/import', '租约与租金记录'], ['/services', '维修与服务网络'], ['/agents', '找经纪 · 服务商'], ['/stayloop-api', 'Stayloop API'],
     ])
     expect(group(c, 'resources')).toEqual([['/pricing', '定价'], ['/tools', '租房小工具'], ['/rules', '安省租房规则'], ['/disputes', '争议解决']])
     // the demo page says so beside its link, and only there
@@ -149,7 +150,8 @@ describe('the header', () => {
   it('房源 and 租客筛查 are the row’s own items and are on no 「产品」 list: not the page’s, not the footer’s 产品 column', () => {
     for (const list of [PRODUCT_NAV, PRODUCT_PAGE_MODULES, RESOURCE_NAV]) for (const m of list) expect(m.href, m.href).not.toMatch(/^\/(listings|screening)/)
     expect(PRODUCT_PAGE_MODULES.map((m) => m.href)).toEqual(['/tenant/passport', '/leases/import', '/services', '/agents', '/stayloop-api'])
-    expect(PRODUCT_NAV.map((m) => m.href)).toEqual(['/platform', ...PRODUCT_PAGE_MODULES.map((m) => m.href)])
+    // /ai is an overview like the product page itself: on the list (so in the footer), no block on the product page
+    expect(PRODUCT_NAV.map((m) => m.href)).toEqual(['/platform', '/ai', ...PRODUCT_PAGE_MODULES.map((m) => m.href)])
     for (const list of [ROLE_NAV, COMPANY_NAV]) for (const m of list) expect(m.href, m.href).not.toMatch(/^\/(listings|screening)/)
     // the footer links each once, and only in the column of their own
     const { container: c } = mount(<Footer />)

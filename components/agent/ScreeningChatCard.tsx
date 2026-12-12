@@ -34,6 +34,7 @@ import { useAuth } from '@/lib/useAuth'
 import { getSupabaseBrowser } from '@/lib/supabase'
 import type { ScreeningOffer } from '@/lib/agent/screeningIntent'
 import type { AgentRole, ChatAttachment } from '@/lib/agent/types'
+import { SAMPLE_UID, sampleFile, useCardSample } from '@/lib/agent/cardSamples'
 import ConsumerAlertBanner from '@/components/screening/ConsumerAlertBanner'
 import CorrectionsNotice from '@/components/screening/CorrectionsNotice'
 import { carriedFiles } from '@/lib/screening/chatCarry'
@@ -113,7 +114,10 @@ export default function ScreeningChatCard({
   const { lang } = useT()
   const zh = lang === 'zh'
   const { user } = useAuth()
-  const uid = user?.id ?? null
+  // On the homepage the card shows a sample (lib/agent/cardSamples.tsx): the files it lists have no bytes, and
+  // every effect and handler below that reads, uploads, scores or stores returns first.
+  const sample = useCardSample('screening')
+  const uid = sample ? SAMPLE_UID : (user?.id ?? null)
   const mine = role === 'landlord' || role === 'agent'
   const fid = useId()
   const fileRef = useRef<HTMLInputElement>(null)
@@ -148,6 +152,16 @@ export default function ScreeningChatCard({
 
   // after the person (or the files they sent) set it going, keep the new step in view — never when an old thread merely restores a result
   useEffect(() => { if (acted.current) { try { boxRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }) } catch { /* not scrollable here */ } } }, [step])
+
+  useEffect(() => {
+    if (!sample) return
+    const files = sample.files.map(sampleFile)
+    setPrepared(files.map((file) => ({ file })))
+    setKinds(Object.fromEntries(files.map((f, i) => [fileKey(f), sample.files[i].kinds])))
+    setName(sample.name); setNameRead(!!sample.name)
+    setRent(sample.rent); setRentRead(!!sample.rent)
+    setStep(sample.step)
+  }, [sample])
 
   // ── the result ──────────────────────────────────────────────────────────
   const showResult = useCallback(async (id: string): Promise<'scored' | 'scoring' | 'other'> => {
@@ -200,7 +214,7 @@ export default function ScreeningChatCard({
 
   // ── reading the files ───────────────────────────────────────────────────
   const read = useCallback(async (incoming: File[], have: PreparedFile[]) => {
-    if (!incoming.length) return
+    if (sample || !incoming.length) return
     acted.current = true
     setError(null); setNote(null); setStep('reading')
     const first = have.length === 0
@@ -227,11 +241,11 @@ export default function ScreeningChatCard({
     setNote(notes.length ? notes.join(' ') : null)
     if (!all.length) { setError(zh ? '能读的是 PDF 或照片（单个文件不超过 25 MB）。' : 'What can be read is a PDF or a photo (25 MB a file at most).'); setStep('pick'); return }
     setStep('ready')
-  }, [offer.id, zh])
+  }, [offer.id, zh, sample])
 
   // ── start: a result or a run of this card's, else the files that came with the message ──
   useEffect(() => {
-    if (!uid || !mine || started.current === `${uid}:${offer.id}`) return
+    if (sample || !uid || !mine || started.current === `${uid}:${offer.id}`) return
     started.current = `${uid}:${offer.id}`
     if (chatRunState(offer.id)) { follow(); return }
     const known = resultRef || readSaved(uid, offer.id).screeningId
@@ -245,10 +259,10 @@ export default function ScreeningChatCard({
     }
     if (given.length) void read(given, [])
     else setStep('pick')
-  }, [uid, mine, offer.id, resultRef, given, follow, showResult, askOnce, waitFor, read, zh])
+  }, [uid, mine, offer.id, resultRef, given, follow, showResult, askOnce, waitFor, read, zh, sample])
 
   // An agent's delegations are read once the card has files to confirm — never for a landlord's conversation.
-  const wantsDelegations = tools && role === 'agent' && !!uid && step === 'ready' && delegations === null
+  const wantsDelegations = !sample && tools && role === 'agent' && !!uid && step === 'ready' && delegations === null
   useEffect(() => {
     if (!wantsDelegations || !uid) return
     let on = true
@@ -272,7 +286,7 @@ export default function ScreeningChatCard({
   if (!uid || !mine) return null
 
   const begin = () => {
-    if (!noticed || !prepared.length || step !== 'ready') return
+    if (sample || !noticed || !prepared.length || step !== 'ready') return
     acted.current = true
     const files = prepared.map((p) => p.file)
     const rentNum = Number(rent.replace(/[^\d.]/g, ''))
@@ -289,6 +303,7 @@ export default function ScreeningChatCard({
     follow()
   }
   const again = () => {
+    if (sample) return
     if (!screeningId) { setError(null); setStep(prepared.length ? 'ready' : 'pick'); return }
     acted.current = true
     setError(null)

@@ -11,7 +11,10 @@
 // in. Two places render it, and they show the same set:
 //   · the footer's 「产品」 column;
 //   · the product page /platform, which presents each module in a block of its own
-//     (PRODUCT_PAGE_MODULES: the list without the page itself).
+//     (PRODUCT_PAGE_MODULES: the list without the two overview pages).
+// The list opens with two overviews, which are pages about the whole and not modules: the product page itself,
+// and since 2026-12-11 /ai — what the AI Agent does today (user: 「这么多 ai native 的功能…这个要有个地方表达出来」).
+// The footer lists both; the product page links to /ai beside its ask bar and gives it no block.
 // The header's 「产品」 is a link to that page. For a few hours on 2026-11-24 it opened this list as
 // a menu; the user had it put back: 「房源和租客筛查去掉，因为在 hero 的菜单里已经有了…把这个产品单独为一个
 // 页面，这些菜单项放在产品页面里」, and again: 「房源和租客筛选已经在头部菜单里有了，不要再放进产品页面里了」.
@@ -26,9 +29,10 @@
 export type Words = { zh: string; en: string }
 export type SiteLink = { key: string; href: string; desc?: Words; tag?: 'demo' }
 
-/** The product modules, in the order a tenancy meets them. The first is the product page itself. */
+/** The product modules, in the order a tenancy meets them. The first two are the overviews: the product page itself, and what the AI Agent does. */
 export const PRODUCT_NAV: (SiteLink & { desc: Words })[] = [
   { key: 'foot.platform', href: '/platform', desc: { zh: '租前、租中、租后，一条流程看全', en: 'Before, during and after the lease, in one flow' } },
+  { key: 'foot.aiAgent', href: '/ai', desc: { zh: '说一句话、发一份文件，在对话里办完的事', en: 'What a sentence and a file get done in the conversation' } },
   { key: 'foot.passport', href: '/tenant/passport', desc: { zh: '一份申请包，每次申请带上', en: 'One applicant pack to bring to every application' } },
   // the landlord's main way in (「已经在租」); listed since /leases/import says what it is to a visitor (components/household/ImportIntro.tsx)
   { key: 'foot.leases', href: '/leases/import', desc: { zh: '导入已签的租约，每月记租金，需要时导出', en: 'Bring in a signed lease, record the rent each month, export when needed' } },
@@ -37,8 +41,11 @@ export const PRODUCT_NAV: (SiteLink & { desc: Words })[] = [
   { key: 'foot.stayloopApi', href: '/stayloop-api', desc: { zh: '规则、合规检查、租金基准，接进你的系统', en: 'Rules, compliance checks and rent benchmarks for your system' } },
 ]
 
-/** What the product page presents, one block each: the list without the page itself. */
-export const PRODUCT_PAGE_MODULES = PRODUCT_NAV.filter((m) => m.href !== '/platform')
+/** The two pages about the whole: on the product list, but not modules. */
+export const OVERVIEW_PAGES = ['/platform', '/ai']
+
+/** What the product page presents, one block each: the list without the overview pages. */
+export const PRODUCT_PAGE_MODULES = PRODUCT_NAV.filter((m) => !OVERVIEW_PAGES.includes(m.href))
 
 /** The header row's own two destinations, kept in the footer in a column of their own — never under 「产品」.
  *  The same words as the header row (房源 · 租客筛查), in the same order. */

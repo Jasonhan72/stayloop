@@ -308,7 +308,7 @@ describe('on the homepage', () => {
     expect(section).toContain('<h2 className={H2}>') // the homepage's section heading (plan A 2026-10-01: 44px / 600)
     expect(section.indexOf('<h2')).toBeLessThan(section.indexOf('<ThreeRoleFilm />'))
     expect(section).toContain('data-testid="home-film"')
-    // the lead only sets the scene; the approval rule is spelled out once, in the four-step loop under the film
+    // the lead only sets the scene; the approval rule is spelled out once, in the steps under the film (two of them since 2026-12-11)
     const pTag = section.slice(section.indexOf('<p '), section.indexOf('</p>'))
     const lead = pTag.slice(pTag.indexOf('>') + 1) // the text, not the tag's own classes
     for (const w of ['各有自己的 AI 助理', '三个助理之间接力', '从委托挂牌演到续约', 'own AI Agent', 'passes from one to the next', 'from listing to renewal']) expect(lead, w).toContain(w)
