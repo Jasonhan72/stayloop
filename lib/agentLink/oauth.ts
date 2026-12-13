@@ -5,7 +5,7 @@
 // docs ask of a server: RFC 9728 protected-resource metadata, RFC 8414 server metadata, the
 // authorization-code grant with PKCE S256 only, public clients only (no client secrets), clients
 // identified by a Client ID Metadata Document or by dynamic registration, exact redirect-URI
-// matching, and tokens bound to this one resource.
+// matching, and tokens bound to this one resource (which answers on www and on the bare domain).
 import { validChallenge } from './tokens'
 
 export const PROD_ORIGIN = 'https://www.stayloop.ai'
@@ -63,19 +63,45 @@ export function originFor(req: Request | { url: string }): string {
   return PROD_ORIGIN
 }
 
+/** The bare domain. The site lives on www, but stayloop.ai/mcp is what a person types into an agent. */
+export const APEX_ORIGIN = 'https://stayloop.ai'
+
+/**
+ * The origin the *resource* is named with: the host the agent actually connected to. A client
+ * compares the `resource` in the protected-resource metadata with the URL it was given (Claude and
+ * ChatGPT both do), so an agent that was given stayloop.ai/mcp must be told the resource is exactly
+ * that — while the authorization server (issuer, sign-in page, token endpoint) stays on www.
+ */
+export function resourceOriginFor(req: Request | { url: string; headers?: { get(name: string): string | null } }): string {
+  const origin = originFor(req)
+  if (origin !== PROD_ORIGIN) return origin
+  // whichever of these the runtime kept: any of them naming the bare domain means the agent used it.
+  // (A caller that forges the header only changes which of our own two names its own answer uses.)
+  const hosts = [req.headers?.get('x-forwarded-host'), req.headers?.get('host')]
+  try { hosts.push(new URL(req.url).host) } catch { /* www */ }
+  return hosts.some((h) => (h || '').trim().toLowerCase() === 'stayloop.ai') ? APEX_ORIGIN : PROD_ORIGIN
+}
+
+/** The origins our endpoint answers on, given the one the authorization server is written with. */
+const resourceOrigins = (origin: string): string[] => (origin === PROD_ORIGIN ? [PROD_ORIGIN, APEX_ORIGIN] : [origin])
+
 export const resourceOf = (origin: string, path: McpPath = MCP_PATH) => `${origin}${path}`
 export const resourceMetadataUrl = (origin: string, path: McpPath = MCP_PATH) => `${origin}/.well-known/oauth-protected-resource${path}`
 
 const sameResource = (a: string, b: string) => a.replace(/\/+$/, '') === b.replace(/\/+$/, '')
-/** Is this `resource` one of the two addresses of our endpoint? A token is good for this endpoint and nothing else. */
+/** Is this `resource` one of the addresses of our endpoint (either path, on www or on the bare domain)? A token is good for this endpoint and nothing else. */
 export function isOurResource(resource: string, origin: string): boolean {
-  return MCP_PATHS.some((p) => sameResource(resource, resourceOf(origin, p)))
+  return resourceOrigins(origin).some((o) => MCP_PATHS.some((p) => sameResource(resource, resourceOf(o, p))))
 }
 
-/** RFC 9728. `resource` must equal the MCP URL exactly (Claude and ChatGPT both compare it). */
-export function protectedResourceMetadata(origin: string, path: McpPath = MCP_PATH) {
+/**
+ * RFC 9728. `resource` must equal the MCP URL exactly as the agent was given it (Claude and ChatGPT
+ * both compare it) — so it is written with `resourceOrigin`, the host the request came in on; the
+ * authorization server is always `origin`.
+ */
+export function protectedResourceMetadata(origin: string, path: McpPath = MCP_PATH, resourceOrigin: string = origin) {
   return {
-    resource: resourceOf(origin, path),
+    resource: resourceOf(resourceOrigin, path),
     authorization_servers: [origin],
     scopes_supported: [...GRANT_SCOPES],
     bearer_methods_supported: ['header'],
@@ -103,9 +129,9 @@ export function authorizationServerMetadata(origin: string) {
   }
 }
 
-/** The 401 challenge: where the metadata is, and (for a token we did not accept) why. */
-export function wwwAuthenticate(origin: string, error?: 'invalid_token', path: McpPath = MCP_PATH): string {
-  const parts = [`resource_metadata="${resourceMetadataUrl(origin, path)}"`, `scope="${GRANT_SCOPES.join(' ')}"`]
+/** The 401 challenge: where the metadata is (on the host the agent used), and (for a token we did not accept) why. */
+export function wwwAuthenticate(origin: string, error?: 'invalid_token', path: McpPath = MCP_PATH, resourceOrigin: string = origin): string {
+  const parts = [`resource_metadata="${resourceMetadataUrl(resourceOrigin, path)}"`, `scope="${GRANT_SCOPES.join(' ')}"`]
   if (error) parts.unshift(`error="${error}"`)
   return `Bearer ${parts.join(', ')}`
 }
@@ -178,8 +204,19 @@ export type ClientMeta = { client_name: string; redirect_uris: string[]; client_
 
 const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f<>]/g, ' ').replace(/\s+/g, ' ').trim()
 
-/** Validate what a client says about itself. Public clients only: a client that wants a secret is refused. */
-export function sanitizeClientMeta(raw: unknown): { ok: true; meta: ClientMeta } | { ok: false; error: string } {
+/**
+ * Validate what a client says about itself. Every client here is a public client — no secret is
+ * ever issued, PKCE and the exact redirect URI are what protect a code — so what a client asks for
+ * as its token-endpoint method decides nothing; it is only checked for sense:
+ *   · dynamic registration (`dcr`): whatever it asks for, it is registered as a public client and
+ *     the answer says so (`token_endpoint_auth_method: "none"`, no `client_secret`) — RFC 7591 §3.2.1
+ *     lets a server replace a requested value, and a refusal would stop a client that merely sent
+ *     its library's default;
+ *   · a Client ID Metadata Document (`cimd`): a document cannot hold a shared secret, so one that
+ *     names a `client_secret_*` method is malformed and refused. A key-based method is fine — ChatGPT's
+ *     document says `private_key_jwt` and falls back to `none` because that is all our metadata offers.
+ */
+export function sanitizeClientMeta(raw: unknown, source: 'dcr' | 'cimd' = 'dcr'): { ok: true; meta: ClientMeta } | { ok: false; error: string } {
   const v = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null) as Record<string, unknown> | null
   if (!v) return { ok: false, error: 'the body must be a JSON object' }
   const uris = v.redirect_uris
@@ -189,7 +226,8 @@ export function sanitizeClientMeta(raw: unknown): { ok: true; meta: ClientMeta }
     if (why) return { ok: false, error: `redirect_uris: ${why}` }
   }
   const method = v.token_endpoint_auth_method
-  if (method != null && method !== 'none') return { ok: false, error: 'token_endpoint_auth_method must be "none" (public clients only)' }
+  if (method != null && typeof method !== 'string') return { ok: false, error: 'token_endpoint_auth_method must be a string' }
+  if (source === 'cimd' && typeof method === 'string' && /^client_secret_/i.test(method)) return { ok: false, error: 'token_endpoint_auth_method must not be a shared-secret method in a metadata document' }
   if (Array.isArray(v.grant_types) && !v.grant_types.includes('authorization_code')) return { ok: false, error: 'grant_types must include authorization_code' }
   if (Array.isArray(v.response_types) && !v.response_types.includes('code')) return { ok: false, error: 'response_types must include code' }
   let name = typeof v.client_name === 'string' ? clean(v.client_name).slice(0, 120) : ''

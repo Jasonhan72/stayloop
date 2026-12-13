@@ -16,7 +16,9 @@ describe('site test 2026-10-28 fixes', () => {
     const p = code('proxy.ts')
     expect(p).toContain("const scheme = (request.headers.get('x-forwarded-proto') || new URL(request.url).protocol.replace(':', '')).toLowerCase()")
     expect(p).toContain("if (scheme === 'http' && /stayloop\\.ai$/.test(host)) {")
-    expect(p.indexOf("if (scheme === 'http'")).toBeLessThan(p.indexOf("if (host === 'stayloop.ai') {"))
+    // 2026-12-13: the apex hop now leaves the MCP paths alone (`!apexServed`); the order is what this pins
+    expect(p).toContain("if (host === 'stayloop.ai' && !apexServed) {")
+    expect(p.indexOf("if (scheme === 'http'")).toBeLessThan(p.indexOf("if (host === 'stayloop.ai' && !apexServed) {"))
     expect(p.match(/url\.protocol = 'https:'/g)?.length).toBe(2)
     const audit = read('scripts/route-audit.mjs')
     expect(audit).toContain("await probe('http → https (www)', `http://www.stayloop.ai/login`")

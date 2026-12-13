@@ -33,7 +33,7 @@ import { linkAvailableFor, LINK_LIMITS, parseLinkConfig, resetLinkConfigCache } 
 import { authorizationServerMetadata, GRANT_SCOPES, isCimdClientId, isOurResource, knownAgent, MCP_SHORT_PATH, mcpPathOf, originFor, parseAuthorizeParams, protectedResourceMetadata, redirectAllowed, redirectBack, redirectUriProblem, sanitizeClientMeta, wwwAuthenticate } from '../lib/agentLink/oauth'
 import { listingOut, PUBLIC_LISTING_PAGE, searchTokens } from '../lib/agentLink/publicListings'
 import { getThread, listApplications, listMaintenance, listPending, listTenancies, rentStatus, resolveRole, untrusted, whoami } from '../lib/agentLink/read'
-import { accountGate, approveAuthorization, describeAuthorization, disconnectLink, exchangeCode, listLinks, refreshTokens, registerClient, verifyAccess, type LinkSession } from '../lib/agentLink/server'
+import { accountGate, approveAuthorization, describeAuthorization, disconnectLink, exchangeCode, listLinks, refreshTokens, registerClient, resolveClient, verifyAccess, type LinkSession } from '../lib/agentLink/server'
 import { bearerOf, newToken, pkceChallenge, sha256Hex, tokenKindOf, validChallenge, validVerifier } from '../lib/agentLink/tokens'
 import { ACTION_TOOL_NAMES, PERSONAL_INSTRUCTIONS, PERSONAL_TOOLS, PERSONAL_TOOL_NAMES, personalSurface } from '../lib/agentLink/tools'
 import { TERMS_VERSION } from '../lib/legal/terms'
@@ -163,7 +163,10 @@ describe('the OAuth rules', () => {
     expect(redirectAllowed(['https://agent.example/cb'], 'http://localhost:9999/callback')).toBe(false)
   })
   it('public clients only; what a client says about itself is cleaned', () => {
-    expect(sanitizeClientMeta({ redirect_uris: [REDIRECT], token_endpoint_auth_method: 'client_secret_basic' }).ok).toBe(false)
+    // 2026-12-13: a registration that asks for a secret is no longer turned away — it is registered as a public
+    // client and told so (the answer says "none", no secret). A metadata document that names one is malformed.
+    expect(sanitizeClientMeta({ redirect_uris: [REDIRECT], token_endpoint_auth_method: 'client_secret_basic' }).ok).toBe(true)
+    expect(sanitizeClientMeta({ redirect_uris: [REDIRECT], token_endpoint_auth_method: 'client_secret_basic' }, 'cimd').ok).toBe(false)
     expect(sanitizeClientMeta({ redirect_uris: [] }).ok).toBe(false)
     expect(sanitizeClientMeta({ redirect_uris: ['http://evil.example/cb'] }).ok).toBe(false)
     expect(sanitizeClientMeta({ redirect_uris: [REDIRECT], grant_types: ['client_credentials'] }).ok).toBe(false)
@@ -253,6 +256,7 @@ describe('authorization → tokens', () => {
     const c = await connected()
     expect((await c.exchange(await c.mint(), { code_verifier: 'x'.repeat(50) }))).toMatchObject({ ok: false, error: 'invalid_grant' })
     expect((await c.exchange(await c.mint(), { redirect_uri: 'https://agent.example/other' }))).toMatchObject({ ok: false, error: 'invalid_grant' })
+    expect((await c.exchange(await c.mint(), { redirect_uri: '' }))).toMatchObject({ ok: false, error: 'invalid_grant' })
     expect((await c.exchange(await c.mint(), { client_id: 'slk_someone_else' }))).toMatchObject({ ok: false, error: 'invalid_grant' })
     expect((await c.exchange(await c.mint(), { resource: 'https://example.com/mcp' }))).toMatchObject({ ok: false, error: 'invalid_target' })
     expect((await c.exchange('slc_' + 'a'.repeat(43)))).toMatchObject({ ok: false, error: 'invalid_grant' })
@@ -474,7 +478,8 @@ describe('where the rules are anchored in the source', () => {
     expect(me.indexOf('verifyAccess')).toBeLessThan(me.indexOf('handleMcpBody(text'))
     const pub = src('app/api/mcp/route.ts')
     expect(pub).not.toMatch(/agentLink|authorization/i)
-    expect(pub).toContain('handleMcpBody(text, ctx)')
+    // no surface passed = the public tool list; the fourth argument is only the request's own headers (2026-12-13)
+    expect(pub).toContain('handleMcpBody(text, ctx, undefined, httpMetaOf(req.headers))')
   })
   it('managing connections takes the person’s own session — a connection’s token is not one', () => {
     const r = src('app/api/agent-links/route.ts')
@@ -1299,3 +1304,53 @@ describe('acting for the account — never in one call', () => {
     expect(src('lib/agent/productModules.ts')).toContain('他在 agent 那边确认之后才办')
   })
 })
+
+// 2026-12-13 — the built-in MCP against the agents on the market (tests/mcpCompat20261213.spec.ts has the rest).
+describe('what real clients send', () => {
+  it('an OAuth 2.1 client sends no redirect_uri at the exchange: the code and the verifier are enough', async () => {
+    const c = await connected()
+    const r = await c.exchange(await c.mint(), { redirect_uri: undefined })
+    expect(r.ok).toBe(true)
+    const r2 = await c.exchange(await c.mint(), { redirect_uri: null })
+    expect(r2.ok).toBe(true)
+    // the verifier is still what binds the code
+    expect(await c.exchange(await c.mint(), { redirect_uri: undefined, code_verifier: 'y'.repeat(50) })).toMatchObject({ ok: false, error: 'invalid_grant' })
+    expect(await c.exchange(await c.mint(), { redirect_uri: undefined, code_verifier: undefined })).toMatchObject({ ok: false, error: 'invalid_request' })
+  })
+  it('a token for the bare-domain address of the endpoint is the same connection', async () => {
+    const c = await connected()
+    const approved = await approveAuthorization(c.client, { ...c.params, resource: 'https://stayloop.ai/mcp' }, person(), ORIGIN)
+    expect(approved.ok).toBe(true)
+    const code = approved.ok ? (new URL(approved.redirect).searchParams.get('code') as string) : ''
+    const r = await c.exchange(code, { resource: 'https://stayloop.ai/mcp' })
+    expect(r.ok).toBe(true)
+    expect(r.ok && (await verifyAccess(c.client, r.tokens.access_token))?.userId).toBe('user-1')
+    expect(await c.exchange(await c.mint(), { resource: 'https://stayloop.ai/api/mcp' })).toMatchObject({ ok: false, error: 'invalid_target' })
+  })
+  it('ChatGPT names itself with a document that says private_key_jwt: it is read, stored and shown as ChatGPT', async () => {
+    const id = 'https://chatgpt.com/oauth/client.json'
+    const doc = { client_id: id, client_uri: 'https://chatgpt.com/', client_name: 'ChatGPT', redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'], token_endpoint_auth_method: 'private_key_jwt', token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'], grant_types: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'], response_types: ['code'], jwks_uri: 'https://chatgpt.com/oauth/jwks.json' }
+    const f = fakeAdmin()
+    let fetched = 0
+    const fetcher = (async () => { fetched++; return new Response(JSON.stringify(doc), { status: 200, headers: { 'content-type': 'application/json' } }) }) as unknown as typeof fetch
+    const row = await resolveClient(f.client, id, fetcher)
+    expect(row).toMatchObject({ client_id: id, kind: 'cimd', client_name: 'ChatGPT', redirect_uris: doc.redirect_uris })
+    // fresh for a day: the second look does not fetch again
+    await resolveClient(f.client, id, fetcher)
+    expect(fetched).toBe(1)
+    // the whole flow with that client: approve → the code goes to ChatGPT's redirect URI → tokens
+    const params = { client_id: id, redirect_uri: doc.redirect_uris[0], code_challenge: CHALLENGE, state: 's', scope: 'stayloop offline_access', resource: `${ORIGIN}/mcp` }
+    const approved = await approveAuthorization(f.client, params, person(), ORIGIN)
+    expect(approved.ok).toBe(true)
+    const back = new URL(approved.ok ? approved.redirect : 'https://x.invalid')
+    expect(back.origin + back.pathname).toBe('https://chatgpt.com/connector_platform_oauth_redirect')
+    expect(back.searchParams.get('iss')).toBe(ORIGIN)
+    const tokens = await exchangeCode(f.client, { code: back.searchParams.get('code'), client_id: id, code_verifier: VERIFIER, resource: `${ORIGIN}/mcp` }, ORIGIN)
+    expect(tokens.ok).toBe(true)
+    expect(f.db.agent_links[0]).toMatchObject({ client_name: 'ChatGPT', client_host: 'chatgpt.com', verified: true })
+    // a document that does not name itself by its own address is not trusted
+    const other = 'https://chatgpt.com/oauth/abc/client.json'
+    expect(await resolveClient(f.client, other, fetcher)).toBeNull()
+  })
+})
+

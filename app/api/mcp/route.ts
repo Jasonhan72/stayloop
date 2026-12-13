@@ -11,22 +11,25 @@
 // `Mcp-Session-Id` is ignored (stateless); `MCP-Protocol-Version` is echoed
 // back; a missing or SSE-only `Accept` header is tolerated (we never stream,
 // so there is nothing to negotiate). GET / DELETE → 405 in the tier-1 error
-// shape.
+// shape. Both protocol eras are served here (lib/mcp/jsonrpc.ts): a request
+// that names its revision in `_meta` (2026-07-28) is checked against its
+// MCP-Protocol-Version / Mcp-Method / Mcp-Name headers.
 import { createClient } from '@supabase/supabase-js'
 import { ApiError, errorResponse, jsonResponse, v1Headers } from '@/lib/api/v1Http'
 import { clientKeyFor, ipKeyFor, underV1Limits, V1_LIMITS } from '@/lib/api/v1Limits'
+import { echoedProtocolVersion, httpMetaOf, MCP_CORS_REQUEST_HEADERS } from '@/lib/mcp/httpMeta'
 import { handleMcpBody } from '@/lib/mcp/jsonrpc'
 import type { McpToolContext } from '@/lib/mcp/tools'
 import type { BenchmarkClient } from '@/lib/api/v1Core'
 
 
-const ALLOW_HEADERS = 'content-type,accept,x-client-id,mcp-protocol-version,mcp-session-id'
+const ALLOW_HEADERS = [...MCP_CORS_REQUEST_HEADERS, 'x-client-id'].join(',')
 const MAX_BODY_BYTES = 256 * 1024
 
 function mcpHeaders(req: Request, limit?: number): Record<string, string> {
-  const extra: Record<string, string> = { 'Access-Control-Allow-Headers': ALLOW_HEADERS, 'Access-Control-Allow-Methods': 'POST,OPTIONS' }
-  const pv = (req.headers.get('mcp-protocol-version') || '').trim()
-  if (pv && /^[\x21-\x7e]{1,32}$/.test(pv)) extra['MCP-Protocol-Version'] = pv
+  const extra: Record<string, string> = { 'Access-Control-Allow-Headers': ALLOW_HEADERS, 'Access-Control-Allow-Methods': 'POST,OPTIONS', 'Access-Control-Expose-Headers': 'MCP-Protocol-Version' }
+  const pv = echoedProtocolVersion(req.headers)
+  if (pv) extra['MCP-Protocol-Version'] = pv
   return v1Headers(limit, extra)
 }
 
@@ -77,7 +80,7 @@ export async function POST(req: Request) {
     return jsonResponse({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request: body too large' } }, 413, mcpHeaders(req, lim.limit))
   }
   const ctx: McpToolContext = { sb: benchmarkClient() }
-  const { status, body } = await handleMcpBody(text, ctx)
+  const { status, body } = await handleMcpBody(text, ctx, undefined, httpMetaOf(req.headers))
   const headers = mcpHeaders(req, V1_LIMITS.mcpPerIpPerHour)
   if (body === null) return new Response(null, { status, headers })
   return jsonResponse(body, status, headers)

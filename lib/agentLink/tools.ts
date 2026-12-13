@@ -313,6 +313,8 @@ export function personalSurface(admin: SupabaseClient, s: LinkSession, ctx: McpT
     info: PERSONAL_SERVER_INFO,
     instructions: PERSONAL_INSTRUCTIONS,
     tools: [...PERSONAL_TOOLS, ...MCP_TOOLS],
+    // behind a token: a cached list is reused within that authorization only (2026-07-28 · caching)
+    cacheScope: 'private',
     call: (name, args) => (findTool(name) ? callTool(name, args, ctx) : callPersonalTool(name, args, admin, s)),
   }
 }

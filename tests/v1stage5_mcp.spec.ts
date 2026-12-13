@@ -56,10 +56,12 @@ describe('initialize / ping / protocol versions', () => {
     expect(j.result.instructions).toMatch(/不是法律意见/)
     expect(j.result.instructions).toMatch(/not legal advice/)
   })
-  it('an unknown client version gets the newest supported one', () => {
-    expect(negotiateProtocolVersion('2024-11-05')).toBe(LATEST_PROTOCOL_VERSION)
-    expect(negotiateProtocolVersion(undefined)).toBe(LATEST_PROTOCOL_VERSION)
-    expect(SUPPORTED_PROTOCOL_VERSIONS).toEqual(['2026-07-28', '2025-06-18', '2025-03-26'])
+  it('an unknown client version gets the newest handshake revision (2026-12-13: never 2026-07-28, which has no handshake)', () => {
+    expect(negotiateProtocolVersion('2024-11-05')).toBe('2024-11-05')
+    expect(negotiateProtocolVersion('1999-01-01')).toBe('2025-11-25')
+    expect(negotiateProtocolVersion(undefined)).toBe('2025-11-25')
+    expect(LATEST_PROTOCOL_VERSION).toBe('2026-07-28')
+    expect(SUPPORTED_PROTOCOL_VERSIONS).toEqual(['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'])
   })
   it('notifications/initialized → 202 with an empty body; ping → {}', async () => {
     const n = await post({ jsonrpc: '2.0', method: 'notifications/initialized' })

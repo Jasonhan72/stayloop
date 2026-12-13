@@ -9,30 +9,37 @@
 // row-level security (lib/agentLink/read.ts).
 //
 // Same protocol handling as the public endpoint (lib/mcp/jsonrpc.ts): stateless Streamable HTTP,
-// one JSON answer per POST, no sessions, no SSE.
+// one JSON answer per POST, no sessions, no SSE; both protocol eras (the `initialize` handshake of
+// the revisions up to 2025-11-25, and 2026-07-28's per-request version).
+//
+// The endpoint answers on www and on the bare domain (stayloop.ai/mcp is what a person types):
+// the 401 challenge and the protected-resource metadata name the host the agent actually used —
+// a client compares the metadata's `resource` with the URL it was given, and a redirect to another
+// host makes it drop its Authorization header. The authorization server is always www.
 import { createClient } from '@supabase/supabase-js'
 import type { BenchmarkClient } from '@/lib/api/v1Core'
 import { jsonResponse, v1Headers } from '@/lib/api/v1Http'
 import { LINK_LIMITS } from '@/lib/agentLink/config'
-import { mcpPathOf, originFor, wwwAuthenticate } from '@/lib/agentLink/oauth'
+import { mcpPathOf, originFor, resourceOriginFor, wwwAuthenticate } from '@/lib/agentLink/oauth'
 import { adminClient, verifyAccess } from '@/lib/agentLink/server'
 import { bearerOf } from '@/lib/agentLink/tokens'
 import { personalSurface } from '@/lib/agentLink/tools'
+import { echoedProtocolVersion, httpMetaOf, MCP_CORS_REQUEST_HEADERS } from '@/lib/mcp/httpMeta'
 import { handleMcpBody } from '@/lib/mcp/jsonrpc'
 import { underHourlyLimit } from '@/lib/rateLimit'
 
-const ALLOW_HEADERS = 'content-type,accept,authorization,mcp-protocol-version,mcp-session-id'
+const ALLOW_HEADERS = [...MCP_CORS_REQUEST_HEADERS, 'authorization'].join(',')
 
 function headers(req: Request, extra: Record<string, string> = {}): Record<string, string> {
-  const h: Record<string, string> = { 'Access-Control-Allow-Headers': ALLOW_HEADERS, 'Access-Control-Allow-Methods': 'POST,OPTIONS', 'Access-Control-Expose-Headers': 'WWW-Authenticate', ...extra }
-  const pv = (req.headers.get('mcp-protocol-version') || '').trim()
-  if (pv && /^[\x21-\x7e]{1,32}$/.test(pv)) h['MCP-Protocol-Version'] = pv
+  const h: Record<string, string> = { 'Access-Control-Allow-Headers': ALLOW_HEADERS, 'Access-Control-Allow-Methods': 'POST,OPTIONS', 'Access-Control-Expose-Headers': 'WWW-Authenticate, MCP-Protocol-Version', ...extra }
+  const pv = echoedProtocolVersion(req.headers)
+  if (pv) h['MCP-Protocol-Version'] = pv
   return v1Headers(LINK_LIMITS.callsPerLinkPerHour, h)
 }
 
 function unauthorized(req: Request, presented: boolean): Response {
-  // the challenge names the metadata of the address the agent actually used (/api/mcp/me or the short /mcp)
-  const challenge = wwwAuthenticate(originFor(req), presented ? 'invalid_token' : undefined, mcpPathOf(req))
+  // the challenge names the metadata of the address the agent actually used: /api/mcp/me or the short /mcp, on www or on the bare domain
+  const challenge = wwwAuthenticate(originFor(req), presented ? 'invalid_token' : undefined, mcpPathOf(req), resourceOriginFor(req))
   return jsonResponse({ error: 'unauthorized', message: 'Connect with a Stayloop account: this endpoint needs an access token. See the resource_metadata in WWW-Authenticate.' }, 401, headers(req, { 'WWW-Authenticate': challenge }))
 }
 
@@ -76,7 +83,7 @@ export async function POST(req: Request) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   const sb: BenchmarkClient | null = url && key ? createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } }) : null
-  const { status, body } = await handleMcpBody(text, { sb }, personalSurface(admin, session, { sb }))
+  const { status, body } = await handleMcpBody(text, { sb }, personalSurface(admin, session, { sb }), httpMetaOf(req.headers))
   if (body === null) return new Response(null, { status, headers: headers(req) })
   return jsonResponse(body, status, headers(req))
 }

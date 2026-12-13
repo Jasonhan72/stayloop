@@ -43,6 +43,15 @@ function withReferrerPolicy(res: NextResponse, pathname: string): NextResponse {
   return res
 }
 
+// The few paths the bare domain answers itself instead of forwarding to www (2026-12-13): the MCP
+// endpoints and the OAuth discovery files. `stayloop.ai/mcp` is what a person types into an agent,
+// and an MCP client does not survive the hop to www — it drops its Authorization header when a
+// redirect changes host, and it compares the `resource` in the metadata with the URL it was given
+// (Claude's connector docs name apex → www as the usual cause of a failed connection). These are
+// token-authenticated machine endpoints: nothing about a browser session lives on them. The
+// authorization server (sign-in page, token endpoint) stays on www — lib/agentLink/oauth.ts.
+const APEX_SERVED_PATH = /^\/(?:mcp\/?$|api\/mcp(?:\/|$)|\.well-known\/oauth-)/
+
 // Apex (stayloop.ai) → www.stayloop.ai
 // screening.stayloop.ai → www.stayloop.ai/screening — a vanity door, not a
 // second site. The session (implicit flow, localStorage) is origin-scoped, so
@@ -50,6 +59,7 @@ function withReferrerPolicy(res: NextResponse, pathname: string): NextResponse {
 // origin where login, billing and the passport all live.
 export function proxy(request: NextRequest) {
   const host = request.headers.get('host') || ''
+  const apexServed = host === 'stayloop.ai' && APEX_SERVED_PATH.test(new URL(request.url).pathname)
   // Plain HTTP → HTTPS (site test 2026-10-28, T6-D12): since the 10-19 move to the Worker the zone
   // route hands http:// requests to the app too, and the Pages platform's 301 is gone — a whole page
   // was served in clear and HSTS sent over http is ignored by browsers. One 308 to the canonical
@@ -58,10 +68,10 @@ export function proxy(request: NextRequest) {
   if (scheme === 'http' && /stayloop\.ai$/.test(host)) {
     const url = new URL(request.url)
     url.protocol = 'https:'
-    url.host = host === 'stayloop.ai' ? 'www.stayloop.ai' : host
+    url.host = host === 'stayloop.ai' && !apexServed ? 'www.stayloop.ai' : host
     return withSecurityHeaders(NextResponse.redirect(url, 308))
   }
-  if (host === 'stayloop.ai') {
+  if (host === 'stayloop.ai' && !apexServed) {
     const url = new URL(request.url)
     url.protocol = 'https:'
     url.host = 'www.stayloop.ai'
@@ -130,9 +140,13 @@ export function proxy(request: NextRequest) {
 
 // Cross-origin reads (site test 2026-10-17, T6-D9): HTML pages came back with
 // `Access-Control-Allow-Origin: *` (the Pages asset server's default). Only the open API
-// (/api/v1/*, the remote MCP endpoint) and /.well-known discovery files need it; every other
+// (/api/v1/*, the remote MCP endpoints) and /.well-known discovery files need it; every other
 // response is pinned to the site's own origin. Those paths keep what their handler sets.
-const CORS_OPEN_PATH = /^\/(?:api\/v1(?:\/|$)|api\/mcp(?:\/|$)|\.well-known\/)/
+// 2026-12-13: the short address of the personal MCP endpoint (/mcp) and the OAuth endpoints
+// (/api/oauth/*) were pinned to www although their handlers answer `*` — a browser-based MCP client
+// could reach /api/mcp/me but not /mcp, and could not register or trade its code for a token.
+// None of them reads a cookie: a bearer token or a PKCE verifier is the whole credential.
+const CORS_OPEN_PATH = /^\/(?:api\/v1(?:\/|$)|api\/mcp(?:\/|$)|mcp(?:\/|$)|api\/oauth\/|\.well-known\/)/
 function withCorsScope(res: NextResponse, pathname: string): NextResponse {
   if (!CORS_OPEN_PATH.test(pathname)) res.headers.set('Access-Control-Allow-Origin', 'https://www.stayloop.ai')
   return res

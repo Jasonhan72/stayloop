@@ -6,7 +6,8 @@
 //
 // Rules that live here, each with a test in tests/agentLink20261203.spec.ts:
 //   · a code is spent by one atomic UPDATE; a second use burns the connection it produced
-//   · the exchange must present the same client, the same redirect URI and the PKCE verifier
+//   · the exchange must present the same client and the PKCE verifier — and, when it presents a
+//     redirect URI at all (OAuth 2.1 clients do not), the same one
 //   · a refresh token is replaced every time it is used; an old one turning up again (after a
 //     short grace for a retried request) revokes the whole connection
 //   · an account holds at most LINK_LIMITS.linksPerAccount connections; the least recently used
@@ -82,7 +83,7 @@ export async function resolveClient(admin: SupabaseClient, clientId: string, fet
     if (res.ok) {
       const doc = JSON.parse(await readTextCapped(res, CIMD_MAX_BYTES)) as Record<string, unknown>
       if (doc && doc.client_id === clientId) {
-        const s = sanitizeClientMeta(doc)
+        const s = sanitizeClientMeta(doc, 'cimd')
         if (s.ok) meta = s.meta
       }
     }
@@ -198,7 +199,9 @@ export async function exchangeCode(admin: SupabaseClient, form: { code?: string 
   const { data: clientRow } = await admin.from('oauth_clients').select(CLIENT_COLS).eq('id', row.client_ref).maybeSingle()
   const client = clientRow as ClientRow | null
   if (!client || client.client_id !== form.client_id) return tokenErr('invalid_grant', 'The code was issued to another client.')
-  if (form.redirect_uri !== g.redirect_uri) return tokenErr('invalid_grant', 'redirect_uri does not match the authorization request.')
+  // OAuth 2.1 took redirect_uri out of the token request (PKCE is what binds the code; §10.2), so a
+  // client that follows it sends none. One that does send it (OAuth 2.0 style) must send the same one.
+  if (form.redirect_uri != null && form.redirect_uri !== g.redirect_uri) return tokenErr('invalid_grant', 'redirect_uri does not match the authorization request.')
   if ((await pkceChallenge(form.code_verifier as string)) !== g.code_challenge) return tokenErr('invalid_grant', 'The PKCE verifier does not match.')
   if (form.resource && !isOurResource(form.resource, origin)) return tokenErr('invalid_target', 'resource must be this MCP server.')
 

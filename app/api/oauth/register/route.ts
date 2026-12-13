@@ -5,6 +5,12 @@
 // name and a list of redirect URIs — no secret is issued (public clients only), and nothing can be
 // done with a registration until a signed-in person approves a request on the consent page, which
 // shows the host the answer will be sent to. Limited per address and site-wide, fail-closed.
+//
+// A client that asks for a secret-based token-endpoint method (some libraries send
+// `client_secret_basic` or `client_secret_post` as their default) is not turned away: it is
+// registered as the public client every client here is, and the answer says so —
+// `token_endpoint_auth_method: "none"`, no `client_secret` (RFC 7591 §3.2.1: the server may replace
+// a requested value; the client reads what it was given).
 import { LINK_LIMITS } from '@/lib/agentLink/config'
 import { oauthError, oauthJson, preflight } from '@/lib/agentLink/http'
 import { sanitizeClientMeta } from '@/lib/agentLink/oauth'

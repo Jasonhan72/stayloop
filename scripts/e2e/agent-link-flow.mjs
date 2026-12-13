@@ -36,6 +36,13 @@
 //                   listing that is not public either way (no photos, or not reviewed); for any other
 //                   the sheet is made and dropped
 //   --show-sheets   print each third-batch sheet in full
+// Compatibility (2026-12-13): both protocol eras are spoken to the endpoint (the `initialize`
+// handshake at 2025-11-25 and 2024-11-05; 2026-07-28 with no handshake), the bare domain is checked
+// when BASE is production, and the consent → code → token path is walked once more as ChatGPT and as
+// Claude — with the client ids they really use, so the server reads the identity documents those two
+// publish. The code comes back in a redirect address on their site; the script reads it out of the
+// address and never opens it. Each of those two connections is disconnected as soon as it is checked.
+//   --no-cimd       skip that last part (it makes the server fetch two public documents)
 //
 // The test account is signed in with a one-time link minted by the service role (no password).
 // Tokens are never printed. Unless --keep is given, the connection made here is disconnected at
@@ -74,13 +81,21 @@ async function mcp(token, method, params) {
   return { res, body: await json(res) }
 }
 const tool = async (token, name, args = {}) => (await mcp(token, 'tools/call', { name, arguments: args })).body?.result
+// the 2026-07-28 way: no handshake — the revision rides in _meta and in three headers
+const META = 'io.modelcontextprotocol/'
+async function modern(token, method, params = {}, { url = `${BASE}/mcp`, headers = true, version = '2026-07-28' } = {}) {
+  const body = { jsonrpc: '2.0', id: rpcId(), method, params: { ...params, _meta: { [`${META}protocolVersion`]: version, [`${META}clientInfo`]: { name: 'agent-link-flow', version: '0' }, [`${META}clientCapabilities`]: {} } } }
+  const meta = headers ? { 'MCP-Protocol-Version': version, 'Mcp-Method': method, ...(method === 'tools/call' ? { 'Mcp-Name': params.name } : {}) } : {}
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...meta }, body: JSON.stringify(body) })
+  return { res, body: await json(res) }
+}
 const consent = async (jwt, action, query) => { const res = await fetch(`${BASE}/api/oauth/consent`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action, query }) }); return { status: res.status, body: await json(res) } }
 const tokenCall = async (form) => { const res = await fetch(`${BASE}/api/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString() }); return { status: res.status, body: await json(res) } }
 
 console.log(`# ${BASE} as ${role}-test`)
 
 // 1 · no token
-const bare = await mcp(null, 'initialize', { protocolVersion: '2026-07-28', capabilities: {}, clientInfo: { name: 'agent-link-flow', version: '0' } })
+const bare = await mcp(null, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'agent-link-flow', version: '0' } })
 const challenge = bare.res.headers.get('www-authenticate') || ''
 const metaUrl = /resource_metadata="([^"]+)"/.exec(challenge)?.[1]
 check('no token → 401 with a challenge naming the metadata', bare.res.status === 401 && !!metaUrl, `${bare.res.status}`)
@@ -102,7 +117,8 @@ check('dynamic registration issues a client id and no secret', reg.status === 20
 const badReg = await fetch(as.registration_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'x', redirect_uris: ['http://evil.example/cb'] }) })
 check('registration refuses a plain-http redirect that is not the loopback', badReg.status === 400)
 const secretReg = await fetch(as.registration_endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'x', redirect_uris: [redirect_uri], token_endpoint_auth_method: 'client_secret_post' }) })
-check('registration refuses a client that wants a secret', secretReg.status === 400)
+const secretClient = await json(secretReg)
+check('a client that asks for a secret is registered as a public client and told so: "none", no secret', secretReg.status === 201 && secretClient?.token_endpoint_auth_method === 'none' && !('client_secret' in (secretClient ?? {})), `${secretReg.status}`)
 
 // 4 · the consent step, as the signed-in account
 const jwt = await session(`${role}-test@stayloop.ai`)
@@ -142,8 +158,24 @@ let refresh = first.body?.refresh_token
 check('the code is exchanged for an access token and a refresh token, with everything the consent page listed', first.status === 200 && first.body?.scope === 'stayloop stayloop.ask stayloop.act stayloop.act.2 stayloop.act.3' && /^sla_/.test(access ?? '') && /^slr_/.test(refresh ?? '') && first.body?.token_type === 'Bearer' && first.body?.expires_in === 3600)
 
 // 6 · the endpoint, with the token
-const init = await mcp(access, 'initialize', { protocolVersion: '2026-07-28', capabilities: {}, clientInfo: { name: 'agent-link-flow', version: '0' } })
-check('initialize answers as the personal server', init.body?.result?.serverInfo?.name === 'stayloop-account')
+const init = await mcp(access, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'agent-link-flow', version: '0' } })
+check('initialize answers as the personal server, with the revision the client asked for', init.body?.result?.serverInfo?.name === 'stayloop-account' && init.body?.result?.protocolVersion === '2025-11-25', init.body?.result?.protocolVersion)
+const oldest = await mcp(access, 'initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'agent-link-flow', version: '0' } })
+const future = await mcp(access, 'initialize', { protocolVersion: '2099-01-01', capabilities: {}, clientInfo: { name: 'agent-link-flow', version: '0' } })
+check('the oldest handshake revision is answered with itself; one we do not know, with the newest that has a handshake', oldest.body?.result?.protocolVersion === '2024-11-05' && future.body?.result?.protocolVersion === '2025-11-25', `${oldest.body?.result?.protocolVersion} / ${future.body?.result?.protocolVersion}`)
+// 2026-07-28: no handshake
+const found0 = await modern(access, 'server/discover')
+check('2026-07-28 · server/discover lists every revision we speak and who we are; the answer is private to this authorization', found0.res.status === 200 && found0.body?.result?.resultType === 'complete' && ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'].every((v) => found0.body.result.supportedVersions?.includes(v)) && found0.body.result._meta?.[`${META}serverInfo`]?.name === 'stayloop-account' && found0.body.result.cacheScope === 'private', JSON.stringify(found0.body?.result?.supportedVersions ?? found0.body))
+const list0 = await modern(access, 'tools/list')
+check('2026-07-28 · tools/list without a handshake: the same tools, marked complete', list0.res.status === 200 && list0.body?.result?.resultType === 'complete' && list0.body.result.tools?.length === 34 && list0.body.result.cacheScope === 'private', `${list0.res.status} ${list0.body?.result?.tools?.length}`)
+const who0 = await modern(access, 'tools/call', { name: 'whoami', arguments: {} })
+check('2026-07-28 · tools/call with its Mcp-Name header', who0.res.status === 200 && who0.body?.result?.resultType === 'complete' && who0.body.result.structuredContent?.account?.email === `${role}-test@stayloop.ai`, `${who0.res.status}`)
+const noHeaders = await modern(access, 'tools/list', {}, { headers: false })
+check('2026-07-28 · the same request without its headers → 400, -32020', noHeaders.res.status === 400 && noHeaders.body?.error?.code === -32020, `${noHeaders.res.status} ${noHeaders.body?.error?.code}`)
+const tooNew = await modern(access, 'tools/list', {}, { version: '2027-03-01' })
+check('2026-07-28 · a revision we do not speak → 400, -32022, with the list of those we do', tooNew.res.status === 400 && tooNew.body?.error?.code === -32022 && tooNew.body.error.data?.supported?.includes('2026-07-28'), `${tooNew.res.status} ${tooNew.body?.error?.code}`)
+const noInit = await modern(access, 'initialize')
+check('2026-07-28 · initialize does not exist in this revision → 404, -32601', noInit.res.status === 404 && noInit.body?.error?.code === -32601, `${noInit.res.status}`)
 const names = ((await mcp(access, 'tools/list')).body?.result?.tools ?? []).map((t) => t.name)
 check('tools/list has the fifteen read tools, the twelve action tools and the seven public ones', ['list_landlord_clients', 'publish_listing_for_client', 'set_listing_on_shelf'].every((n) => names.includes(n)) && names.includes('get_repair') && names.includes('list_repair_providers') && ['dispatch_repair', 'approve_repair_quote', 'accept_repair_completion', 'confirm_rent_record'].every((n) => names.includes(n)) && names.includes('whoami') && names.includes('get_thread') && names.includes('search_listings') && names.includes('ask_assistant') && names.includes('rent_increase_guideline') && ['send_message', 'report_repair', 'record_rent_payment', 'send_rent_reminder', 'confirm_action', 'cancel_action'].every((n) => names.includes(n)) && names.length === 34, `${names.length} tools`)
 // the short address is the same endpoint: its own challenge and metadata, the same token
@@ -153,6 +185,24 @@ const shortPrm = shortMeta ? await json(await fetch(shortMeta)) : null
 check('stayloop.ai/mcp without a token → 401 naming its own metadata', short.status === 401 && shortPrm?.resource === `${origin}/mcp` && shortPrm?.authorization_servers?.[0] === origin, shortMeta ?? '')
 const viaShort = await json(await fetch(`${BASE}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${access}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) }))
 check('…and with the token it serves the same tools', viaShort?.result?.tools?.length === 34)
+// the bare domain (production only): what a person types is stayloop.ai/mcp, and it must answer itself —
+// a redirect to www loses the client's Authorization header, and its metadata must name the address used
+if (origin === 'https://www.stayloop.ai') {
+  const apex = await fetch('https://stayloop.ai/mcp', { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) })
+  const apexMeta = /resource_metadata="([^"]+)"/.exec(apex.headers.get('www-authenticate') || '')?.[1]
+  const apexPrm = apexMeta ? await json(await fetch(apexMeta, { redirect: 'manual' })) : null
+  check('the bare domain answers /mcp itself (no redirect): 401, its own metadata, the www authorization server', apex.status === 401 && apexMeta === 'https://stayloop.ai/.well-known/oauth-protected-resource/mcp' && apexPrm?.resource === 'https://stayloop.ai/mcp' && apexPrm?.authorization_servers?.[0] === origin, `${apex.status} ${apexMeta ?? apex.headers.get('location') ?? ''}`)
+  const viaApex = await modern(access, 'tools/list', {}, { url: 'https://stayloop.ai/mcp' })
+  check('…and with the token it serves the same tools there', viaApex.res.status === 200 && viaApex.body?.result?.tools?.length === 34, `${viaApex.res.status}`)
+  const apexPage = await fetch('https://stayloop.ai/pricing', { redirect: 'manual' })
+  check('…while a page on the bare domain still goes to www', apexPage.status === 308 && apexPage.headers.get('location') === 'https://www.stayloop.ai/pricing', `${apexPage.status}`)
+}
+// a browser-based client (an inspector, a web app) must get through the preflight on the short address and at the token endpoint
+const pre = (url, asks) => fetch(url, { method: 'OPTIONS', headers: { Origin: 'https://inspector.example', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': asks } })
+const preMcp = await pre(`${BASE}/mcp`, 'authorization,content-type,mcp-protocol-version,mcp-method,mcp-name')
+const preTok = await pre(`${BASE}/api/oauth/token`, 'content-type')
+const preReg = await pre(`${BASE}/api/oauth/register`, 'content-type')
+check('a browser-based client gets through the preflight: /mcp, the token endpoint and registration answer any origin', [preMcp, preTok, preReg].every((r) => r.headers.get('access-control-allow-origin') === '*') && /mcp-method/.test(preMcp.headers.get('access-control-allow-headers') || '') && /authorization/.test(preMcp.headers.get('access-control-allow-headers') || ''), [preMcp, preTok, preReg].map((r) => r.headers.get('access-control-allow-origin')).join(' | '))
 const me = (await tool(access, 'whoami'))?.structuredContent
 check('whoami names the account and its roles, and says acting takes a confirmation', me?.account?.email === `${role}-test@stayloop.ai` && Array.isArray(me?.roles) && (me?.can ?? []).some((c) => /confirm/.test(c)) && !(me?.cannot ?? []).some((c) => /^do anything on Stayloop/.test(c)), JSON.stringify(me?.roles))
 
@@ -743,6 +793,42 @@ if (!keep && link) {
 // 9 · the public endpoint is untouched
 const pubList = await json(await fetch(`${BASE}/api/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) }))
 check('the public endpoint still serves exactly the seven rule tools, without an account', pubList?.result?.tools?.length === 7)
+
+// 10 · the clients that name themselves with a document (ChatGPT prefers this to registration; Claude uses it too)
+if (!flag('--no-cimd')) {
+  const NAMED = [
+    // ChatGPT's document says private_key_jwt and lists "none" among what it accepts: it must be taken as a public client.
+    // It is also played the OAuth 2.1 way — no redirect_uri at the exchange.
+    { name: 'ChatGPT', id: 'https://chatgpt.com/oauth/client.json', back: 'https://chatgpt.com/connector_platform_oauth_redirect', sendsRedirect: false },
+    { name: 'Claude', id: 'https://claude.ai/oauth/mcp-oauth-client-metadata', back: 'https://claude.ai/api/mcp/auth_callback', sendsRedirect: true },
+  ]
+  for (const c of NAMED) {
+    const v = b64url(randomBytes(40))
+    const resource = `${origin}/mcp`
+    const ask = new URLSearchParams({ response_type: 'code', client_id: c.id, redirect_uri: c.back, code_challenge: b64url(createHash('sha256').update(v).digest()), code_challenge_method: 'S256', state: 'st-' + b64url(randomBytes(6)), scope: 'stayloop offline_access', resource }).toString()
+    const view = await consent(jwt, 'describe', ask)
+    check(`${c.name}: its identity document is read; the consent page shows it by name, as an app we know`, view.body?.ok === true && view.body?.client?.name === c.name && !!view.body?.client?.knownAs && view.body?.gate === 'ok', JSON.stringify(view.body?.client ?? view.body))
+    const wrongBack = await consent(jwt, 'approve', ask.replace(encodeURIComponent(c.back), encodeURIComponent(`${new URL(c.back).origin}/somewhere-else`)))
+    check(`${c.name}: a redirect URI its document does not list is refused`, wrongBack.body?.error === 'invalid_redirect_uri', JSON.stringify(wrongBack.body?.error))
+    const yes = await consent(jwt, 'approve', ask)
+    // the answer is an address on the vendor's site: the code is read out of it here, the address is never opened
+    const to = yes.body?.redirect ? new URL(yes.body.redirect) : null
+    check(`${c.name}: approving answers to its own redirect URI, with a code and the issuer`, !!to?.searchParams.get('code') && to.origin + to.pathname === c.back && to.searchParams.get('iss') === origin, to ? to.origin + to.pathname : JSON.stringify(yes.body))
+    const t = await tokenCall({ grant_type: 'authorization_code', code: to?.searchParams.get('code') ?? '', client_id: c.id, code_verifier: v, resource, ...(c.sendsRedirect ? { redirect_uri: c.back } : {}) })
+    check(`${c.name}: the code is exchanged for tokens${c.sendsRedirect ? '' : ' — with no redirect_uri in the request, as OAuth 2.1 clients send it'}`, t.status === 200 && /^sla_/.test(t.body?.access_token ?? '') && /^slr_/.test(t.body?.refresh_token ?? '') && typeof t.body?.expires_in === 'number', `${t.status} ${t.body?.error ?? ''}`)
+    const its = await modern(t.body?.access_token, 'tools/list')
+    check(`${c.name}: its token opens the endpoint`, its.res.status === 200 && its.body?.result?.tools?.length === 34, `${its.res.status}`)
+    const again = await tokenCall({ grant_type: 'refresh_token', refresh_token: t.body?.refresh_token ?? '', client_id: c.id, resource })
+    check(`${c.name}: the refresh token is traded for a new pair`, again.status === 200 && /^sla_/.test(again.body?.access_token ?? '') && again.body?.refresh_token !== t.body?.refresh_token, `${again.status} ${again.body?.error ?? ''}`)
+    const listed = ((await json(await fetch(`${BASE}/api/agent-links`, { headers: { Authorization: `Bearer ${jwt}` } })))?.links ?? []).find((l) => l.name === c.name)
+    check(`${c.name}: the account holder sees it by name, on its own host, marked as a known app`, !!listed && listed.verified === true && listed.host === new URL(c.back).host, JSON.stringify(listed && { host: listed.host, verified: listed.verified }))
+    if (listed) {
+      const cut = await fetch(`${BASE}/api/agent-links`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action: 'disconnect', id: listed.id }) })
+      const dead = await modern(again.body?.access_token ?? t.body?.access_token, 'tools/list')
+      check(`${c.name}: (test setup) the connection this run made is disconnected, and its token is refused`, cut.status === 200 && dead.res.status === 401, `${cut.status} ${dead.res.status}`)
+    }
+  }
+}
 
 await signOut(jwt)
 console.log(failed ? `\n${failed} FAILED` : '\nall passed')
