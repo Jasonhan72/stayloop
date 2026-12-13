@@ -35,6 +35,9 @@ vi.mock('@/lib/useAuth', () => ({ useAuth: () => state.auth }))
 vi.mock('@/lib/useHats', () => ({ invalidateHats: () => undefined, useHats: () => state.hats }))
 vi.mock('@/lib/marketplace/config', () => ({ useMarketplaceConfig: () => ({ graceDays: 0, quoteHoursDefault: 24 }) }))
 vi.mock('@/components/Header', () => ({ default: () => React.createElement('header') }))
+// 2026-12-13: these pages sit in RailFrame (the header, and the account's rail beside the page on desktop).
+// It has its own guard (railFrame20261213); here it is the header and the page, as before.
+vi.mock('@/components/workspace/RailFrame', () => ({ default: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, React.createElement('header'), children) }))
 vi.mock('@/components/Footer', () => ({ default: () => React.createElement('footer') }))
 vi.mock('@/components/WorkspaceShell', () => ({ default: ({ children }: { children: React.ReactNode }) => React.createElement('main', null, children) }))
 vi.mock('@/components/AgentBadge', () => ({ AgentBadge: () => React.createElement('span') }))

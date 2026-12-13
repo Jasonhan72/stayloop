@@ -16,11 +16,12 @@ const read = (p: string) => readFileSync(p, 'utf8')
 
 describe('one new-chat control at a time', () => {
   it('the rail has ＋ 新对话; the AI chats column has none; the drawer (which covers the rail) has its own', () => {
-    const shell = read('components/WorkspaceShell.tsx')
+    // 2026-12-13: the desktop rail moved from WorkspaceShell.tsx to components/workspace/rail.tsx (WorkspaceRail).
+    const shell = read('components/workspace/rail.tsx')
     expect(shell).toContain("aria-label={en ? 'New chat' : '新对话'}")
     const list = read('components/agent/ThreadList.tsx')
     expect(list).toMatch(/\{variant === 'drawer' && \(\s*<button[\s\S]*?data-testid="thread-list-new"/)
-    for (const f of ['components/WorkspaceShell.tsx', 'components/agent/ThreadList.tsx', 'components/agent/AgentWorkspacePage.tsx']) expect(read(f), f).not.toContain('新会话')
+    for (const f of ['components/WorkspaceShell.tsx', 'components/workspace/rail.tsx', 'components/agent/ThreadList.tsx', 'components/agent/AgentWorkspacePage.tsx']) expect(read(f), f).not.toContain('新会话')
   })
 })
 
@@ -29,16 +30,16 @@ describe('icon rail: grouped, one definition, no repeats', () => {
   const shell = read('components/WorkspaceShell.tsx')
   it('the four AI Agent pages are defined once (assistantItems) for the rail, the phone bar and page titles', () => {
     expect(rail).toContain('export function assistantItems(role: WorkspaceRole): RailItem[]')
-    expect(shell).toContain('const assistant = assistantItems(role)')
+    expect(rail).toContain('const assistant = assistantItems(role)') // the desktop rail, in rail.tsx since 2026-12-13
     expect(shell).toContain('...assistantItems(role),')
     expect(rail).toContain('assistantItems(role).map((it) => ({')
     expect(rail).not.toContain("key: 'home'")
   })
   it('groups: 消息 (with the unread badge) · the hat’s pages · 审计 and 账号设置 at the bottom; still icon-only', () => {
-    expect(shell).toContain("{inbox.map((it) => link(it, it.key === 'msgs' ? unreadMessages : 0))}")
-    expect(shell).toContain('{records.map((it) => link(it))}')
-    expect(shell).toContain('{...tipHandlers(label, desc)}') // the name (and what the page is for) on hover / focus only
-    expect(shell).not.toMatch(/text-\[10\.5px\][^\n]*\{en \? it\.label\.en : it\.label\.zh\}<\/span>\s*<\/Link>/) // no always-on label under the icon
+    expect(rail).toContain("{inbox.map((it) => link(it, it.key === 'msgs' ? unreadMessages : 0))}")
+    expect(rail).toContain('{records.map((it) => link(it))}')
+    expect(rail).toContain('{...tipHandlers(label, desc)}') // the name (and what the page is for) on hover / focus only
+    expect(shell + rail).not.toMatch(/text-\[10\.5px\][^\n]*\{en \? it\.label\.en : it\.label\.zh\}<\/span>\s*<\/Link>/) // no always-on label under the icon
     // 2026-11-18: the name IS in the markup now, hidden by default (.sl-rail-label) and shown only where the device
     // cannot hover — a tablet. With a mouse the rail is still icons only.
     expect(read('app/globals.css')).toContain('.sl-rail-label { display: none; }')

@@ -77,7 +77,9 @@ describe('P2 items', () => {
   })
   it('SL-T-05 · deciding a card refreshes every badge', () => {
     expect(read('lib/agent/useAgentSession.ts')).toMatch(/await decidePendingAction\(getSupabaseBrowser\(\), actionId, decision, note\)\s*notifyPendingChanged\(\)/)
-    for (const p of ['components/Header.tsx', 'components/WorkspaceShell.tsx']) expect(read(p)).toContain('window.addEventListener(PENDING_CHANGED_EVENT, load)')
+    // the desktop rail moved to components/workspace/rail.tsx on 2026-12-13 (it and the phone bar each listen)
+    for (const p of ['components/Header.tsx', 'components/workspace/rail.tsx']) expect(read(p)).toContain('window.addEventListener(PENDING_CHANGED_EVENT, load)')
+    expect(read('components/workspace/rail.tsx').match(/window\.addEventListener\(PENDING_CHANGED_EVENT, load\)/g)?.length).toBe(2)
   })
   it('SL-L-04 · /landlord/applications redirects', () => {
     expect(read('proxy.ts')).toContain("url.pathname = '/landlord/applicants' + (apps[1] || '')")

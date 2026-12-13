@@ -11,7 +11,7 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import Footer from '@/components/Footer'
 import { useAuth } from '@/lib/useAuth'
 import { useHats } from '@/lib/useHats'
@@ -54,7 +54,7 @@ export default function OnboardEntryPage() {
 
   return (
     <div style={{ background: '#FFFFFF' }} className="text-body">
-      <Header variant="transparent" />
+      <RailFrame header="transparent">
       <main>
         <section style={{ background: 'linear-gradient(180deg,#EFF4FF 0%,#FFFFFF 100%)' }}>
           <div className="mx-auto max-w-[1320px] px-6 pb-14 pt-10 sm:px-8 lg:px-12">
@@ -143,6 +143,7 @@ export default function OnboardEntryPage() {
         </section>
       </main>
       <Footer />
+      </RailFrame>
     </div>
   )
 }

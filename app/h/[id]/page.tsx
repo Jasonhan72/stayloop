@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import Footer from '@/components/Footer'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/useAuth'
@@ -659,9 +659,11 @@ function markPaidError(message: string, zh: boolean): string {
 function Shell({ children }: { zh: boolean; children: React.ReactNode }) {
   return (
     <div style={{ background: '#FFFFFF', minHeight: '100vh' }} className="flex flex-col">
-      <Header variant="transparent" />
-      <div className="mx-auto w-full max-w-[860px] flex-1 px-5 py-10">{children}</div>
-      <Footer />
+      {/* 2026-12-13: reached from 租约 in the rail, so the rail comes along (signed in, desktop). */}
+      <RailFrame header="transparent" fill>
+        <div className="mx-auto w-full max-w-[860px] flex-1 px-5 py-10">{children}</div>
+        <Footer />
+      </RailFrame>
     </div>
   )
 }

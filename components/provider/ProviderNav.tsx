@@ -16,7 +16,8 @@ import { useAuth } from '@/lib/useAuth'
 import { useOnChange } from '@/lib/ui/useOnChange'
 import { useUnreadMessages } from '@/lib/messages/unread'
 import { supabase } from '@/lib/supabase'
-import { BadgeIcon, BriefcaseIcon, FIND_ITEM, GearIcon, MailIcon, ProgressIcon, type RailItem } from '@/components/workspace/rail'
+import { BadgeIcon, BriefcaseIcon, FIND_ITEM, GearIcon, MailIcon, ProgressIcon, railItemOn, type RailItem } from '@/components/workspace/rail'
+import { noteRailShown } from '@/lib/ui/railShown'
 import { isProfessionalOnly, onboardHref } from '@/lib/marketplace/onboardKind'
 
 export const PROVIDER_ITEMS: RailItem[] = [
@@ -79,8 +80,8 @@ export function useProviderInvites(enabled: boolean): number {
   return useProviderNav(enabled).invites
 }
 
-// 找人 is one section with three addresses (/agents, /providers, /providers/professional) — not /provider/….
-const isOn = (path: string, href: string) => (href === FIND_ITEM.href ? /^\/(agents|providers)(\/|$)/.test(path) : path === href || path.startsWith(href + '/'))
+// 找人 is one section with several addresses (/agents, /providers, /providers/professional, the profile pages,
+// /onboard) — not /provider/…. The rule is the workspace rail's own (railItemOn), so the two rails agree.
 const Dot = ({ n }: { n: number }) => (
   <span aria-hidden className="sl-rail-badge absolute right-1 top-1 min-w-[16px] rounded-full px-1 text-center text-[10px] font-extrabold leading-4 text-white" style={{ background: '#EF4444' }}>{n > 99 ? '99+' : n}</span>
 )
@@ -99,7 +100,7 @@ export function ProviderTabs() {
     <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-line-divider md:hidden" style={{ background: '#FFFFFF', paddingBottom: 'env(safe-area-inset-bottom)' }} aria-label={zh ? '服务商' : 'Provider'} data-testid="provider-tabs">
       <div className="flex h-16 items-stretch justify-between px-1">
         {items.map((it) => {
-          const on = isOn(path, it.href)
+          const on = railItemOn(path, it)
           const badge = it.key === 'jobs' ? invites : it.key === 'msgs' ? unread : 0
           const label = TAB_LABEL[it.key] ?? it.label
           return (
@@ -128,6 +129,8 @@ export function ProviderRail({ phone = false }: { phone?: boolean }) {
   const unread = useUnreadMessages(signedIn)
   const { invites, professionalOnly } = useProviderNav(signedIn)
   const items = providerItemsFor(professionalOnly)
+  // a framed page opened from here starts with this rail in place (lib/ui/railShown.ts)
+  useEffect(() => { noteRailShown('provider') }, [])
   // The name (and what the page is for) beside the icon on hover / focus, drawn fixed so the rail can scroll.
   const [tip, setTip] = useState<{ label: string; desc?: string; x: number; y: number } | null>(null)
   const showTip = (el: HTMLElement, label: string, desc?: string) => {
@@ -138,7 +141,7 @@ export function ProviderRail({ phone = false }: { phone?: boolean }) {
   }
   useOnChange(path, () => setTip(null))
   const link = (it: RailItem, badge = 0): ReactNode => {
-    const on = isOn(path, it.href)
+    const on = railItemOn(path, it)
     const label = en ? it.label.en : it.label.zh
     const desc = en ? it.desc.en : it.desc.zh
     const named = badge > 0 ? (en ? `${label}, ${badge} new` : `${label}，${badge} 条新的`) : label

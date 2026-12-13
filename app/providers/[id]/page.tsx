@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import Footer from '@/components/Footer'
 import { FIND_GROUND, FIND_TABS, TestDataTag } from '@/components/directory/FindHeader'
 import { CHIP_LG, CHIP_LG_QUIET, PANEL, PANEL_LABEL, PANEL_TITLE, PROFILE_NAME, PROFILE_SECOND, STAT_NUM } from '@/components/directory/cardStyle'
@@ -111,7 +111,7 @@ export default function ProviderProfilePage() {
   if (!valid || prov === 'missing') {
     return (
       <div className="text-body">
-        <Header />
+        <RailFrame>
         <main className="mx-auto max-w-[1320px] px-6 py-20 sm:px-8 lg:px-12" data-testid="provider-profile-missing">
           <h1 className="text-[22px] font-bold">{zh ? '没有找到这家服务商的主页' : 'This provider page was not found'}</h1>
           <p className="mt-2 text-[14px] text-body-2">
@@ -122,13 +122,14 @@ export default function ProviderProfilePage() {
           <Link href={isMine ? '/provider/onboard' : '/providers'} className="sl-btn-primary mt-6 inline-block">{isMine ? (zh ? '查看入驻资料' : 'Open my profile') : (zh ? '去找服务商' : 'Find a provider')}</Link>
         </main>
         <Footer />
+        </RailFrame>
       </div>
     )
   }
 
   return (
     <div style={{ background: FIND_GROUND }} className="text-body">
-      <Header />
+      <RailFrame>
       <main className="mx-auto max-w-[1320px] px-6 pb-16 pt-8 sm:px-8 lg:px-12">
         <nav className="text-[13px] text-body-3" data-testid="provider-profile-crumb"><Link href={back.href} className="hover:underline">{back.label}</Link>{p ? <> / <span className="text-body-2">{name}</span></> : null}</nav>
         {auth.loading ? (
@@ -309,6 +310,7 @@ export default function ProviderProfilePage() {
         )}
       </main>
       <Footer />
+      </RailFrame>
     </div>
   )
 }

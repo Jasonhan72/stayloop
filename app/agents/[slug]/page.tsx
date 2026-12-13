@@ -9,7 +9,7 @@ import AgentContact from '@/components/directory/AgentContact'
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
-import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import Footer from '@/components/Footer'
 import { AgentBadge } from '@/components/AgentBadge'
 import AgentAvatar from '@/components/agent/AgentAvatar'
@@ -93,13 +93,14 @@ export default function AgentProfilePage() {
   if (agent === 'missing') {
     return (
       <div className="text-body">
-        <Header />
+        <RailFrame>
         <main className="mx-auto max-w-[1320px] px-6 py-20 sm:px-8 lg:px-12" data-testid="agent-profile-missing">
           <h1 className="text-[22px] font-bold">{zh ? '没有找到这位经纪的主页' : 'This agent profile was not found'}</h1>
           <p className="mt-2 text-[14px] text-body-2">{zh ? '可能还没公开，或者已经关闭。' : 'It may not be public yet, or it was turned off.'}</p>
           <Link href="/agents" className="sl-btn-primary mt-6 inline-block">{zh ? '去找经纪' : 'Find an agent'}</Link>
         </main>
         <Footer />
+        </RailFrame>
       </div>
     )
   }
@@ -108,7 +109,7 @@ export default function AgentProfilePage() {
     // 2026-11-23: the directory's tinted ground and card surfaces (components/directory/cardStyle.ts), so the
     // page reads as the same place as the list it was opened from.
     <div style={{ background: FIND_GROUND }} className="text-body">
-      <Header />
+      <RailFrame>
       <main className="mx-auto max-w-[1320px] px-6 pb-16 pt-8 sm:px-8 lg:px-12">
         <nav className="text-[13px] text-body-3"><Link href="/agents" className="hover:underline">{zh ? '找经纪' : 'Find an agent'}</Link>{agent ? <> / <span className="text-body-2">{agent.name}</span></> : null}</nav>
         {!agent ? (
@@ -265,6 +266,7 @@ export default function AgentProfilePage() {
         )}
       </main>
       <Footer />
+      </RailFrame>
     </div>
   )
 }

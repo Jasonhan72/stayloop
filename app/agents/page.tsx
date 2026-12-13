@@ -8,7 +8,7 @@
 // message). Data comes from /api/agents (public fields only).
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import Footer from '@/components/Footer'
 import { AgentBadge } from '@/components/AgentBadge'
 import FindHeader, { FIND_GROUND, TestDataTag } from '@/components/directory/FindHeader'
@@ -82,7 +82,7 @@ export default function AgentsDirectoryPage() {
 
   return (
     <div style={{ background: FIND_GROUND }} className="text-body">
-      <Header variant="transparent" />
+      <RailFrame header="transparent">
       <FindHeader active="agents">
         <h2 className="sl-type-head text-[20px] font-semibold tracking-tight">
           {zh ? '找一位在 RECO 注册过的租赁经纪' : 'Find a RECO-registered leasing agent'}
@@ -182,6 +182,7 @@ export default function AgentsDirectoryPage() {
         </p>
       </main>
       <Footer />
+      </RailFrame>
     </div>
   )
 }

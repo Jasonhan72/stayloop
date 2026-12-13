@@ -12,7 +12,7 @@
 // still grouped by licence category, with the e-mail address and phone number on the card; each
 // card opens the provider's page, /providers/<id>, where the website and the message form are.
 import { useEffect, useState } from 'react'
-import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import Footer from '@/components/Footer'
 import FindHeader, { FIND_GROUND } from '@/components/directory/FindHeader'
 import ProviderCard from '@/components/directory/ProviderCard'
@@ -66,7 +66,7 @@ export default function ProfessionalDirectoryPage() {
 
   return (
     <div style={{ background: FIND_GROUND }} className="text-body">
-      <Header variant="transparent" />
+      <RailFrame header="transparent">
       <FindHeader active="professional">
         <h2 className="sl-type-head max-w-[820px] text-[20px] font-semibold tracking-tight">{zh ? '持牌的人，牌照核过，你直接联系。' : 'Licensed people, licences checked, you contact them directly.'}</h2>
         <p className="mt-2 max-w-[720px] text-[14.5px] leading-[1.6] text-body-2">
@@ -126,6 +126,7 @@ export default function ProfessionalDirectoryPage() {
         </div>
       </section>
       <Footer />
+      </RailFrame>
     </div>
   )
 }

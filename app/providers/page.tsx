@@ -12,7 +12,7 @@
 // the message form live.
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import Footer from '@/components/Footer'
 import FindHeader, { FIND_GROUND } from '@/components/directory/FindHeader'
 import { FilterBar, FilterIcon, FilterSelect, FilterText } from '@/components/directory/FilterBar'
@@ -80,7 +80,7 @@ export default function RepairDirectoryPage() {
 
   return (
     <div style={{ background: FIND_GROUND }} className="text-body">
-      <Header variant="transparent" />
+      <RailFrame header="transparent">
       <FindHeader active="repairs">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-[20px] font-semibold tracking-tight">{zh ? '物业管理服务商' : 'Property maintenance providers'}</h2>
@@ -189,6 +189,7 @@ export default function RepairDirectoryPage() {
         </p>
       </main>
       <Footer />
+      </RailFrame>
     </div>
   )
 }

@@ -10,7 +10,7 @@ import { Suspense, useState } from 'react'
 import { useAgentListingsOpen } from '@/lib/agentListings/useOpen'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/useAuth'
 import { useHats, invalidateHats } from '@/lib/useHats'
@@ -41,8 +41,8 @@ function Become() {
   }
 
   return (
-    <>
-      <Header variant="solid" />
+    // 2026-12-13: the agent's rail entry 「自己的房源」 lands here until the hat is on, so the rail stays (RailFrame).
+    <RailFrame>
       <main className="min-h-[calc(100vh-66px)] px-5 py-12" style={{ background: '#F3F8FC' }}>
         <div data-testid="become-landlord" className="sl-card mx-auto max-w-xl p-6 sm:p-9">
           <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-body-3">{zh ? '房东身份' : 'LANDLORD HAT'}</div>
@@ -78,7 +78,7 @@ function Become() {
           )}
         </div>
       </main>
-    </>
+    </RailFrame>
   )
 }
 

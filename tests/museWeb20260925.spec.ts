@@ -16,14 +16,16 @@ const routes = ['app/tenant/agent/page.tsx', 'app/landlord/agent/page.tsx', 'app
 
 describe('icon rail (WorkspaceShell, md+)', () => {
   const shell = read('components/WorkspaceShell.tsx')
+  // 2026-12-13: the desktop rail moved from WorkspaceShell.tsx to components/workspace/rail.tsx (WorkspaceRail).
+  const deskRail = read('components/workspace/rail.tsx')
   it('is a 64px icon column with hover labels; the labelled 220px sidebar is gone', () => {
     // 2026-10-04: sticky under the header and scrollable on short screens; the hover name is drawn position:fixed so it is not clipped
-    expect(shell).toContain('hidden md:sticky md:top-[66px] md:flex md:h-[calc(100vh-66px)] md:w-16 md:flex-none md:flex-col md:items-center')
-    expect(shell).not.toContain('md:w-[220px]')
-    expect(shell).toContain('role="tooltip" className="pointer-events-none fixed')
+    expect(deskRail).toContain('hidden md:sticky md:top-[66px] md:flex md:h-[calc(100vh-66px)] md:w-16 md:flex-none md:flex-col md:items-center')
+    expect(shell + deskRail).not.toContain('md:w-[220px]')
+    expect(deskRail).toContain('role="tooltip" className="pointer-events-none fixed')
     // Light, like the rest of the screen (user 2026-09-25): surface rail with a hairline, white pill for the active page, navy only on "+"
-    expect(shell).toContain("md:border-r md:border-line-divider md:px-2 md:py-3\"\n      style={{ background: '#F3F8FC', scrollbarWidth: 'none' }}")
-    expect(shell).toContain("style={on ? { background: '#FFFFFF', color: '#1B1B3C', boxShadow: '0 1px 2px rgba(27,27,60,0.10)' } : { color: '#6E6E8A' }}")
+    expect(deskRail).toContain("md:border-r md:border-line-divider md:px-2 md:py-3\"\n      style={{ background: '#F3F8FC', scrollbarWidth: 'none' }}")
+    expect(deskRail).toContain("style={on ? { background: '#FFFFFF', color: '#1B1B3C', boxShadow: '0 1px 2px rgba(27,27,60,0.10)' } : { color: '#6E6E8A' }}")
     const rail = read('components/workspace/rail.tsx')
     expect(rail).toContain("border-t border-line-divider md:hidden\" style={{ background: '#FFFFFF', paddingBottom: 'env(safe-area-inset-bottom)' }}")
     expect(shell + rail).not.toContain("'#c7d2e3'")
@@ -32,9 +34,9 @@ describe('icon rail (WorkspaceShell, md+)', () => {
     // One definition since 2026-10-04 (assistantItems in rail.tsx), shared by the rail, the phone bar and page titles.
     const rail = read('components/workspace/rail.tsx')
     for (const k of ['`/${role}/agent`', '`/${role}/todo`', '`/${role}/ideas`', '`/${role}/progress`']) expect(rail).toContain(k)
-    expect(shell).toContain('const assistant = assistantItems(role)')
-    expect(shell).toMatch(/it\.key === 'todo' \? pendingCount : 0/)
-    expect(shell).toContain("const pages = items.filter((it) => it.group === 'pages')")
+    expect(deskRail).toContain('const assistant = assistantItems(role)')
+    expect(deskRail).toMatch(/it\.key === 'todo' \? pendingCount : 0/)
+    expect(deskRail).toContain("const pages = items.filter((it) => it.group === 'pages')")
   })
   it('assistant pages get no content padding on md+ (the chat is the page)', () => {
     expect(shell).toContain("phoneApp ? 'sl-phone-pb min-w-0 flex-1 p-0 md:p-0'")
@@ -156,15 +158,16 @@ describe('pure helpers', () => {
 
 describe('follow-ups (user 2026-09-25: rail "+", jump-to-latest, 3D avatars, activity rows reopen their conversation)', () => {
   it('the rail has no avatar; "+" starts a new conversation in place on the assistant page, via ?new=1 elsewhere', () => {
-    const shell = read('components/WorkspaceShell.tsx')
+    const shell = read('components/WorkspaceShell.tsx') + read('components/workspace/rail.tsx') // the rail is in rail.tsx since 2026-12-13
     expect(shell).not.toContain("localStorage.getItem('stayloop-avatar')")
     expect(shell).toContain("href={`/${role}/agent?new=1`}")
     expect(shell).toContain("window.dispatchEvent(new Event('sl-new-thread'))")
     expect(read('lib/agent/useAgentSession.ts')).toContain("window.addEventListener('sl-new-thread', h)")
   })
   it('no role marker anywhere around the assistant — rail, panel head, chat header, reopen pill, homepage card (user 2026-09-25, final round); hats switch in the Header menu only', () => {
-    const shell = read('components/WorkspaceShell.tsx')
+    const shell = read('components/WorkspaceShell.tsx') + read('components/workspace/rail.tsx') // the rail is in rail.tsx since 2026-12-13
     const rail = shell.slice(shell.indexOf('aria-label={en ? \'New chat\' : \'新对话\'}'), shell.indexOf('{assistant.map((it) => link(it'))
+    expect(rail.length).toBeGreaterThan(200)
     expect(rail).not.toContain('ROLE_LABEL[role]')
     expect(shell).not.toContain('RoleBadge')
     expect(shell).toContain('<div className="mt-auto" />\n      {records.map((it) => link(it))}\n      {link(settingsItem)}')

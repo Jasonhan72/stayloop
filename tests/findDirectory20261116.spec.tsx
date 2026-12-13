@@ -33,6 +33,9 @@ vi.mock('@/lib/useHats', () => ({
 vi.mock('@/lib/useHomeHref', () => ({ useHomeHref: () => ({ href: '/', onProvider: state.onProvider, signedIn: !!state.auth.user }) }))
 vi.mock('@/lib/marketplace/config', () => ({ useMarketplaceConfig: () => ({ graceDays: 0, quoteHoursDefault: 24 }) }))
 vi.mock('@/components/Header', () => ({ default: () => React.createElement('header') }))
+// 2026-12-13: these pages sit in RailFrame (the header, and the account's rail beside the page on desktop).
+// It has its own guard (railFrame20261213); here it is the header and the page, as before.
+vi.mock('@/components/workspace/RailFrame', () => ({ default: ({ children }: { children: React.ReactNode }) => React.createElement(React.Fragment, null, React.createElement('header'), children) }))
 vi.mock('@/components/Footer', () => ({ default: () => React.createElement('footer') }))
 vi.mock('@/lib/supabase', () => {
   const from = (table: string) => {

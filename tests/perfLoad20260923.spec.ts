@@ -29,7 +29,7 @@ describe('page-load round trips', () => {
   })
   it('Header and phone tabs read the pending badge through the shared fetch', () => {
     expect(read('components/Header.tsx')).toContain('fetchPendingCount(countRole)') // the displayed hat's cards (2026-09-29)
-    expect(read('components/WorkspaceShell.tsx')).toContain('fetchPendingCount(role)')
+    expect(read('components/workspace/rail.tsx')).toContain('fetchPendingCount(role)') // both the phone bar and the desktop rail (moved here 2026-12-13)
     for (const f of ['components/Header.tsx', 'components/WorkspaceShell.tsx']) expect(read(f)).not.toContain("from('agent_pending_actions').select('id', { count: 'exact', head: true })")
   })
   it('tenant lifecycle is one RPC round trip shared with the tiles (节点 1 2026-09-26)', () => {

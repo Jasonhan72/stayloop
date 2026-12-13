@@ -135,7 +135,8 @@ describe('touch targets', () => {
 // its icon. With a mouse it stays icons only (the 2026-10-04 decision), so the names are in the markup but hidden.
 describe('workspace rail on touch screens', () => {
   const css = read('app/globals.css')
-  const shell = read('components/WorkspaceShell.tsx')
+  // 2026-12-13: the desktop rail moved from WorkspaceShell.tsx to components/workspace/rail.tsx (WorkspaceRail).
+  const shell = read('components/workspace/rail.tsx')
   const provider = read('components/provider/ProviderNav.tsx')
 
   it('the name is hidden by default and shown only under (hover: none)', () => {

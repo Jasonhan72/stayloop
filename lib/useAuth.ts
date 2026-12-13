@@ -10,6 +10,7 @@ import { rememberableRoleFromPath, roleFromPath } from '@/lib/activeRole'
 export { roleFromPath }
 import { getSupabaseBrowser } from './supabase'
 import type { Session, User } from '@supabase/supabase-js'
+import { noteRailShown } from './ui/railShown'
 
 export type Role = 'tenant' | 'landlord' | 'agent' | null
 
@@ -134,6 +135,8 @@ export function useAuth(): AuthState & { setRole: (r: Role) => void; signOut: ()
       if (event === 'SIGNED_OUT' && typeof window !== 'undefined') {
         for (const k of Object.keys(window.localStorage)) if (k === ROLE_KEY || k.startsWith(`${ROLE_KEY}:`)) window.localStorage.removeItem(k)
       }
+      // …and a page opened after it does not start with the rail the last page showed (lib/ui/railShown.ts).
+      if (event === 'SIGNED_OUT') noteRailShown(null)
       // Another account's cached photo never survives a sign-out or an account switch.
       if (event === 'SIGNED_OUT' || event === 'SIGNED_IN') clearCachedProfilePhotos(s?.user?.id ?? null)
       apply(s ?? null, event)

@@ -59,7 +59,7 @@ describe('phone workspace wiring', () => {
     for (const k of ["key: 'assistant'", "key: 'todo'", "key: 'ideas'", "key: 'progress'"]) expect(rail).toContain(k)
     expect(rail).toContain("key: it.key === 'assistant' ? 'agent' : it.key")
     expect(rail).toMatch(/badge: it\.key === 'todo' \? pendingCount : undefined/)
-    expect(shell).toMatch(/hidden md:sticky md:top-\[66px\] md:flex [^"]*md:w-16/)
+    expect(rail).toMatch(/hidden md:sticky md:top-\[66px\] md:flex [^"]*md:w-16/) // the desktop rail lives beside the phone bar since 2026-12-13
   })
   it('one bottom bar per phone: signed in, the public pages mount the same workbench bar (with 房源 in its 更多 sheet); visitors keep 助手 · 房源 · 筛查 · 登录 (user 2026-09-25)', () => {
     const pub = readFileSync('components/MobileBottomNav.tsx', 'utf8')
