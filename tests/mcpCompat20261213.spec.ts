@@ -358,6 +358,30 @@ describe('the checks that run against the live site', () => {
   })
 })
 
+describe('the reference client libraries are pointed at the live site by a script that keeps nothing', () => {
+  const script = src('scripts/e2e/mcp-reference-clients.mjs')
+  it('both generations, both hosts, registration and an identity document', () => {
+    expect(script).toContain("load('sdk', 'dist/esm/client/streamableHttp.js')")
+    expect(script).toContain("load('client', V2_ENTRY)")
+    expect(script).toContain("const HOSTS = SITE === 'https://www.stayloop.ai' ? ['https://stayloop.ai', SITE] : [SITE]")
+    expect(script).toContain("for (const mode of ['auto', { pin: '2026-07-28' }, 'legacy'])")
+    expect(script).toContain("const DOC = 'https://claude.ai/oauth/claude-code-client-metadata'")
+  })
+  it('the libraries are not dependencies of the project; the script says where to find them', () => {
+    const pkg = JSON.parse(src('package.json')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
+    for (const name of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })) expect(name).not.toMatch(/^@modelcontextprotocol\//)
+    expect(script).toContain('const SDK = process.env.MCP_SDK')
+    expect(script).not.toMatch(/from '@modelcontextprotocol|import\('@modelcontextprotocol/)
+  })
+  it('it answers the consent as a test account, prints no token, and disconnects what it made', () => {
+    expect(script).toContain("const ACCOUNT = 'landlord-test@stayloop.ai'")
+    expect(script).toContain("action: 'approve', query: url.search.slice(1)")
+    expect(script).toContain("for (const l of mine) await disconnect(jwt, l.id)")
+    expect(script).not.toMatch(/console\.log\([^)]*(access_token|refresh_token|tokens\b(?!\.scope))/)
+    expect(script).toContain(".replace(/sl[ar]_[A-Za-z0-9_-]+/g, '<token>')")
+  })
+})
+
 describe('what agents are told', () => {
   const llms = src('public/llms.txt')
   it('llms.txt names the address, both hosts, the revisions and the ten actions', () => {
