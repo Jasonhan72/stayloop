@@ -110,6 +110,8 @@ const ALSO_ON: Record<string, RegExp> = {
   find: /^\/(agents|providers|onboard)(\/|$)/,
   lease: /^\/(h\/|leases\/import(\/|$))/,
   'own-listing': /^\/landlord\/become(\/|$)/,
+  // a screening's own pages, opened from the screening list (2026-12-13): the report and the pages beside it
+  screen: /^\/screening\/[^/]+\/(report|done|graph|ltb|share)(\/|$)/,
 }
 export function railItemOn(path: string, item: Pick<RailItem, 'key' | 'href'>): boolean {
   return path === item.href || path.startsWith(item.href + '/') || !!ALSO_ON[item.key]?.test(path)

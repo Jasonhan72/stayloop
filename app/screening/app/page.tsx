@@ -12,6 +12,7 @@ import { prepareUploads } from '@/lib/screening/prepareUpload'
 import { useUser } from '@/lib/useUser'
 import { useT, LanguageToggle, type DictKey } from '@/lib/i18n'
 import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import WorkspaceShell, { type WorkspaceRole } from '@/components/WorkspaceShell'
 import { useAuth } from '@/lib/useAuth'
 import { generateScreeningReport } from '@/lib/generateReport'
@@ -2728,7 +2729,10 @@ export default function ScreenPage() {
   if (authLoading) {
     return (
       <div style={{ background: '#FFFFFF', minHeight: '100vh' }}>
-        <Header />
+        {/* The frame, not a bare header (2026-12-13): a click on 筛查 in the rail lands here for a moment
+            before the account is known, and the rail the last page showed stays up meanwhile instead of
+            vanishing and coming back. On a fresh load it is the header alone, as before. */}
+        <RailFrame>
         <div className="screen-app" style={{ minHeight: 'calc(100vh - 66px)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569', fontFamily: "'Inter', sans-serif" }}>
           <div style={{ textAlign: 'center' }}>
             <div style={{ width: 40, height: 40, margin: '0 auto 12px', borderRadius: '50%', border: '3px solid #E4E8F0', borderTopColor: '#10B981', animation: 'spin 1s linear infinite' }} />
@@ -2736,6 +2740,7 @@ export default function ScreenPage() {
             <div style={{ fontSize: 12, fontFamily: "'JetBrains Mono', monospace" }}>{t('common.authenticating')}</div>
           </div>
         </div>
+        </RailFrame>
       </div>
     )
   }

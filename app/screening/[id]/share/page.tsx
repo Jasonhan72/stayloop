@@ -10,7 +10,7 @@
 import { useEffect, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
-import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import Footer from '@/components/Footer'
 import { useAuth } from '@/lib/useAuth'
 import { supabase } from '@/lib/supabase'
@@ -37,7 +37,7 @@ export default function ScreeningSharePage() {
 
   return (
     <div style={{ background: '#F3F8FC', minHeight: '100vh' }} className="flex flex-col">
-      <Header variant="solid" />
+      <RailFrame fill>
       <main className="flex flex-1 items-start justify-center px-5 py-16">
         <div data-testid="share-not-live" className="sl-card w-full max-w-lg p-6 sm:p-9">
           <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-body-3">{zh ? '分享筛查报告' : 'SHARE A SCREENING REPORT'}</div>
@@ -59,6 +59,7 @@ export default function ScreeningSharePage() {
         </div>
       </main>
       <Footer />
+      </RailFrame>
     </div>
   )
 }

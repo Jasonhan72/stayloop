@@ -8,7 +8,7 @@ import { summaryFor } from '@/lib/screening/summaryText'
 import { useParams, useRouter } from 'next/navigation'
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
-import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import Footer from '@/components/Footer'
 import { useAuth } from '@/lib/useAuth'
 import { supabase } from '@/lib/supabase'
@@ -94,7 +94,7 @@ const DIMENSION_META: Record<string, { icon: string; name: string; label: string
 function LoadingShell({ zh }: { zh: boolean }) {
   return (
     <div style={{ background: '#FFFFFF', minHeight: '100vh' }} className="flex flex-col">
-      <Header variant="solid" />
+      <RailFrame fill>
       <div className="flex flex-1 items-center justify-center">
         <div className="text-center">
           <div className="inline-block h-10 w-10 animate-spin rounded-full border-2 border-[#047857] border-t-transparent" />
@@ -102,6 +102,7 @@ function LoadingShell({ zh }: { zh: boolean }) {
         </div>
       </div>
       <Footer />
+      </RailFrame>
     </div>
   )
 }
@@ -109,7 +110,7 @@ function LoadingShell({ zh }: { zh: boolean }) {
 function NotFoundShell({ zh }: { zh: boolean }) {
   return (
     <div style={{ background: '#FFFFFF', minHeight: '100vh' }} className="flex flex-col">
-      <Header variant="solid" />
+      <RailFrame fill>
       <div className="flex flex-1 items-center justify-center">
         <div className="text-center">
           <div className="text-[48px]">&#128269;</div>
@@ -121,6 +122,7 @@ function NotFoundShell({ zh }: { zh: boolean }) {
         </div>
       </div>
       <Footer />
+      </RailFrame>
     </div>
   )
 }
@@ -198,7 +200,7 @@ export default function ScanDonePage() {
 
   return (
     <div style={{ background: '#FFFFFF', color: '#171717', minHeight: '100vh' }}>
-      <Header variant="solid" />
+      <RailFrame>
 
       {/* Step bar */}
       <div className="border-b border-line-divider" style={{ background: '#F3F8FC' }}>
@@ -449,6 +451,7 @@ export default function ScanDonePage() {
       </main>
 
       <Footer />
+      </RailFrame>
     </div>
   )
 }

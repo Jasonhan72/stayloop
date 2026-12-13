@@ -26,7 +26,7 @@
 import { useParams, useRouter } from 'next/navigation'
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
-import Header from '@/components/Header'
+import RailFrame from '@/components/workspace/RailFrame'
 import Footer from '@/components/Footer'
 import { useAuth } from '@/lib/useAuth'
 import { useT } from '@/lib/i18n'
@@ -37,9 +37,10 @@ import type { CourtQuery, LtbCheck, LtbOrderMatch, OntarioPortalMatch } from '@/
 function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div style={{ background: '#FFFFFF', minHeight: '100vh' }} className="flex flex-col">
-      <Header variant="transparent" />
+      <RailFrame header="transparent" fill>
       <div className="flex flex-1 items-center justify-center px-5">{children}</div>
       <Footer />
+      </RailFrame>
     </div>
   )
 }
@@ -209,7 +210,7 @@ export default function LTBPage() {
 
   return (
     <div style={{ background: '#FFFFFF', color: '#171717', minHeight: '100vh' }}>
-      <Header variant="transparent" />
+      <RailFrame header="transparent">
 
       <section style={{ background: 'linear-gradient(180deg,#F3F8FC 0%,#E8E4DC 100%)' }}>
         <div className="mx-auto max-w-[1320px] px-6 py-16 sm:px-8 lg:px-12">
@@ -409,6 +410,7 @@ export default function LTBPage() {
       </section>
 
       <Footer />
+      </RailFrame>
     </div>
   )
 }

@@ -78,6 +78,11 @@ describe('which rail item is lit', () => {
     expect(railItemOn('/dashboard', item('agent', 'own-listing'))).toBe(true)
     expect(railItemOn('/landlord/become', item('landlord', 'listings'))).toBe(false)
   })
+  it('筛查 is lit on a screening’s own pages — the report and the pages beside it — and not on the public page', () => {
+    const screen = item('landlord', 'screen')
+    for (const p of ['/screening/app', '/screening/abc/report', '/screening/abc/done', '/screening/abc/graph', '/screening/abc/ltb', '/screening/abc/share']) expect(railItemOn(p, screen), p).toBe(true)
+    for (const p of ['/screening', '/screening/new', '/screening/abc', '/screening/abc/notice', '/landlord/applicants']) expect(railItemOn(p, screen), p).toBe(false)
+  })
   it('every other item is lit on its own address and below it, and nowhere else', () => {
     for (const role of ['tenant', 'landlord', 'agent'] as const) {
       const items = [...assistantItems(role), ...RAIL_BY_ROLE[role]]
@@ -359,6 +364,46 @@ describe('every rail item leads to a page that carries a rail', () => {
     // visitors keep the transparent header on the pages that had it
     for (const f of ['app/agents/page.tsx', 'app/providers/page.tsx', 'app/providers/professional/page.tsx', 'app/onboard/page.tsx']) expect(read(f), f).toContain('<RailFrame header="transparent">')
     expect(read('app/h/[id]/page.tsx')).toContain('<RailFrame header="transparent" fill>')
+  })
+  it('a screening’s own pages are framed too (the user, shown they had no rail: 「接上」) — and nothing else in them changed shape', () => {
+    // The screening module is changed only when asked. This was asked, and it is the frame alone: the import,
+    // the opening tag where the header stood, the closing tag after the footer.
+    const pages: [string, number, string[]][] = [
+      ['report', 3, ['<RailFrame fill>', '<RailFrame>']],
+      ['done', 3, ['<RailFrame fill>', '<RailFrame>']],
+      ['graph', 3, ['<RailFrame header="transparent" fill>', '<RailFrame header="transparent">']],
+      ['ltb', 2, ['<RailFrame header="transparent" fill>', '<RailFrame header="transparent">']],
+      ['share', 1, ['<RailFrame fill>']],
+    ]
+    for (const [name, count, tags] of pages) {
+      const src = read(`app/screening/[id]/${name}/page.tsx`)
+      expect(src, name).toContain("import RailFrame from '@/components/workspace/RailFrame'")
+      expect(src, name).not.toContain("from '@/components/Header'")
+      expect(src, name).not.toMatch(/<Header\b/)
+      expect((src.match(/<RailFrame\b/g) || []).length, name).toBe(count)
+      expect((src.match(/<\/RailFrame>/g) || []).length, name).toBe(count)
+      for (const tag of tags) expect(src, `${name} ${tag}`).toContain(tag)
+      // the footer stays inside the frame, the last thing in it
+      expect((src.match(/<Footer \/>\n\s*<\/RailFrame>/g) || []).length, name).toBe(count)
+    }
+    // the printable letter is a sheet of paper: no header, no rail, no bar
+    const notice = read('app/screening/[id]/notice/page.tsx')
+    expect(notice).not.toMatch(/RailFrame|<Header\b/)
+    expect(notice).toContain('window.print()')
+    // the public page about screening is a marketing page, like the home page
+    expect(read('app/screening/page.tsx')).not.toContain('RailFrame')
+  })
+  it('a click on 筛查: while the screening page is finding out who is signed in, the rail stays up', () => {
+    // The page cannot mount its shell before it knows the account (the shell's role depends on it), and it used
+    // to show a bare header meanwhile: every click on 筛查 dropped the rail for a moment. The frame stands in.
+    const app = read('app/screening/app/page.tsx')
+    expect(app).toMatch(/if \(authLoading\) \{\n    return \([\s\S]{0,700}<RailFrame>\n\s*<div className="screen-app"/)
+    expect((app.match(/<RailFrame\b/g) || []).length).toBe(1)
+    expect((app.match(/<\/RailFrame>/g) || []).length).toBe(1)
+    // the signed-out card keeps the bare header: there is no account to have a rail
+    expect((app.match(/<Header \/>/g) || []).length).toBe(1)
+    expect(app).toMatch(/if \(needsAccount \|\| !landlord\) \{\n    return \([\s\S]{0,200}<Header \/>/)
+    expect(app).toContain('<WorkspaceShell role={shellRole} hideAside>')
   })
   it('phones: on public addresses the Header’s bar still decides; the frame only fills the addresses it skips', () => {
     const pub = read('components/MobileBottomNav.tsx')
