@@ -83,7 +83,10 @@ describe('guards on the converted files', () => {
     }
   })
   it('components are module-level, not defined inside render', () => {
-    expect(read('app/admin/agents/page.tsx')).toMatch(/\nfunction Shell\(/)
+    // 2026-12-12: the back office's frame moved out of each page into one shared module-level
+    // component — the page must use that one, not grow a frame of its own inside render again.
+    expect(read('components/admin/AdminShell.tsx')).toMatch(/\nexport function AdminShell\(/)
+    expect(read('app/admin/agents/page.tsx')).toContain('<AdminShell>')
     expect(read('app/provider/jobs/page.tsx')).toMatch(/\nfunction TILE\(/)
     expect(read('components/admin/RealtorFreshnessCard.tsx')).toMatch(/\nfunction Stat\(/)
     for (const p of ['app/admin/agents/page.tsx', 'app/provider/jobs/page.tsx', 'components/admin/RealtorFreshnessCard.tsx']) {

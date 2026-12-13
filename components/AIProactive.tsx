@@ -37,11 +37,14 @@ export default function AIProactive({
   // 'banner' = the original full-width block above page content.
   // 'rail'   = stacked cards for the right rail, so advice no longer pushes
   //            the actual work below the fold (design/v9-workspace-*).
+  // 'strip'  = one row above page content, for a page with no right rail: who noticed, what,
+  //            and the one action, on a line (2026-12-12 — as a banner it took a fifth of the
+  //            first screen on /dashboard before a single listing showed).
   variant = 'banner',
 }: {
   role: AgentRole
   insights: AIInsight[]
-  variant?: 'banner' | 'rail'
+  variant?: 'banner' | 'rail' | 'strip'
 }) {
   const { lang } = useT()
   const zh = lang === 'zh'
@@ -78,6 +81,42 @@ export default function AIProactive({
               <Link
                 href={ins.link.href}
                 className="mt-2 block rounded-lg border bg-white px-3 py-1.5 text-center text-[12px] font-bold transition"
+                style={{ borderColor: t.border, color: t.accent }}
+              >
+                {fill(ins.link.label[lang])} →
+              </Link>
+            )}
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  if (variant === 'strip') {
+    return (
+      <div className="mb-4 space-y-2 rounded-xl border px-3.5 py-2.5" style={{ borderColor: t.border, background: t.bg }} data-testid="ai-proactive-strip">
+        {insights.map((ins, i) => (
+          <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="flex flex-none items-center gap-1.5">
+              <span className="h-4 w-4 flex-none rounded-full" style={{ background: t.orb }} />
+              <span className="font-mono text-[10px] font-bold uppercase tracking-eyebrow" style={{ color: t.accent }}>{aiName}</span>
+            </span>
+            <p className="min-w-0 flex-1 basis-[16rem] text-[13px] leading-snug" style={{ color: t.deep }}>
+              {fill(ins.text[lang])}
+            </p>
+            {ins.action && (
+              <Link
+                href={`${HOME[role]}?prompt=${encodeURIComponent(fill(ins.action.prompt[lang]))}`}
+                className="flex-none rounded-lg px-3 py-1.5 text-[12.5px] font-bold text-white transition active:translate-y-px"
+                style={{ background: t.accent }}
+              >
+                {fill(ins.action.label[lang])} →
+              </Link>
+            )}
+            {ins.link && (
+              <Link
+                href={ins.link.href}
+                className="flex-none rounded-lg border bg-white px-3 py-1.5 text-[12.5px] font-bold transition"
                 style={{ borderColor: t.border, color: t.accent }}
               >
                 {fill(ins.link.label[lang])} →

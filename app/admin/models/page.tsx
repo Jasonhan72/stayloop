@@ -17,8 +17,7 @@
 // would reject cannot be saved by accident. Edge isolates pick changes up
 // within the 60s modelConfig cache TTL.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import Link from 'next/link'
-import Header from '@/components/Header'
+import { AdminHead, AdminLoading, AdminNoAccess, AdminShell } from '@/components/admin/AdminShell'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/useAuth'
 import { useAdmin } from '@/lib/useAdmin'
@@ -304,36 +303,21 @@ export default function AdminModelsPage() {
     return { anthropic: anth, 'openai-compat': other }
   }, [catalog])
 
-  if (auth.loading || loading) {
-    return <Shell><div className="flex min-h-[50vh] items-center justify-center text-body-3">{zh ? '加载中…' : 'Loading…'}</div></Shell>
-  }
-  if (!auth.user || !role) {
-    return (
-      <Shell>
-        <div className="mx-auto max-w-[520px] py-24 text-center">
-          <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-body-3">STAYLOOP ADMIN</div>
-          <h1 className="mt-3 text-[26px] font-extrabold tracking-tight">{zh ? '无访问权限' : 'No access'}</h1>
-          <p className="mt-3 text-[14px] text-body-2">
-            {!auth.user ? (zh ? '请先登录,并使用属于 Stayloop 管理组的账号。' : 'Sign in with a Stayloop admin-group account first.') : (zh ? '这个账号不在 Stayloop 后台管理组里。' : 'This account is not in the Stayloop admin group.')}
-          </p>
-          <Link href={auth.user ? '/' : '/login?redirect=/admin/models'} className="sl-btn-primary mt-6">{auth.user ? (zh ? '返回首页' : 'Back home') : (zh ? '去登录' : 'Sign in')}</Link>
-        </div>
-      </Shell>
-    )
-  }
+  if (auth.loading || loading) return <AdminLoading zh={zh} />
+  if (!auth.user || !role) return <AdminNoAccess zh={zh} next="/admin/models" />
 
   const formProvider = form ? (PROVIDER_KEYS[form.api_key_env]?.provider || 'openai-compat') : 'openai-compat'
 
   return (
-    <Shell>
-      <div className="mx-auto max-w-[1040px] px-5 py-10 sm:px-7">
-        <Link href="/admin" className="font-mono text-[11px] font-bold uppercase tracking-eyebrow text-body-3 hover:text-brand">← STAYLOOP ADMIN</Link>
-        <h1 className="mt-2 text-[30px] font-extrabold tracking-tight">{zh ? 'AI 模型' : 'AI models'}</h1>
-        <p className="mt-2 text-[13.5px] text-body-2">
+    <AdminShell>
+        <AdminHead
+          title={zh ? 'AI 模型' : 'AI models'}
+          lead={<>
           {zh
             ? '上半部分为四个能力槽位的系统默认模型；下半部分是全站模型目录——加进目录并启用的模型，管理员可设为槽位默认，用户可在「设置 → AI 模型」里自选（仅对话与筛查两个槽位）。'
             : 'Top: the system-default model per AI slot. Bottom: the system-wide catalogue — any enabled model can be set as a slot default by admins and, if user-selectable, picked by users in Settings → AI models (turn + screening slots only).'}
-        </p>
+          </>}
+        />
 
         {/* ── Panel 1: slot defaults ─────────────────────────────────────── */}
         <h2 className="mt-8 text-[18px] font-extrabold tracking-tight">{zh ? '槽位默认' : 'Slot defaults'}</h2>
@@ -649,8 +633,7 @@ export default function AdminModelsPage() {
             ? '新厂商接入：先在 Cloudflare Pages 环境变量里配置对应 key（OPENROUTER_API_KEY，或自定义网关用 CUSTOM_LLM_API_KEY_1/2），再在这里添加模型。已登记的 key 名见下拉列表；未登记的环境变量名服务端一律拒绝。'
             : 'New provider: set its key in Cloudflare Pages env vars first (OPENROUTER_API_KEY, or CUSTOM_LLM_API_KEY_1/2 for custom gateways), then add models here. Only registered env names are accepted by the server.'}
         </p>
-      </div>
-    </Shell>
+    </AdminShell>
   )
 }
 
@@ -674,13 +657,5 @@ function Toggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void 
     <button type="button" role="switch" aria-checked={on} onClick={() => onChange(!on)} className="relative h-[20px] w-[36px] rounded-full transition" style={{ background: on ? '#00ACE4' : 'rgba(0,0,0,0.18)' }}>
       <span className="absolute top-[2px] h-[16px] w-[16px] rounded-full bg-white shadow transition" style={{ left: on ? 18 : 2 }} />
     </button>
-  )
-}
-function Shell({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="min-h-screen bg-surface-nav text-body">
-      <Header />
-      {children}
-    </div>
   )
 }

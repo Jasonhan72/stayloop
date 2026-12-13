@@ -315,13 +315,15 @@ export default function Dashboard() {
         />
       )}
       <div className="mx-auto max-w-[1320px]">
-          {/* Heading */}
-          <div className="mb-8 flex flex-wrap items-end justify-between gap-3">
-            <div>
+          {/* Heading. The top of this page is kept short (2026-12-12; user: the front part took too
+              much room): a 26px title, one strip of four numbers, the assistant's notice on one row —
+              so the listings start in the first third of the screen instead of halfway down. */}
+          <div className="mb-5 flex flex-wrap items-end justify-between gap-3" data-testid="dashboard-head">
+            <div className="min-w-0">
               <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-brand">
                 LANDLORD · OVERVIEW
               </div>
-              <h1 className="mt-2 text-[32px] font-bold tracking-tight sm:text-[40px]">
+              <h1 className="mt-1.5 text-[24px] font-bold tracking-tight sm:text-[26px]">
                 {lang === 'zh' ? '工作台' : 'Workspace'} · {landlord.fullName || landlord.email.split('@')[0]}
               </h1>
             </div>
@@ -340,7 +342,7 @@ export default function Dashboard() {
                 <span className="rounded-full bg-emerald-50 px-3 py-[6px] text-[12px] font-semibold text-emerald-800" data-testid="plan-trial">{lang === 'zh' ? `Pro 试用中 · 至 ${trialUntilLabel({ pro_trial_until: trialUntil }, true)}` : `Pro trial · until ${trialUntilLabel({ pro_trial_until: trialUntil }, false)}`}</span>
               )}
               {plan === 'free' && (
-                <button onClick={() => setShowUpgrade(true)} className="sl-btn-primary !py-[10px] !px-4 !text-[13.5px]">
+                <button onClick={() => setShowUpgrade(true)} className="sl-btn-primary !py-2 !px-4 !text-[13.5px]">
                   {lang === 'zh' ? '升级到 Pro' : 'Upgrade to Pro'}
                 </button>
               )}
@@ -348,7 +350,7 @@ export default function Dashboard() {
                 <button
                   onClick={openBillingPortal}
                   disabled={portalLoading}
-                  className="sl-btn-secondary"
+                  className="sl-btn-secondary !py-2 !px-4 !text-[13.5px]"
                 >
                   {portalLoading ? (lang === 'zh' ? '打开中…' : 'Opening…') : (lang === 'zh' ? '管理订阅' : 'Manage subscription')}
                 </button>
@@ -358,19 +360,20 @@ export default function Dashboard() {
                   {lang === 'zh' ? '由 Stayloop 开通 · 免费使用中' : 'Granted by Stayloop · no charge'}
                 </span>
               )}
-              <Link href="/dashboard/listings/quick" className="sl-btn-primary !py-[10px] !px-4 !text-[13.5px]" data-testid="quick-publish-link">
+              <Link href="/dashboard/listings/quick" className="sl-btn-primary !py-2 !px-4 !text-[13.5px]" data-testid="quick-publish-link">
                 {lang === 'zh' ? '⚡ 快速发布' : '⚡ Quick publish'}
               </Link>
-              <Link href="/dashboard/listings/new" className="sl-btn-secondary !py-[10px] !px-4 !text-[13.5px]">
+              <Link href="/dashboard/listings/new" className="sl-btn-secondary !py-2 !px-4 !text-[13.5px]">
                 {lang === 'zh' ? '+ 五步向导' : '+ 5-step wizard'}
               </Link>
             </div>
           </div>
 
-          {noticeLine && !deletingListing && !showUpgrade && <div className="sticky top-20 z-30 mb-6">{noticeLine}</div>}
+          {noticeLine && !deletingListing && !showUpgrade && <div className="sticky top-20 z-30 mb-4">{noticeLine}</div>}
 
           <AIProactive
             role="landlord"
+            variant="strip"
             insights={(() => {
               // Real, not the design sample: the oldest live listing with no
               // application after a week (the card used to name another
@@ -405,25 +408,27 @@ export default function Dashboard() {
             })()}
           />
 
-          {/* Stats */}
-          <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {/* Stats — one strip: the number, then what it counts, on a line. Two across on a phone,
+              four from sm; the cell borders below draw the dividers for both. */}
+          <div className="mb-6 grid grid-cols-2 overflow-hidden rounded-2xl border border-line-divider bg-white sm:grid-cols-4" data-testid="dashboard-stats">
             {[
               { k: 'total', l: { zh: '总申请数', en: 'Total applications' }, v: stats.total },
               { k: 'approved', l: { zh: '已批准', en: 'Approved' }, v: stats.approved },
               { k: 'pending', l: { zh: '待处理', en: 'Pending' }, v: stats.pending },
               { k: 'flags', l: { zh: 'LTB / 法庭标记', en: 'LTB / court flags' }, v: stats.flags, warn: stats.flags > 0 },
-            ].map((s) => (
-              <div key={s.k} className="sl-card p-5">
-                <div className="font-mono text-[10.5px] font-bold uppercase tracking-eyebrow text-body-3">
-                  {s.l[lang]}
-                </div>
-                <div
-                  className={
-                    'mt-1 text-[32px] font-bold tracking-tight ' + (s.warn ? 'text-warning' : 'text-body')
-                  }
-                >
+            ].map((s, i) => (
+              <div
+                key={s.k}
+                className={
+                  'flex min-w-0 flex-wrap items-baseline gap-x-2 border-line-divider px-4 py-3 ' +
+                  ['', 'border-l', 'border-t sm:border-l sm:border-t-0', 'border-l border-t sm:border-t-0'][i]
+                }
+                data-testid={`dashboard-stat-${s.k}`}
+              >
+                <span className={'text-[22px] font-bold leading-none tracking-tight ' + (s.warn ? 'text-warning' : 'text-body')}>
                   {s.v}
-                </div>
+                </span>
+                <span className="text-[12.5px] text-body-2">{s.l[lang]}</span>
               </div>
             ))}
           </div>

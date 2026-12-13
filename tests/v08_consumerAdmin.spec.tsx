@@ -150,7 +150,9 @@ describe('/admin/consumer-requests queue', () => {
     const s = readFileSync('app/admin/consumer-requests/page.tsx', 'utf8')
     expect(s).not.toMatch(/window\.confirm\(|window\.alert\(|(^|[^A-Za-z0-9_.$])(confirm|alert)\(/m)
     expect(s).toContain("fetch('/api/admin/consumer'")
-    expect(s).toContain('max-w-[1320px] px-6 py-8 sm:px-8 lg:px-12')
+    // the standard container now comes from the back office's shared frame
+    expect(s).toContain('<AdminShell>')
+    expect(readFileSync('components/admin/AdminShell.tsx', 'utf8')).toContain('max-w-[1320px] px-6 py-8 sm:px-8 lg:px-12')
   })
 })
 

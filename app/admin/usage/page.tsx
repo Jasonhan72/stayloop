@@ -5,7 +5,7 @@
 // aggregate over public.ai_usage written by lib/llmChat.ts on every model call.
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import Header from '@/components/Header'
+import { ADMIN_HEAD_BUTTON, AdminHead, AdminLoading, AdminNoAccess, AdminShell, AdminTabs } from '@/components/admin/AdminShell'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/useAuth'
 import { useAdmin } from '@/lib/useAdmin'
@@ -45,37 +45,21 @@ export default function AdminUsagePage() {
   }, [days])
   useEffect(() => { if (role) load() }, [role, load])
 
-  if (auth.loading || loading) return <Shell><div className="flex min-h-[50vh] items-center justify-center text-body-3">{zh ? '加载中…' : 'Loading…'}</div></Shell>
-  if (!auth.user || !role) {
-    return (
-      <Shell>
-        <div className="mx-auto max-w-[520px] py-24 text-center">
-          <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-body-3">STAYLOOP ADMIN</div>
-          <h1 className="mt-3 text-[26px] font-extrabold tracking-tight">{zh ? '无访问权限' : 'No access'}</h1>
-          <Link href={auth.user ? '/' : '/login?redirect=/admin/usage'} className="sl-btn-primary mt-6">{auth.user ? (zh ? '返回首页' : 'Back home') : (zh ? '去登录' : 'Sign in')}</Link>
-        </div>
-      </Shell>
-    )
-  }
+  if (auth.loading || loading) return <AdminLoading zh={zh} />
+  if (!auth.user || !role) return <AdminNoAccess zh={zh} next="/admin/usage" />
 
   const maxDaily = Math.max(0.000001, ...(stats?.daily || []).map((d) => Number(d.cost_usd)))
 
   return (
-    <Shell>
-      <div className="mx-auto max-w-[1040px] px-5 py-10 sm:px-7">
-        <Link href="/admin" className="font-mono text-[11px] font-bold uppercase tracking-eyebrow text-body-3 hover:text-brand">← STAYLOOP ADMIN</Link>
-        <div className="mt-2 flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="text-[30px] font-extrabold tracking-tight">{zh ? 'AI 用量与成本' : 'AI usage & cost'}</h1>
-            <p className="mt-2 text-[13.5px] text-body-2">{zh ? '每一次模型调用（对话、筛查评分、一致性审查、分类、取证、OCR）的 token 与按目录单价折算的美元成本。成本为估算值，以各厂商账单为准。' : 'Tokens and USD cost (from catalogue list prices) for every model call — turns, scoring, coherence review, classification, forensics, OCR. Estimates; provider invoices are authoritative.'}</p>
-          </div>
-          <div className="flex items-center gap-2">
-            {[7, 30, 90].map((d) => (
-              <button key={d} onClick={() => setDays(d)} className={'rounded-lg border px-3 py-1.5 text-[12.5px] font-semibold ' + (days === d ? 'border-brand text-brand' : 'border-line-divider text-body-2')}>{d}{zh ? ' 天' : 'd'}</button>
-            ))}
-            <button onClick={load} disabled={busy} className="rounded-lg border border-line-divider px-3 py-1.5 text-[12.5px] text-body-2 disabled:opacity-50">{busy ? '…' : (zh ? '刷新' : 'Refresh')}</button>
-          </div>
-        </div>
+    <AdminShell>
+        <AdminHead
+          title={zh ? 'AI 用量与成本' : 'AI usage & cost'}
+          lead={zh ? '每一次模型调用（对话、筛查评分、一致性审查、分类、取证、OCR）的 token 与按目录单价折算的美元成本。成本为估算值，以各厂商账单为准。' : 'Tokens and USD cost (from catalogue list prices) for every model call — turns, scoring, coherence review, classification, forensics, OCR. Estimates; provider invoices are authoritative.'}
+          right={<>
+            <AdminTabs tabs={[7, 30, 90].map((d) => ({ key: d, label: `${d}${zh ? ' 天' : 'd'}` }))} value={days} onChange={setDays} />
+            <button type="button" onClick={load} disabled={busy} className={ADMIN_HEAD_BUTTON}>{busy ? '…' : (zh ? '刷新' : 'Refresh')}</button>
+          </>}
+        />
         {err && <div className="mt-4 rounded-lg border px-4 py-3 text-[13px] font-semibold" style={{ borderColor: '#DC262644', color: '#DC2626', background: 'rgba(220,38,38,0.05)' }}>{err}</div>}
 
         {stats && (
@@ -120,8 +104,7 @@ export default function AdminUsagePage() {
             <p className="mt-6 text-[11.5px] text-body-3">{zh ? '单价来自 /admin/models 的模型目录（内置模型按官方价预填；Qwen / GLM / OCR 未定价，请补充）。缓存读取按 10% 输入价、缓存写入按输入价计（Anthropic 按官方 1.25×）。' : 'Prices come from the /admin/models catalogue (builtins prefilled with list prices; Qwen / GLM / OCR unpriced — please fill in). Cache reads priced at 10% of input, cache writes at input price (Anthropic 1.25×).'}</p>
           </>
         )}
-      </div>
-    </Shell>
+    </AdminShell>
   )
 }
 
@@ -146,7 +129,4 @@ function Table({ head, rows }: { head: string[]; rows: React.ReactNode[][] }) {
       </table>
     </div>
   )
-}
-function Shell({ children }: { children: React.ReactNode }) {
-  return <div className="min-h-screen bg-surface-nav text-body"><Header />{children}</div>
 }

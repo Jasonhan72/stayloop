@@ -5,8 +5,7 @@
 // Marking a change reviewed / no impact / rule updated clears the「待核对」badge on /rules and in the
 // assistant. The rules table itself is edited in code (lib/ontario/rules.ts), never here.
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
-import Header from '@/components/Header'
+import { AdminHead, AdminLoading, AdminNoAccess, AdminShell } from '@/components/admin/AdminShell'
 import { supabase } from '@/lib/supabase'
 import { useAdmin } from '@/lib/useAdmin'
 import { useT } from '@/lib/i18n'
@@ -46,20 +45,19 @@ export default function AdminKnowledgePage() {
     try { await call('PATCH', { id: c.id, status, note: notes[c.id] ?? c.note ?? '' }); await load(); notifyAdminPendingChanged() } catch (e) { setErr((e as Error).message) } finally { setBusy(null) }
   }
 
-  if (loading) return null
-  if (!role) return <div style={{ background: '#F3F8FC', minHeight: '100vh' }}><Header variant="solid" /><div className="mx-auto max-w-[800px] px-5 py-16 text-center text-body-2">{zh ? '仅限管理员。' : 'Admins only.'} <Link href="/" className="text-brand underline-offset-2 hover:underline">{zh ? '回首页' : 'Back home'}</Link></div></div>
+  if (loading) return <AdminLoading zh={zh} />
+  if (!role) return <AdminNoAccess zh={zh} next="/admin/knowledge" />
 
   const pending = changes.filter((c) => c.status === 'pending')
   const staleCount = sources.filter((s) => s.stale).length
   return (
-    <div style={{ background: '#F3F8FC', minHeight: '100vh' }}>
-      <Header variant="solid" />
-      <div className="mx-auto max-w-[1100px] px-5 py-10 sm:px-7">
-        <Link href="/admin" className="font-mono text-[11px] font-bold uppercase tracking-eyebrow text-body-3 hover:text-brand">← STAYLOOP ADMIN</Link>
-        <h1 className="mt-2 text-[28px] font-extrabold tracking-tight">{zh ? '知识库' : 'Knowledge base'}</h1>
-        <p className="mt-2 max-w-[760px] text-[13.5px] text-body-2">
+    <AdminShell>
+        <AdminHead
+          title={zh ? '知识库' : 'Knowledge base'}
+          lead={<>
           {zh ? '每周一自动重读全部来源；原文变了就生成新版本并进这里的队列。队列里「待看」的变动会让涉及的规则在站上标「待核对」。规则表本身只在代码里改（lib/ontario/rules.ts）。' : 'Every source is re-read on Mondays; a changed text becomes a new version and lands in this queue. A pending change marks the rules it touches as "pending review" on the site. The rules table itself is edited in code (lib/ontario/rules.ts).'}
-        </p>
+          </>}
+        />
         {err && <div className="mt-4 rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-[13px] text-danger">{err}</div>}
 
         <div className="mt-6 flex flex-wrap gap-3 text-[13px]">
@@ -119,7 +117,6 @@ export default function AdminKnowledgePage() {
             </table>
           </div>
         </section>
-      </div>
-    </div>
+    </AdminShell>
   )
 }

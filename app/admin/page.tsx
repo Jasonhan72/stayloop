@@ -3,7 +3,7 @@
 // Stayloop back-office console — the single admin entry point.
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import Header from '@/components/Header'
+import { AdminHead, AdminLoading, AdminNoAccess, AdminShell } from '@/components/admin/AdminShell'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/useAuth'
 import { useAdmin } from '@/lib/useAdmin'
@@ -50,28 +50,8 @@ export default function AdminHomePage() {
     })()
   }, [role])
 
-  if (auth.loading || loading) {
-    return <Shell><div className="flex min-h-[50vh] items-center justify-center text-body-3">{zh ? '加载中…' : 'Loading…'}</div></Shell>
-  }
-
-  if (!auth.user || !role) {
-    return (
-      <Shell>
-        <div className="mx-auto max-w-[520px] py-24 text-center">
-          <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-body-3">STAYLOOP ADMIN</div>
-          <h1 className="mt-3 text-[26px] font-extrabold tracking-tight">{zh ? '无访问权限' : 'No access'}</h1>
-          <p className="mt-3 text-[14px] text-body-2">
-            {!auth.user
-              ? (zh ? '请先登录,并使用属于 Stayloop 管理组的账号。' : 'Sign in with a Stayloop admin-group account first.')
-              : (zh ? '这个账号不在 Stayloop 后台管理组里。' : 'This account is not in the Stayloop admin group.')}
-          </p>
-          <Link href={auth.user ? '/' : '/login?redirect=/admin'} className="sl-btn-primary mt-6">
-            {auth.user ? (zh ? '返回首页' : 'Back home') : (zh ? '去登录' : 'Sign in')}
-          </Link>
-        </div>
-      </Shell>
-    )
-  }
+  if (auth.loading || loading) return <AdminLoading zh={zh} />
+  if (!auth.user || !role) return <AdminNoAccess zh={zh} next="/admin" />
 
   // The five queues first, then the tools. `stat` is quiet text unless `hot`: the amber pill is kept
   // for "something is waiting on you" (or a count that failed to load), so it stands out.
@@ -166,12 +146,11 @@ export default function AdminHomePage() {
       : null
 
   return (
-    <Shell>
-      <div className="mx-auto max-w-[1320px] px-6 py-8 sm:px-8 lg:px-12">
-        <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-brand">
-          STAYLOOP ADMIN · {role === 'superadmin' ? 'SUPERADMIN' : 'ADMIN'}
-        </div>
-        <h1 className="mt-1.5 text-[26px] font-extrabold tracking-tight">{zh ? '后台管理' : 'Back office'}</h1>
+    <AdminShell>
+        <AdminHead
+          eyebrow={<>STAYLOOP ADMIN · {role === 'superadmin' ? 'SUPERADMIN' : 'ADMIN'}</>}
+          title={zh ? '后台管理' : 'Back office'}
+        />
 
         {/* One data panel, two bands (2026-12-12: as two full cards these filled the first screen and
             pushed every queue below it). */}
@@ -233,8 +212,7 @@ export default function AdminHomePage() {
             </Link>
           ))}
         </div>
-      </div>
-    </Shell>
+    </AdminShell>
   )
 }
 
@@ -256,14 +234,5 @@ function Glyph({ d }: { d: string }) {
     <svg className="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       {d.split('|').map((p, i) => <path key={i} d={p} />)}
     </svg>
-  )
-}
-
-function Shell({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="min-h-screen bg-surface text-body">
-      <Header />
-      {children}
-    </div>
   )
 }

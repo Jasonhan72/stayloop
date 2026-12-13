@@ -8,8 +8,7 @@
 // Every action is an inline two-step confirm (no window.confirm — four-role audit G, 2026-10-12).
 // Reads and writes go through GET / POST /api/admin/consumer (admin JWT); the page holds no rules.
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import Link from 'next/link'
-import Header from '@/components/Header'
+import { ADMIN_HEAD_BUTTON, AdminHead, AdminLoading, AdminNoAccess, AdminShell } from '@/components/admin/AdminShell'
 import { supabase } from '@/lib/supabase'
 import { useAdmin } from '@/lib/useAdmin'
 import { useT } from '@/lib/i18n'
@@ -131,10 +130,6 @@ const DELIVERY_LABEL: Record<RequestRow['delivery'], { zh: string; en: string }>
   phone: { zh: '电话', en: 'Phone' },
 }
 
-function Shell({ children }: { children: React.ReactNode }) {
-  return <div className="min-h-screen bg-surface"><Header /><main className="mx-auto max-w-[1320px] px-6 py-8 sm:px-8 lg:px-12">{children}</main></div>
-}
-
 export default function AdminConsumerRequestsPage() {
   const { lang } = useT()
   const zh = lang === 'zh'
@@ -182,8 +177,8 @@ export default function AdminConsumerRequestsPage() {
   const openDisputes = useMemo(() => disputes.filter((d) => d.status === 'open'), [disputes])
   const doneDisputes = useMemo(() => disputes.filter((d) => d.status !== 'open'), [disputes])
 
-  if (loading) return <Shell><div className="text-body-3">…</div></Shell>
-  if (!role) return <Shell><div className="rounded-xl border border-line-divider bg-white p-6 text-[14px]">{zh ? '仅限后台管理员。' : 'Admins only.'} <Link href="/admin" className="underline">{zh ? '返回后台' : 'Back'}</Link></div></Shell>
+  if (loading) return <AdminLoading zh={zh} />
+  if (!role) return <AdminNoAccess zh={zh} next="/admin/consumer-requests" />
 
   const t2 = (a: string, b: string) => (zh ? a : b)
 
@@ -328,23 +323,21 @@ export default function AdminConsumerRequestsPage() {
   }
 
   return (
-    <Shell>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <Link href="/admin" className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-body-3 hover:text-brand">← Stayloop admin</Link>
-          <h1 className="mt-1 text-[24px] font-extrabold tracking-tight">{t2('消费者档案请求', 'Consumer file requests')}</h1>
-          <p className="mt-1 text-[13px] text-body-2" data-testid="consumer-facts">
+    <AdminShell>
+      <AdminHead
+        title={t2('消费者档案请求', 'Consumer file requests')}
+        leadTestId="consumer-facts"
+        lead={<>
             {zh
               ? '《消费者报告法》s.12：电子方式即时、邮寄 / 电话 2 个工作日；s.13：争议须在合理时间内核实并通知 60 天内收件人。免费，不得收费。'
               : 'Consumer Reporting Act s.12: electronic delivery is immediate, mail / phone within 2 business days; s.13: disputes are verified within a reasonable time and recipients of the last 60 days are notified. Free of charge.'}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 text-[12.5px]">
-          <span className="rounded-full border border-line-divider bg-white px-3 py-1.5 font-bold" data-testid="queue-counts">{zh ? `待办 ${openRequests.length + openDisputes.length}` : `${openRequests.length + openDisputes.length} open`}</span>
-          <button type="button" onClick={() => void load()} className="rounded-full border border-line-divider bg-white px-3 py-1.5">{t2('刷新', 'Refresh')}</button>
+        </>}
+        right={<>
+          <span className="rounded-lg border border-line-strong bg-white px-3.5 py-1.5 font-bold" data-testid="queue-counts">{zh ? `待办 ${openRequests.length + openDisputes.length}` : `${openRequests.length + openDisputes.length} open`}</span>
+          <button type="button" onClick={() => void load()} className={ADMIN_HEAD_BUTTON}>{t2('刷新', 'Refresh')}</button>
           <label className="flex items-center gap-1.5"><input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} />{t2('显示已完成', 'Show done')}</label>
-        </div>
-      </div>
+        </>}
+      />
       {err && <div className="mt-4 rounded-lg border border-danger/30 bg-danger/5 px-3 py-2 text-[13px] text-danger" data-testid="queue-error">{err}</div>}
 
       <section className="mt-6" data-testid="requests-section">
@@ -365,6 +358,6 @@ export default function AdminConsumerRequestsPage() {
           {showDone && doneDisputes.map(renderDispute)}
         </div>
       </section>
-    </Shell>
+    </AdminShell>
   )
 }

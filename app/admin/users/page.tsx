@@ -4,8 +4,7 @@
 // Admins can view members; only superadmins can add/remove/change roles —
 // enforced server-side by the admin_* SECURITY DEFINER RPCs.
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
-import Header from '@/components/Header'
+import { AdminHead, AdminLoading, AdminNoAccess, AdminShell } from '@/components/admin/AdminShell'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/useAuth'
 import { useAdmin } from '@/lib/useAdmin'
@@ -80,47 +79,29 @@ export default function AdminUsersPage() {
     setBusy(false)
   }
 
-  if (auth.loading || loading) {
-    return <Shell><div className="flex min-h-[50vh] items-center justify-center text-body-3">{zh ? '加载中…' : 'Loading…'}</div></Shell>
-  }
-
-  if (!auth.user || !role) {
-    return (
-      <Shell>
-        <div className="mx-auto max-w-[520px] py-24 text-center">
-          <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-body-3">STAYLOOP ADMIN</div>
-          <h1 className="mt-3 text-[26px] font-extrabold tracking-tight">{zh ? '无访问权限' : 'No access'}</h1>
-          <p className="mt-3 text-[14px] text-body-2">
-            {!auth.user
-              ? (zh ? '请先登录,并使用属于 Stayloop 管理组的账号。' : 'Sign in with a Stayloop admin-group account first.')
-              : (zh ? '这个账号不在 Stayloop 后台管理组里。' : 'This account is not in the Stayloop admin group.')}
-          </p>
-          <Link href={auth.user ? '/' : '/login?redirect=/admin/users'} className="sl-btn-primary mt-6">
-            {auth.user ? (zh ? '返回首页' : 'Back home') : (zh ? '去登录' : 'Sign in')}
-          </Link>
-        </div>
-      </Shell>
-    )
-  }
+  if (auth.loading || loading) return <AdminLoading zh={zh} />
+  if (!auth.user || !role) return <AdminNoAccess zh={zh} next="/admin/users" />
 
   const isSuper = role === 'superadmin'
 
   return (
-    <Shell>
-      <div className="mx-auto max-w-[860px] px-5 py-10 sm:px-7">
-        <Link href="/admin" className="font-mono text-[11px] font-bold uppercase tracking-eyebrow text-body-3 hover:text-brand">
-          ← STAYLOOP ADMIN
-        </Link>
-        <h1 className="mt-2 text-[30px] font-extrabold tracking-tight">{zh ? '用户与权限' : 'Users & permissions'}</h1>
-        <p className="mt-2 text-[13.5px] text-body-2">
+    <AdminShell>
+        <AdminHead
+          title={zh ? '用户与权限' : 'Users & permissions'}
+          lead={<>
           {zh
             ? '管理组成员拥有后台权限(房源验证等)。superadmin 额外可以管理本页的成员名单。'
             : 'Group members hold back-office permissions (listing verification etc.). Superadmins can additionally manage this member list.'}
-        </p>
+          </>}
+        />
 
+        {/* Two columns from lg: the admin group on the left, every account on the right.
+            Each column is min-w-0 so a long email wraps inside it instead of widening the grid. */}
+        <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:items-start" data-testid="admin-users-columns">
+        <div className="min-w-0">
         {/* Add member — superadmin only */}
         {isSuper && (
-          <div className="sl-card mt-7 p-5">
+          <div className="sl-card mb-4 p-5">
             <div className="text-[14.5px] font-bold">{zh ? '添加成员' : 'Add a member'}</div>
             <p className="mt-1 text-[12.5px] text-body-3">
               {zh ? '输入对方 Stayloop 账号的邮箱(需已注册)。已在组内的成员会被更新为所选角色。' : 'Enter the email of an existing Stayloop account. Existing members are updated to the chosen role.'}
@@ -150,7 +131,7 @@ export default function AdminUsersPage() {
 
         {msg && (
           <div
-            className="mt-4 rounded-lg border px-4 py-3 text-[13px] font-semibold"
+            className="mb-4 rounded-lg border px-4 py-3 text-[13px] font-semibold"
             style={msg.ok ? { borderColor: '#04785744', color: '#047857', background: 'rgba(4,120,87,0.06)' } : { borderColor: '#DC262644', color: '#DC2626', background: 'rgba(220,38,38,0.05)' }}
           >
             {msg.text}
@@ -158,7 +139,7 @@ export default function AdminUsersPage() {
         )}
 
         {/* Member list */}
-        <div className="mt-6 space-y-2.5">
+        <div className="space-y-2.5">
           {listLoading ? (
             <div className="py-10 text-center text-body-3">{zh ? '加载中…' : 'Loading…'}</div>
           ) : (
@@ -225,9 +206,11 @@ export default function AdminUsersPage() {
           )}
         </div>
 
+        </div>
+
         {/* Full user roster — the registrations view. Real accounts and
             anonymous trial sessions never share a bucket (2026-08-12). */}
-        <div className="sl-card mt-8 p-5">
+        <div className="sl-card min-w-0 p-5">
           <div className="flex flex-wrap items-center gap-3">
             <div className="text-[14.5px] font-bold">{zh ? '全站用户' : 'All users'}</div>
             {roster && (
@@ -286,16 +269,7 @@ export default function AdminUsersPage() {
             )}
           </div>
         </div>
-      </div>
-    </Shell>
-  )
-}
-
-function Shell({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="min-h-screen bg-surface-nav text-body">
-      <Header />
-      {children}
-    </div>
+        </div>
+    </AdminShell>
   )
 }

@@ -5,8 +5,7 @@
 // register for each credential, compares number / holder / expiry, then
 // stamps the credential and the provider. Disputed work orders live here too.
 import { useCallback, useEffect, useState } from 'react'
-import Link from 'next/link'
-import Header from '@/components/Header'
+import { AdminHead, AdminLoading, AdminNoAccess, AdminShell, AdminTabs } from '@/components/admin/AdminShell'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/useAuth'
 import { useT } from '@/lib/i18n'
@@ -17,10 +16,6 @@ import { actOn } from '@/components/marketplace/WorkOrderCard'
 type Provider = { id: string; auth_id: string; legal_name: string; trade_name: string | null; business_number: string | null; service_cities: string[]; trades: string[]; contact_email: string | null; contact_phone: string | null; website: string | null; status: string; review_note: string | null; verified_at: string | null; updated_at: string; created_at: string }
 type Cred = { id: string; provider_id: string; kind: CredentialKind; number: string | null; holder_name: string | null; expires_at: string | null; verified_at: string | null; note: string | null }
 type Dispute = { id: string; ticket_id: string; dispute_reason: string | null; disputed_at: string | null; landlord_auth_id: string; provider_id: string | null; external_name: string | null; invoice_amount: number | null; approved_amount: number | null }
-
-function Shell({ children }: { children: React.ReactNode }) {
-  return <div className="min-h-screen bg-surface"><Header /><main className="mx-auto max-w-[1100px] px-5 py-8">{children}</main></div>
-}
 
 export default function AdminProvidersPage() {
   const { lang } = useT()
@@ -97,25 +92,16 @@ export default function AdminProvidersPage() {
     await load(); notifyAdminPendingChanged(); setBusy(null)
   }
 
-  if (auth.loading || adminRole === 'loading') return <Shell><div className="text-body-3">…</div></Shell>
-  if (!auth.user || !adminRole) return <Shell><div className="rounded-xl border border-line-divider bg-white p-6 text-[14px]">{zh ? '仅限后台管理员。' : 'Admins only.'} <Link href="/admin" className="underline">{zh ? '返回后台' : 'Back'}</Link></div></Shell>
+  if (auth.loading || adminRole === 'loading') return <AdminLoading zh={zh} />
+  if (!auth.user || !adminRole) return <AdminNoAccess zh={zh} next="/admin/providers" />
 
   return (
-    <Shell>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-body-3">Stayloop admin</div>
-          <h1 className="mt-1 text-[24px] font-extrabold tracking-tight">{zh ? '服务商核验队列' : 'Provider verification queue'}</h1>
-          <p className="mt-1 text-[13px] text-body-2">{zh ? '逐条打开公开注册库核对编号 / 持证人 / 到期日，先盖资质章，再核验服务商。到期资质会自动停派单。' : 'Open each public register, compare number / holder / expiry, stamp the credential, then verify the provider. Expired credentials stop dispatch automatically.'}</p>
-        </div>
-        <div className="flex gap-2">
-          {(['pending', 'all', 'disputes'] as const).map((t) => (
-            <button key={t} onClick={() => setTab(t)} className="rounded-full border px-3 py-1.5 text-[12.5px] font-bold" style={tab === t ? { background: '#1B1B3C', color: '#fff', borderColor: '#1B1B3C' } : { background: '#fff', borderColor: '#D3E3EF' }}>
-              {t === 'pending' ? (zh ? '待核验' : 'Pending') : t === 'all' ? (zh ? '全部' : 'All') : (zh ? `争议 ${disputes.length}` : `Disputes ${disputes.length}`)}
-            </button>
-          ))}
-        </div>
-      </div>
+    <AdminShell>
+      <AdminHead
+        title={zh ? '服务商核验队列' : 'Provider verification queue'}
+        lead={zh ? '逐条打开公开注册库核对编号 / 持证人 / 到期日，先盖资质章，再核验服务商。到期资质会自动停派单。' : 'Open each public register, compare number / holder / expiry, stamp the credential, then verify the provider. Expired credentials stop dispatch automatically.'}
+        right={<AdminTabs tabs={[{ key: 'pending', label: zh ? '待核验' : 'Pending' }, { key: 'all', label: zh ? '全部' : 'All' }, { key: 'disputes', label: zh ? `争议 ${disputes.length}` : `Disputes ${disputes.length}` }]} value={tab} onChange={setTab} />}
+      />
 
       <div className="mt-5 rounded-2xl border border-line-divider bg-white p-4 text-[13px]" data-testid="marketplace-rules">
         <div className="flex flex-wrap items-center gap-3">
@@ -184,6 +170,6 @@ export default function AdminProvidersPage() {
           })}
         </div>
       )}
-    </Shell>
+    </AdminShell>
   )
 }

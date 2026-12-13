@@ -5,7 +5,7 @@
 // enforcement is RLS (listings_admin_read / listings_admin_update policies).
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import Header from '@/components/Header'
+import { AdminHead, AdminLoading, AdminNoAccess, AdminShell, AdminTabs } from '@/components/admin/AdminShell'
 import { VerificationBadge } from '@/components/ListingBadges'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/useAuth'
@@ -102,65 +102,22 @@ export default function AdminVerifyPage() {
     setBusy(null)
   }
 
-  if (auth.loading || adminRole === 'loading') {
-    return (
-      <Shell>
-        <div className="flex min-h-[50vh] items-center justify-center text-body-3">{zh ? '加载中…' : 'Loading…'}</div>
-      </Shell>
-    )
-  }
-
-  if (!auth.user || !adminRole) {
-    return (
-      <Shell>
-        <div className="mx-auto max-w-[520px] py-24 text-center">
-          <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-body-3">STAYLOOP ADMIN</div>
-          <h1 className="mt-3 text-[26px] font-extrabold tracking-tight">{zh ? '无访问权限' : 'No access'}</h1>
-          <p className="mt-3 text-[14px] text-body-2">
-            {!auth.user
-              ? (zh ? '请先登录,并使用属于 Stayloop 管理组的账号。' : 'Sign in with a Stayloop admin-group account first.')
-              : (zh ? '这个账号不在 Stayloop 后台管理组里。' : 'This account is not in the Stayloop admin group.')}
-          </p>
-          <Link href={auth.user ? '/' : '/login?redirect=/admin/verify'} className="sl-btn-primary mt-6">
-            {auth.user ? (zh ? '返回首页' : 'Back home') : (zh ? '去登录' : 'Sign in')}
-          </Link>
-        </div>
-      </Shell>
-    )
-  }
-
+  if (auth.loading || adminRole === 'loading') return <AdminLoading zh={zh} />
+  if (!auth.user || !adminRole) return <AdminNoAccess zh={zh} next="/admin/verify" />
 
   return (
-    <Shell>
-      <div className="mx-auto max-w-[1100px] px-5 py-10 sm:px-7">
-        <Link href="/admin" className="font-mono text-[11px] font-bold uppercase tracking-eyebrow text-body-3 hover:text-brand">
-          ← STAYLOOP ADMIN
-        </Link>
-        <div className="mt-2 font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-brand">
-          {adminRole === 'superadmin' ? 'SUPERADMIN' : 'ADMIN'}
-        </div>
-        <h1 className="mt-2 text-[30px] font-extrabold tracking-tight">{zh ? '房源验证' : 'Listing verification'}</h1>
-        <p className="mt-2 text-[13.5px] text-body-2">
+    <AdminShell>
+        <AdminHead
+          title={zh ? '房源验证' : 'Listing verification'}
+          lead={<>
           {zh
             ? '房东发布的房源需人工验证后才公开展示并获得 VERIFIED 标。此前导入的 Realtor.ca 房源已于 2026-10-13 归档,不再导入。'
             : 'Landlord-published listings go public with a VERIFIED badge only after review. Imported Realtor.ca rows were archived on 2026-10-13 and nothing is imported any more.'}
-        </p>
+          </>}
+          right={<AdminTabs tabs={[{ key: 'pending', label: zh ? `待审核${tab === 'pending' ? ` · ${rows.length}` : ''}` : 'Pending' }, { key: 'all', label: zh ? '全部' : 'All' }]} value={tab} onChange={setTab} />}
+        />
 
         <RealtorFreshnessCard zh={zh} />
-
-        <div className="mt-6 flex gap-2">
-          {(['pending', 'all'] as const).map((k) => (
-            <button
-              key={k}
-              onClick={() => setTab(k)}
-              className={`rounded-lg px-4 py-2 text-[13px] font-bold transition ${
-                tab === k ? 'bg-ink text-white' : 'border border-line-strong bg-white text-body-2'
-              }`}
-            >
-              {k === 'pending' ? (zh ? `待审核${tab === 'pending' ? ` · ${rows.length}` : ''}` : 'Pending') : (zh ? '全部' : 'All')}
-            </button>
-          ))}
-        </div>
 
         {loading ? (
           <div className="py-16 text-center text-body-3">{zh ? '加载中…' : 'Loading…'}</div>
@@ -248,16 +205,6 @@ export default function AdminVerifyPage() {
             ))}
           </div>
         )}
-      </div>
-    </Shell>
-  )
-}
-
-function Shell({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="min-h-screen bg-surface-nav text-body">
-      <Header />
-      {children}
-    </div>
+    </AdminShell>
   )
 }

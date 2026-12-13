@@ -87,8 +87,10 @@ describe('/admin: one data panel, then the cards', () => {
     expect(panel).toContain('grid-cols-2 content-start gap-x-5 gap-y-3 sm:grid-cols-4')
     const page = readFileSync('app/admin/page.tsx', 'utf8')
     expect(page).toContain('grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-3 lg:grid-cols-6')
-    // the page's main container is the site's standard one, in line with the header
-    expect(page).toContain('mx-auto max-w-[1320px] px-6 py-8 sm:px-8 lg:px-12')
+    // the page stands in the back office's one frame, whose container is the site's standard one,
+    // in line with the header (the frame itself is pinned by adminShellUnified20261212)
+    expect(page).toContain('<AdminShell>')
+    expect(readFileSync('components/admin/AdminShell.tsx', 'utf8')).toContain("'mx-auto max-w-[1320px] px-6 py-8 sm:px-8 lg:px-12'")
   })
 
   it('nine cards, three to a row from lg: the five queues first, then the tools', async () => {
