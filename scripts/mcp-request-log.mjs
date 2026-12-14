@@ -61,7 +61,7 @@ const lines = new Map()
 if (said.res.ok && said.out?.success) {
   for (const e of said.out.result?.events?.events ?? []) {
     const line = lineOf(e)
-    if (line && !e.$workers?.event?.request?.url) lines.set(requestOf(e) ?? `? ${e.timestamp}`, { line, at: e.timestamp })
+    if (line) lines.set(requestOf(e) ?? `? ${e.timestamp}`, { line, at: e.timestamp })
   }
 } else console.log('(the lines about the clients could not be read:', said.res.status, JSON.stringify(said.out?.errors ?? said.out)?.slice(0, 300) + ')\n')
 
@@ -72,7 +72,8 @@ let shown = 0
 for (const e of events) {
   const w = e.$workers ?? {}
   const rq = w.event?.request ?? {}
-  if (!rq.url) continue
+  // a line the Worker wrote carries its request too; the request itself is the `cf-worker-event` entry
+  if (!rq.url || e.$metadata?.type === 'cf-worker') continue
   const key = requestOf(e) ?? `${e.timestamp} ${rq.url}`
   if (seen.has(key)) continue
   seen.add(key)
