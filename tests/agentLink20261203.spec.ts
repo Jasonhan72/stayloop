@@ -231,9 +231,9 @@ describe('the account gate', () => {
     expect(await accountGate(f.client, person({ id: 'boss' }))).toBe('ok')
     // user_metadata is the person's own to write: claiming to be a test account opens nothing
     expect(await accountGate(f.client, person({ meta: { test_account: true, is_admin: true } }))).toBe('not_open')
-    expect(parseLinkConfig(null)).toEqual({ enabled: false, audience: 'test', cards: false })
-    expect(linkAvailableFor({ enabled: false, audience: 'all', cards: false }, { email: 'a@stayloop.ai', isAdmin: true })).toBe(false)
-    expect(linkAvailableFor({ enabled: true, audience: 'test', cards: false }, { email: 'a@stayloop.ai.evil.test', isAdmin: false })).toBe(false)
+    expect(parseLinkConfig(null)).toEqual({ enabled: false, audience: 'test', cards: false, handshakeFirst: [] })
+    expect(linkAvailableFor({ enabled: false, audience: 'all', cards: false, handshakeFirst: [] }, { email: 'a@stayloop.ai', isAdmin: true })).toBe(false)
+    expect(linkAvailableFor({ enabled: true, audience: 'test', cards: false, handshakeFirst: [] }, { email: 'a@stayloop.ai.evil.test', isAdmin: false })).toBe(false)
   })
   it('an account that may not connect gets no code', async () => {
     const c = await connected()

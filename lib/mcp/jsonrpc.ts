@@ -149,6 +149,14 @@ export type McpSurface = {
   cacheScope?: 'public' | 'private'
   /** The views this surface serves (MCP Apps). None = no `resources/*` methods at all. */
   resources?: McpUiResource[]
+  /**
+   * Tell this caller, at the probe, that the way in is the handshake: `server/discover` — what a
+   * client that speaks both eras opens with — is refused the way an earlier server refuses it, so
+   * the client falls back to `initialize`. Nothing else changes: a request already sent the modern
+   * way is served as always, so switching this on cuts off nothing in flight. A shim for one
+   * caller at a time (the HTTP layer decides who); the default is off.
+   */
+  handshakeFirst?: boolean
 }
 
 /** What a surface says it can do: tools always; resources and the views extension only when it serves views. */
@@ -330,6 +338,19 @@ async function handleModernMessage(msg: Record<string, unknown>, ctx: McpToolCon
 }
 
 /**
+ * What a listed caller hears at the probe (surface.handshakeFirst): 400 and a JSON-RPC error that
+ * is not one of this revision's own (-32020…-32022). That is the signal the 2026-07-28 transport
+ * names for an earlier server (Streamable HTTP · backward compatibility: a 400 whose body is not a
+ * recognized modern error → fall back to `initialize`), and what the official client's probe
+ * classifier files under "legacy". Nothing runs on this path.
+ */
+function probeSaysHandshake(msg: Record<string, unknown>): Outcome {
+  const rawId = 'id' in msg ? msg.id : undefined
+  if (rawId === undefined) return { status: 202, body: null }
+  return { status: 400, body: rpcError(validId(rawId) ? rawId : null, JSONRPC.INVALID_REQUEST, 'Invalid Request: this server answers this client in the handshake revisions — start with initialize') }
+}
+
+/**
  * Handle a whole body (single message or batch) in order. `body` is null when there is nothing to
  * answer (notifications). `http` — the request-metadata headers — is what the HTTP layer saw; with
  * it, a modern request is validated against its headers as the 2026-07-28 transport requires.
@@ -338,7 +359,9 @@ export async function handleMcpBody(text: string, ctx: McpToolContext, surface?:
   const parsed = parseMcpBody(text)
   if (!parsed.ok) return { status: 400, body: parsed.response }
   if (!parsed.batch && isModernMessage(parsed.messages[0])) {
-    return handleModernMessage(parsed.messages[0] as Record<string, unknown>, ctx, surface, http)
+    const first = parsed.messages[0] as Record<string, unknown>
+    if (surface?.handshakeFirst && first.method === 'server/discover') return probeSaysHandshake(first)
+    return handleModernMessage(first, ctx, surface, http)
   }
   // 2026-07-28: "the body MUST be a single JSON-RPC request or notification". Batches belong to the handshake era.
   if (parsed.batch && parsed.messages.some(isModernMessage)) {

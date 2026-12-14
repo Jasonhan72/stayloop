@@ -16,7 +16,7 @@
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parseLinkConfig } from '@/lib/agentLink/config'
 import { CARD_PHOTO_PATH, CARD_PHOTO_TTL_MS, cardPhotoUrl, ownerPhotoToken, ownerPhotoTokenValid } from '@/lib/agentLink/cardPhoto'
 import { ADDRESS_WITHHELD, CARDS, CARDS_META_KEY, MAX_CARDS, catalogueCard, cataloguePayload, countLine, ownCard, ownPayload, ownWhyNot, type ListingCardsPayload, type OwnListingForCard } from '@/lib/agentLink/listingCards'
@@ -26,6 +26,7 @@ import { CARD_TOOL_META, CARD_TOOL_NAMES, callPersonalTool, personalSurface } fr
 import { CARD_PHOTO_MAX_BYTES, decodeDataImage, fetchPhoto, sniffImageType } from '@/lib/listings/cardPhotoServer'
 import { TEST_LISTING_LABEL } from '@/lib/listingVisibility'
 import { MCP_APP_MIME, MCP_UI_EXTENSION, uiToolMeta } from '@/lib/mcp/apps'
+import { clientFacts, clientLine, logClient, onHandshakeFirstList } from '@/lib/mcp/clientSaid'
 import { capabilitiesOf, handleMcpBody, JSONRPC, MCP_META, type JsonRpcResponse, type McpHttpMeta, type McpSurface } from '@/lib/mcp/jsonrpc'
 
 // jsdom ships no type declarations; the two things used here are declared by hand
@@ -36,7 +37,7 @@ const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html?
 const src = (p: string) => readFileSync(join(process.cwd(), p), 'utf8')
 const ctx = { sb: null }
 const SESSION = { linkId: 'l', userId: 'u', clientName: 'x', clientHost: 'h', verified: false, scopes: ['stayloop'] }
-const one = (r: { body: unknown }) => r.body as JsonRpcResponse & { result?: Record<string, unknown>; error?: { code: number } }
+const one = (r: { body: unknown }) => r.body as JsonRpcResponse & { result?: Record<string, unknown>; error?: { code: number; message: string } }
 const legacy = (method: string, params?: unknown) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params === undefined ? {} : { params }) })
 const meta = () => ({ [MCP_META.protocolVersion]: '2026-07-28', [MCP_META.clientInfo]: { name: 'spec', version: '0' }, [MCP_META.clientCapabilities]: {} })
 const modern = (method: string, params: Record<string, unknown> = {}) => JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: meta() } })
@@ -68,7 +69,7 @@ describe('protocol: a tool names its view, the endpoint serves it — only when 
   it('the switch is one key, and only an explicit true opens it', () => {
     expect(parseLinkConfig({ enabled: true, audience: 'test', cards: true }).cards).toBe(true)
     for (const v of [undefined, null, 'true', 1, {}, false]) expect(parseLinkConfig({ enabled: true, audience: 'all', cards: v }).cards).toBe(false)
-    expect(src('app/api/mcp/me/route.ts')).toContain('const { cards } = await loadLinkConfig(admin)')
+    expect(src('app/api/mcp/me/route.ts')).toContain('const { cards, handshakeFirst } = await loadLinkConfig(admin)')
   })
 
   it('off: the endpoint is exactly what it was — no view, no resources, nothing on a tool, the same instructions', async () => {
@@ -638,6 +639,143 @@ describe('the photo address is on the list of things checked after a deploy', ()
   it('the end-to-end script walks the cards path', () => {
     const e2e = src('scripts/e2e/agent-link-flow.mjs')
     for (const s of ["'resources/read'", 'stayloop/cards', 'card-photo', 'CARDS_OUT', "headers !== 'no-name'"]) expect(e2e, s).toContain(s)
+  })
+})
+
+// 2026-12-14: Claude took the new tool list and still never asked for the view (user: 「还是没有」).
+// Its 2026-07-28 client lists tools and resources, calls the tool, and stops there — the same
+// sequence others report on Anthropic's tracker. Two things were added: a line in the Worker's log
+// saying what each client says about itself, and a shim that tells a listed caller, at the probe,
+// to come in by the handshake — the era its view-drawing client was first shipped for.
+describe('a product that has the tool list and still never asks for the view', () => {
+  const modernBody = (method: string, params: Record<string, unknown> = {}, about: Record<string, unknown> = {}) =>
+    JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: { [MCP_META.protocolVersion]: '2026-07-28', ...about } } })
+  const UI = { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } }
+
+  it('what a client says about itself: its name, the era, whether it draws views — and nothing it was asked to look up', () => {
+    const f = clientFacts(modernBody('tools/call', { name: 'search_listings', arguments: { q: 'secret search words', max_rent: 2400 } }, {
+      [MCP_META.clientInfo]: { name: 'Anthropic/ClaudeAI', version: '1.0.0' },
+      [MCP_META.clientCapabilities]: { roots: {}, extensions: UI },
+    }))!
+    expect(f).toEqual({ era: 'modern', method: 'tools/call', name: 'search_listings', client: 'Anthropic/ClaudeAI', clientVersion: '1.0.0', protocol: '2026-07-28', caps: ['extensions', 'roots'], extensions: ['io.modelcontextprotocol/ui'], ui: ['text/html;profile=mcp-app'] })
+    const line = clientLine(f, { status: 200, shim: 'off', views: 'on', cards: '4' })
+    expect(line).toBe('mcp-client era=modern method=tools/call name=search_listings client=Anthropic/ClaudeAI/1.0.0 protocol=2026-07-28 caps=extensions,roots ext=io.modelcontextprotocol/ui ui=text/html;profile=mcp-app status=200 shim=off views=on cards=4')
+    expect(line).not.toMatch(/secret|2400/)
+    // the tool executor that declares nothing: said, and empty
+    const toolbox = clientFacts(modernBody('tools/list', {}, { [MCP_META.clientInfo]: { name: 'Anthropic/Toolbox', version: '1.0.0' }, [MCP_META.clientCapabilities]: {} }))!
+    expect(clientLine(toolbox)).toContain('client=Anthropic/Toolbox/1.0.0 protocol=2026-07-28 caps=- ext=- ui=no')
+    // a view being read is named
+    expect(clientFacts(modernBody('resources/read', { uri: LISTING_CARDS_URI }))!.name).toBe(LISTING_CARDS_URI)
+  })
+
+  it('the handshake era: a client introduces itself once, in initialize; later requests say nothing and the line says so', () => {
+    const init = clientFacts(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: { extensions: UI }, clientInfo: { name: 'claude-ai', version: '0.1.0' } } }))!
+    expect(init).toMatchObject({ era: 'handshake', method: 'initialize', client: 'claude-ai', protocol: '2025-11-25', ui: ['text/html;profile=mcp-app'] })
+    const later = clientFacts(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri: LISTING_CARDS_URI } }))!
+    expect(clientLine(later)).toBe(`mcp-client era=handshake method=resources/read name=${LISTING_CARDS_URI} client=? protocol=? caps=? ext=? ui=?`)
+    expect(clientFacts('[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"ping"}]')).toMatchObject({ era: 'batch', method: '2_messages' })
+    for (const junk of ['', 'not json', '7', 'null', '"x"']) expect(clientFacts(junk), junk).toBeNull()
+  })
+
+  it('a client writes these strings: each is cut to a short run of plain characters, and the line stays one line', () => {
+    const f = clientFacts(modernBody('tools/call', { name: 'x'.repeat(500) }, {
+      [MCP_META.clientInfo]: { name: 'Evil\r\nmcp-client era=modern client=Anthropic/ClaudeAI "quoted" <b>', version: { toString: 'x' } },
+      [MCP_META.clientCapabilities]: { ['a b\nc']: {}, extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html\n;x', 7, 'y'.repeat(200)] } } },
+    }))!
+    expect(f.client).toBe('Evil__mcp-client_era=modern_client=Anthropic/Cla')
+    expect(f.clientVersion).toBe('')
+    expect(f.name).toBe('x'.repeat(64))
+    expect(f.caps).toEqual(['a_b_c', 'extensions'])
+    expect(f.ui).toEqual(['text/html_;x', 'y'.repeat(40)])
+    const line = clientLine(f, { status: 200, 'odd key\n': 'v\nalue "x"' })
+    expect(line).not.toMatch(/[\r\n"<>]/)
+    expect(line.split(' ').filter((p) => p.startsWith('era=')).length).toBe(1)
+    expect(line.length).toBeLessThan(500)
+    // a method that is not a method is cut the same way, and then names nothing
+    const odd = clientFacts(modernBody('tools/call\nINJECTED level=error', { name: 'whoami' }))!
+    expect([odd.method, odd.name]).toEqual(['tools/call_INJECTED_level=error', ''])
+  })
+
+  it('the line is written in one place, from those facts only; the endpoint that holds the token has no logging call of its own', () => {
+    const said = src('lib/mcp/clientSaid.ts')
+    expect(said.match(/console\.\w+\(/g)).toEqual(['console.log('])
+    expect(said).toContain('if (f) console.log(clientLine(f, extra))')
+    // it reads the body it is handed and nothing else: no tool arguments, no headers, no token
+    expect(said.replace(/^\s*(\/\/|\*|\/\*).*$/gm, '')).not.toMatch(/\.arguments\b|headers|authorization|bearer/i)
+    const route = src('app/api/mcp/me/route.ts')
+    expect(route).not.toMatch(/console\./)
+    expect(route).toContain("logClient(said, { status, shim: shim ? 'handshake-first' : 'off', views: cards ? 'on' : 'off', cards: cardsIn(body) })")
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    try {
+      logClient(null, { status: 400 })
+      expect(spy).not.toHaveBeenCalled()
+      logClient(clientFacts(modernBody('server/discover'))!, { status: 200 })
+      expect(spy.mock.calls).toEqual([['mcp-client era=modern method=server/discover name=- client=? protocol=2026-07-28 caps=? ext=? ui=? status=200']])
+    } finally { spy.mockRestore() }
+  })
+
+  it('the handshake-first list: beginnings of a client name or a User-Agent; empty = nobody; only strings count', () => {
+    expect(onHandshakeFirstList([], 'Anthropic/ClaudeAI', 'Claude-User')).toBe(false)
+    expect(onHandshakeFirstList(['Anthropic/'], 'Anthropic/ClaudeAI', null)).toBe(true)
+    expect(onHandshakeFirstList(['anthropic/'], 'ANTHROPIC/Toolbox', null)).toBe(true)
+    expect(onHandshakeFirstList(['Claude-User'], '', 'Claude-User')).toBe(true)
+    expect(onHandshakeFirstList(['Claude-User'], '', 'claude-user/1.0 (+https://example.test)')).toBe(true)
+    expect(onHandshakeFirstList(['Anthropic/', 'Claude-User'], 'reference-v2', 'node')).toBe(false)
+    expect(onHandshakeFirstList(['Anthropic/'], 'NotAnthropic/x', 'Mozilla/5.0 Claude-User')).toBe(false)
+    expect(onHandshakeFirstList(['*'], 'anything', null)).toBe(true)
+    expect(onHandshakeFirstList(['', '   '], 'anything', 'anything')).toBe(false)
+    expect(parseLinkConfig({ enabled: true, handshake_first: ['Anthropic/', 7, '', null, 'Claude-User', 'x'.repeat(49)] }).handshakeFirst).toEqual(['Anthropic/', 'Claude-User'])
+    expect(parseLinkConfig({ enabled: true, handshake_first: Array.from({ length: 20 }, (_, i) => `c${i}`) }).handshakeFirst).toHaveLength(8)
+    for (const v of [undefined, null, 'Anthropic/', true, { 0: 'x' }]) expect(parseLinkConfig({ enabled: true, handshake_first: v }).handshakeFirst).toEqual([])
+    expect(src('app/api/mcp/me/route.ts')).toContain("onHandshakeFirstList(handshakeFirst, said?.client ?? '', req.headers.get('user-agent'))")
+  })
+
+  it('off (the default): the probe is answered as before', async () => {
+    const s = withCards()
+    expect(s.handshakeFirst).toBeUndefined()
+    for (const surface of [s, { ...s, handshakeFirst: false }]) {
+      const r = await handleMcpBody(modern('server/discover'), ctx, surface, hdr('server/discover'))
+      expect([r.status, one(r).result?.resultType]).toEqual([200, 'complete'])
+    }
+  })
+
+  it('on: the probe hears 400 and an error that is not one of the modern three — the signal for “an earlier server, start with initialize”', async () => {
+    const s: McpSurface = { ...withCards(), handshakeFirst: true }
+    const probe = await handleMcpBody(modern('server/discover'), ctx, s, hdr('server/discover'))
+    expect(probe.status).toBe(400)
+    const err = one(probe).error!
+    expect(err.code).toBe(JSONRPC.INVALID_REQUEST)
+    expect([-32020, -32021, -32022]).not.toContain(err.code)
+    expect(err.message).toContain('initialize')
+    expect(one(probe).result).toBeUndefined()
+    expect(one(probe).id).toBe(1)
+    // a probe sent as a notification is just accepted
+    const note = await handleMcpBody(JSON.stringify({ jsonrpc: '2.0', method: 'server/discover', params: { _meta: meta() } }), ctx, s)
+    expect([note.status, note.body]).toEqual([202, null])
+  })
+
+  it('on: only the probe changes — a request already sent the modern way is served as always, so nothing in flight is cut off', async () => {
+    const s: McpSurface = { ...withCards(), handshakeFirst: true }
+    const list = await handleMcpBody(modern('tools/list'), ctx, s, hdr('tools/list'))
+    expect([list.status, one(list).result?.resultType]).toEqual([200, 'complete'])
+    const call = await handleMcpBody(modern('tools/call', { name: 'search_listings', arguments: {} }), ctx, s, hdr('tools/call', 'search_listings'))
+    expect([call.status, one(call).result?.resultType]).toEqual([200, 'complete'])
+    const read = await handleMcpBody(modern('resources/read', { uri: LISTING_CARDS_URI }), ctx, s, hdr('resources/read', LISTING_CARDS_URI))
+    expect(read.status).toBe(200)
+  })
+
+  it('on: the handshake itself is whole — the revision asked for, views announced, ping answered, the tools name the view, the view is served', async () => {
+    const s: McpSurface = { ...withCards(), handshakeFirst: true }
+    const init = one(await handleMcpBody(legacy('initialize', { protocolVersion: '2025-11-25', capabilities: { extensions: UI }, clientInfo: { name: 'claude-ai', version: '1' } }), ctx, s, { protocolVersion: '2026-07-28', method: null, name: null })).result!
+    expect(init.protocolVersion).toBe('2025-11-25')
+    expect(init.capabilities).toEqual({ tools: {}, resources: {}, extensions: { [MCP_UI_EXTENSION]: {} } })
+    expect((await handleMcpBody(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }), ctx, s)).status).toBe(202)
+    expect(one(await handleMcpBody(legacy('ping'), ctx, s)).result).toEqual({})
+    const tools = (one(await handleMcpBody(legacy('tools/list'), ctx, s)).result as { tools: { name: string; _meta?: { ui?: { resourceUri?: string } } }[] }).tools
+    expect(tools.filter((t) => t._meta?.ui?.resourceUri === LISTING_CARDS_URI).map((t) => t.name).sort()).toEqual([...CARD_TOOL_NAMES].sort())
+    const read = one(await handleMcpBody(legacy('resources/read', { uri: LISTING_CARDS_URI }), ctx, s)).result as { contents: { mimeType: string; text: string }[] }
+    expect(read.contents[0].mimeType).toBe(MCP_APP_MIME)
+    expect(read.contents[0].text).toBe(listingCardsHtml())
   })
 })
 

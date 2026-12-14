@@ -9,8 +9,19 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
  * listing cards inside the agent's product (lib/mcp/apps.ts). Only an explicit `true` opens it; off,
  * the endpoint is exactly what it was — no view, no `resources/*`, nothing extra on a result.
  */
-export type LinkConfig = { enabled: boolean; audience: 'test' | 'all'; cards: boolean }
-export const LINK_CONFIG_DEFAULTS: LinkConfig = { enabled: false, audience: 'test', cards: false }
+export type LinkConfig = {
+  enabled: boolean
+  audience: 'test' | 'all'
+  cards: boolean
+  /**
+   * `handshake_first` (2026-12-14): callers told at the probe to come in by the handshake
+   * (lib/mcp/jsonrpc.ts `handshakeFirst`) — beginnings of client names or User-Agents, `*` =
+   * everyone, empty = nobody. A compatibility shim for a product whose 2026-07-28 client does less
+   * than its handshake client; putting an entry in or taking it out needs no deploy.
+   */
+  handshakeFirst: string[]
+}
+export const LINK_CONFIG_DEFAULTS: LinkConfig = { enabled: false, audience: 'test', cards: false, handshakeFirst: [] }
 
 /** What a connection may do per hour / hold at once. The one place these numbers live. */
 export const LINK_LIMITS = {
@@ -49,7 +60,8 @@ export const LINK_LIMITS = {
 /** Pure: a raw app_config value → a sane config. */
 export function parseLinkConfig(raw: unknown): LinkConfig {
   const v = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  return { enabled: v.enabled === true, audience: v.audience === 'all' ? 'all' : 'test', cards: v.cards === true }
+  const list = Array.isArray(v.handshake_first) ? v.handshake_first.filter((x): x is string => typeof x === 'string' && x.trim().length > 0 && x.length <= 48).slice(0, 8) : []
+  return { enabled: v.enabled === true, audience: v.audience === 'all' ? 'all' : 'test', cards: v.cards === true, handshakeFirst: list }
 }
 
 /** Pure: may this account connect an agent? */

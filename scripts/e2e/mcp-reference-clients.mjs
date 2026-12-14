@@ -13,6 +13,8 @@
 //   mkdir -p /tmp/mcp-sdk && cd /tmp/mcp-sdk && npm init -y && npm install --ignore-scripts @modelcontextprotocol/sdk @modelcontextprotocol/client
 //   MCP_SDK=/tmp/mcp-sdk node scripts/e2e/mcp-reference-clients.mjs
 //   BASE=http://localhost:3000 MCP_SDK=/tmp/mcp-sdk node scripts/e2e/mcp-reference-clients.mjs
+//   HANDSHAKE_FIRST=1 …   while `reference-v2` is on app_config.agent_connect.handshake_first: the 2026-07-28 library is
+//                        expected to fall back to the handshake by itself (and still read the listing-card view)
 //
 // The one thing the script supplies is what a person does in the browser: the consent step is answered
 // through Stayloop's own consent API as the signed-in TEST landlord (one-time link, no password).
@@ -39,6 +41,7 @@ const env = Object.fromEntries(readFileSync('.env.local', 'utf8').split('\n').fi
 const SITE = (process.env.BASE || 'https://www.stayloop.ai').replace(/\/$/, '')
 // the bare domain is production's second address of the same endpoint; a preview has one
 const HOSTS = SITE === 'https://www.stayloop.ai' ? ['https://stayloop.ai', SITE] : [SITE]
+const HANDSHAKE_FIRST = process.env.HANDSHAKE_FIRST === '1'
 const SB = env.NEXT_PUBLIC_SUPABASE_URL
 const ANON = env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 const SVC = { apikey: env.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`, 'Content-Type': 'application/json' }
@@ -199,7 +202,9 @@ if (!jwt) { console.log('could not sign the test account in'); process.exit(1) }
       const version = client.getNegotiatedProtocolVersion()
       const tools = (await client.listTools()).tools
       const who = await client.callTool({ name: 'whoami', arguments: {} })
-      check(`${label}: connected with the token — no handshake, tools/list, tools/call`, version === '2026-07-28' && client.getServerVersion()?.name === 'stayloop-account' && tools.length === 34 && who.structuredContent?.account?.email === ACCOUNT, `negotiated ${version}, ${tools.length} tools`)
+      // HANDSHAKE_FIRST=1: `reference-v2` is on app_config.agent_connect.handshake_first, so the probe is refused the
+      // way an earlier server refuses it and the library has to fall back to `initialize` by itself
+      check(HANDSHAKE_FIRST ? `${label}: told at the probe to come in by the handshake, the library falls back by itself — initialize, tools/list, tools/call` : `${label}: connected with the token — no handshake, tools/list, tools/call`, version === (HANDSHAKE_FIRST ? '2025-11-25' : '2026-07-28') && client.getServerVersion()?.name === 'stayloop-account' && tools.length === 34 && who.structuredContent?.account?.email === ACCOUNT, `negotiated ${version}, ${tools.length} tools`)
       await cardsThrough(client, tools, label)
       await client.close()
     } catch (e) { check(label, false, short(e)) }
@@ -225,7 +230,7 @@ if (!jwt) { console.log('could not sign the test account in'); process.exit(1) }
     await client.connect(transport)
     const tools = (await client.listTools()).tools
     const listed = (await links(jwt)).find((l) => l.host === 'localhost:8976' && l.name === 'Claude Code')
-    check(`${label}: connected; the account holder sees it under the name in the document`, p.hasTokens() && client.getNegotiatedProtocolVersion() === '2026-07-28' && tools.length === 34 && !!listed, `negotiated ${client.getNegotiatedProtocolVersion()}, ${tools.length} tools, listed as ${listed?.name} (verified: ${listed?.verified})`)
+    check(`${label}: connected; the account holder sees it under the name in the document`, p.hasTokens() && client.getNegotiatedProtocolVersion() === (HANDSHAKE_FIRST ? '2025-11-25' : '2026-07-28') && tools.length === 34 && !!listed, `negotiated ${client.getNegotiatedProtocolVersion()}, ${tools.length} tools, listed as ${listed?.name} (verified: ${listed?.verified})`)
     await client.close()
   } catch (e) { check(label, false, short(e)) }
 }

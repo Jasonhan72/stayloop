@@ -24,6 +24,7 @@ import { mcpPathOf, originFor, resourceOriginFor, wwwAuthenticate } from '@/lib/
 import { adminClient, verifyAccess } from '@/lib/agentLink/server'
 import { bearerOf } from '@/lib/agentLink/tokens'
 import { personalSurface } from '@/lib/agentLink/tools'
+import { clientFacts, logClient, onHandshakeFirstList } from '@/lib/mcp/clientSaid'
 import { echoedProtocolVersion, httpMetaOf, MCP_CORS_REQUEST_HEADERS } from '@/lib/mcp/httpMeta'
 import { handleMcpBody } from '@/lib/mcp/jsonrpc'
 import { underHourlyLimit } from '@/lib/rateLimit'
@@ -56,6 +57,13 @@ export const DELETE = notAllowed
 export const PUT = notAllowed
 export const PATCH = notAllowed
 
+/** How many listing cards rode beside this answer (`-` = none): the log says whether a result had something to draw. */
+function cardsIn(body: unknown): string {
+  const meta = (body as { result?: { _meta?: Record<string, { cards?: unknown }> } } | null)?.result?._meta
+  const cards = meta?.['stayloop/cards']?.cards
+  return Array.isArray(cards) ? String(cards.length) : '-'
+}
+
 export async function POST(req: Request) {
   // a non-https Origin is a local page reaching us through the person's network position (DNS rebinding)
   const origin = req.headers.get('origin')
@@ -84,8 +92,14 @@ export async function POST(req: Request) {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   const sb: BenchmarkClient | null = url && key ? createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } }) : null
   // listing cards (MCP Apps views) are a switch of their own: app_config.agent_connect.cards, read with the 60 s cache
-  const { cards } = await loadLinkConfig(admin)
-  const { status, body } = await handleMcpBody(text, { sb }, personalSurface(admin, session, { sb }, { cards }), httpMetaOf(req.headers))
+  const { cards, handshakeFirst } = await loadLinkConfig(admin)
+  // who is asking, in its own words (software facts only) — for the shim below and for one line in the log
+  const said = clientFacts(text)
+  // a caller on the handshake-first list is told at the probe to come in by `initialize` (lib/mcp/jsonrpc.ts)
+  const shim = onHandshakeFirstList(handshakeFirst, said?.client ?? '', req.headers.get('user-agent'))
+  const surface = { ...personalSurface(admin, session, { sb }, { cards }), handshakeFirst: shim }
+  const { status, body } = await handleMcpBody(text, { sb }, surface, httpMetaOf(req.headers))
+  logClient(said, { status, shim: shim ? 'handshake-first' : 'off', views: cards ? 'on' : 'off', cards: cardsIn(body) })
   if (body === null) return new Response(null, { status, headers: headers(req) })
   return jsonResponse(body, status, headers(req))
 }
