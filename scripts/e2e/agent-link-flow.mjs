@@ -43,6 +43,10 @@
 // publish. The code comes back in a redirect address on their site; the script reads it out of the
 // address and never opens it. Each of those two connections is disconnected as soon as it is checked.
 //   --no-cimd       skip that last part (it makes the server fetch two public documents)
+// Listing cards (2026-12-13): when app_config.agent_connect.cards is on, the view the two listing
+// tools name is read in both eras, the cards beside each result are checked against the answer, and
+// a card's photo is fetched from our own address — public, signed, unsigned, forged.
+//   CARDS_OUT=<dir>  also save the view and the two results there, for scripts/e2e/agent-cards-render.mjs
 //
 // The test account is signed in with a one-time link minted by the service role (no password).
 // Tokens are never printed. Unless --keep is given, the connection made here is disconnected at
@@ -85,7 +89,7 @@ const tool = async (token, name, args = {}) => (await mcp(token, 'tools/call', {
 const META = 'io.modelcontextprotocol/'
 async function modern(token, method, params = {}, { url = `${BASE}/mcp`, headers = true, version = '2026-07-28' } = {}) {
   const body = { jsonrpc: '2.0', id: rpcId(), method, params: { ...params, _meta: { [`${META}protocolVersion`]: version, [`${META}clientInfo`]: { name: 'agent-link-flow', version: '0' }, [`${META}clientCapabilities`]: {} } } }
-  const meta = headers ? { 'MCP-Protocol-Version': version, 'Mcp-Method': method, ...(method === 'tools/call' ? { 'Mcp-Name': params.name } : {}) } : {}
+  const meta = headers ? { 'MCP-Protocol-Version': version, 'Mcp-Method': method, ...(method === 'tools/call' ? { 'Mcp-Name': params.name } : {}), ...(method === 'resources/read' && headers !== 'no-name' ? { 'Mcp-Name': params.uri } : {}) } : {}
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...meta }, body: JSON.stringify(body) })
   return { res, body: await json(res) }
 }
@@ -248,6 +252,98 @@ const found = (await run('search_listings', { area: 'North York', limit: 5 }))?.
 check('search_listings returns public listing cards with a link — no photos, no coordinates', Array.isArray(found?.listings) && found.listings.length <= 5 && found.listings.every((l) => /\/listings/.test(l.link) && !('images' in l) && !('lat' in l) && !('description' in l)), `${found?.total} found for North York, words ${JSON.stringify(found?.searched?.area_words)}`)
 const cheap = (await tool(access, 'search_listings', { max_rent: 1, limit: 3 }))?.structuredContent
 check('search_listings applies the rent filter', Array.isArray(cheap?.listings) && cheap.listings.length === 0, `${cheap?.total}`)
+
+// 房源卡 (2026-12-13 · MCP Apps): the two listing tools name a view, the view is a resource this endpoint
+// serves, and a result carries the cards beside the answer — never inside the text the model reads.
+// The photo of a card is an address of ours. Behind the switch app_config.agent_connect.cards.
+{
+  const listed = (await mcp(access, 'tools/list')).body?.result?.tools ?? []
+  const viewMeta = (n) => listed.find((t) => t.name === n)?._meta
+  if (!viewMeta('search_listings')) {
+    console.log('SKIP  listing cards — app_config.agent_connect.cards is off')
+    check('cards off: no tool names a view and the endpoint has no resources', listed.every((t) => !t._meta) && (await mcp(access, 'resources/list')).body?.error?.code === -32601 && !init.body?.result?.capabilities?.resources)
+  } else {
+    const UI = 'io.modelcontextprotocol/ui'
+    const uri = viewMeta('search_listings')?.ui?.resourceUri
+    check('cards · search_listings and list_listings name one ui:// view, in the standard spelling and the two older ones; no other tool names any',
+      /^ui:\/\/stayloop\//.test(uri ?? '') && ['search_listings', 'list_listings'].every((n) => viewMeta(n)?.ui?.resourceUri === uri && viewMeta(n)?.['ui/resourceUri'] === uri && viewMeta(n)?.['openai/outputTemplate'] === uri) && listed.filter((t) => t._meta).length === 2, uri)
+    const caps = (await mcp(access, 'initialize', { protocolVersion: '2025-11-25', capabilities: { extensions: { [UI]: { mimeTypes: ['text/html;profile=mcp-app'] } } }, clientInfo: { name: 'agent-link-flow', version: '0' } })).body?.result?.capabilities
+    const caps0 = (await modern(access, 'server/discover')).body?.result?.capabilities
+    check('cards · both eras say so: resources, and the views extension', [caps, caps0].every((c) => c?.tools && c?.resources && c?.extensions?.[UI]), JSON.stringify(caps0))
+    const rl = (await mcp(access, 'resources/list')).body?.result
+    check('cards · resources/list has the view and nothing else; templates: none', rl?.resources?.length === 1 && rl.resources[0].uri === uri && rl.resources[0].mimeType === 'text/html;profile=mcp-app' && (await mcp(access, 'resources/templates/list')).body?.result?.resourceTemplates?.length === 0)
+    const doc = (await mcp(access, 'resources/read', { uri })).body?.result?.contents?.[0]
+    const html = String(doc?.text ?? '')
+    const photoOrigin = doc?._meta?.ui?.csp?.resourceDomains?.[0]
+    check('cards · resources/read returns one HTML view that loads nothing from anywhere — no outside script, style, font or frame — and declares the one origin its photos come from',
+      doc?.uri === uri && doc?.mimeType === 'text/html;profile=mcp-app' && /^<!doctype html>/i.test(html) && !/<script[^>]+src=|<link\b|<iframe|@import|url\(\s*['"]?https?:|\bfetch\(|XMLHttpRequest|\beval\(|innerHTML|document\.write/i.test(html)
+      && /^https?:\/\/[a-z0-9.:-]+$/i.test(photoOrigin ?? '') && doc._meta.ui.csp.resourceDomains.length === 1 && !doc._meta.ui.csp.connectDomains && !doc._meta.ui.domain, `${html.length} chars, photos from ${photoOrigin}`)
+    const doc0 = await modern(access, 'resources/read', { uri })
+    const noName = await modern(access, 'resources/read', { uri }, { headers: 'no-name' })
+    const wrong = await modern(access, 'resources/read', { uri: 'ui://stayloop/nothing.html' })
+    const wrongOld = await mcp(access, 'resources/read', { uri: 'ui://stayloop/nothing.html' })
+    check('cards · 2026-07-28: the same document, complete and private; without its Mcp-Name header → -32020; a view we do not have → -32602 there, -32002 in the handshake revisions',
+      doc0.res.status === 200 && doc0.body?.result?.resultType === 'complete' && doc0.body.result.cacheScope === 'private' && doc0.body.result.contents?.[0]?.text === html
+      && noName.res.status === 400 && noName.body?.error?.code === -32020 && wrong.body?.error?.code === -32602 && wrongOld.body?.error?.code === -32002, `${doc0.res.status} ${noName.body?.error?.code} ${wrong.body?.error?.code} ${wrongOld.body?.error?.code}`)
+
+    const KEY = 'stayloop/cards'
+    const sr = await tool(access, 'search_listings', { limit: 5 })
+    const pc = sr?._meta?.[KEY]
+    const text = sr?.content?.[0]?.text ?? ''
+    const photoAt = `${photoOrigin}/api/listings/card-photo/`
+    check('cards · search_listings: the cards ride in _meta, one per listing in the answer, in both languages; the text the model reads has no card and no photo address',
+      pc?.v === 1 && pc.kind === 'catalogue' && pc.cards.length === sr.structuredContent.listings.length && pc.cards.every((c, i) => c.id === sr.structuredContent.listings[i].id && c.zh?.title && c.en?.title && /^https:\/\/www\.stayloop\.ai\/listings/.test(c.href) && (c.image === null || c.image === photoAt + c.id))
+      && !text.includes('card-photo') && !text.includes(KEY) && !JSON.stringify(sr.structuredContent).includes('card-photo'), `${pc?.cards?.length} cards`)
+    check('cards · a public card says who lists it the way the site does, and a withheld address stays withheld', pc.cards.every((c, i) => {
+      const l = sr.structuredContent.listings[i]
+      const lister = l.listed_by?.kind === 'listing_agent' ? c.zh.source?.strong === l.listed_by.brokerage && c.zh.source.lead.includes(l.listed_by.name) : c.zh.source?.strong === 'Stayloop'
+      return lister && (l.address ? c.zh.title.includes(l.address) : c.zh.title === '地址按卖方要求不公开') && (!!l.test_listing === !!c.zh.test)
+    }))
+    const first = pc.cards.find((c) => c.image)
+    if (first) {
+      const img = await fetch(first.image)
+      const bytes = new Uint8Array(await img.arrayBuffer())
+      check('cards · a public card’s photo: an image, from our own address, allowed inside another product’s page, not kept long by the browser',
+        img.status === 200 && /^image\/(jpeg|png|webp|gif|avif)$/.test(img.headers.get('content-type') ?? '') && bytes.length > 500 && img.headers.get('cross-origin-resource-policy') === 'cross-origin' && /^public, max-age=3600$/.test(img.headers.get('cache-control') ?? '') && img.headers.get('x-content-type-options') === 'nosniff',
+        `${img.status} ${img.headers.get('content-type')} ${bytes.length} bytes`)
+      const again = await fetch(first.image)
+      check('cards · asked again, the same photo', again.status === 200 && (await again.arrayBuffer()).byteLength === bytes.length)
+    } else console.log('SKIP  no public listing with a photo to fetch')
+    const nobody = await fetch(`${photoAt}00000000-0000-4000-8000-000000000000`)
+    const junk = await fetch(`${photoAt}not-an-id`)
+    check('cards · a listing that does not exist, and a path that is not an id → 404 with nothing in it', nobody.status === 404 && junk.status === 404 && (await nobody.text()) === '' && nobody.headers.get('cache-control') === 'no-store')
+
+    let own = null
+    if (wantsLandlord || (me?.roles ?? []).includes('agent')) {
+      const lr = await tool(access, 'list_listings', { limit: 50 })
+      own = lr?._meta?.[KEY]
+      const mine = lr?.structuredContent?.listings ?? []
+      check('cards · list_listings: the account’s own listings as cards (ten at most), each saying where it stands; the answer itself is unchanged',
+        own?.v === 1 && own.kind === 'own' && own.cards.length === Math.min(mine.length, 10) && own.cards.every((c, i) => c.id === mine[i].id && c.href === mine[i].link && (mine[i].public ? c.zh.badge?.tone === 'ok' && !c.zh.note : c.zh.badge?.tone === 'wait' && !!c.zh.note) && (mine[i].photos > 0 ? /\?t=\d+\.[A-Za-z0-9_-]{32}$/.test(c.image ?? '') : c.image === null))
+        && !(lr?.content?.[0]?.text ?? '').includes('card-photo'), `${own?.cards?.length} cards of ${mine.length}`)
+      const hidden = own?.cards?.find((c, i) => !mine[i].public && c.image)
+      if (hidden) {
+        const bare = hidden.image.split('?')[0]
+        const signed = await fetch(hidden.image)
+        const unsigned = await fetch(bare)
+        const forged = await fetch(hidden.image.replace(/.$/, (ch) => (ch === 'A' ? 'B' : 'A')))
+        const other = first ? await fetch(`${photoAt}${first.id}?${hidden.image.split('?')[1]}`) : null
+        check('cards · a listing that is not public: its photo only at the signed address — bare → 404, a changed signature → 404; signed → the image, marked private',
+          /\?t=\d+\.[A-Za-z0-9_-]{32}$/.test(hidden.image) && signed.status === 200 && /^image\//.test(signed.headers.get('content-type') ?? '') && /^private, /.test(signed.headers.get('cache-control') ?? '') && unsigned.status === 404 && forged.status === 404,
+          `${signed.status} / ${unsigned.status} / ${forged.status}`)
+        // a signature is for one listing: on another (public) listing it is simply ignored — that photo is public anyway — and it never opens a third
+        if (other) check('cards · the signature names one listing: on another it opens nothing extra', other.status === 200 && /^public, /.test(other.headers.get('cache-control') ?? ''), `${other.status} ${other.headers.get('cache-control')}`)
+      } else console.log('SKIP  this account has no listing that is not public and has a photo — the signed address is not exercised')
+    }
+    if (process.env.CARDS_OUT) {
+      const { mkdirSync, writeFileSync } = await import('node:fs')
+      mkdirSync(process.env.CARDS_OUT, { recursive: true })
+      writeFileSync(`${process.env.CARDS_OUT}/view.html`, html)
+      writeFileSync(`${process.env.CARDS_OUT}/data.json`, JSON.stringify({ uri, toolMeta: viewMeta('search_listings'), csp: doc._meta.ui.csp, search: sr, own: own ? { _meta: { [KEY]: own }, content: [{ type: 'text', text: '' }] } : null }))
+      console.log(`      view and results written to ${process.env.CARDS_OUT} — draw them with scripts/e2e/agent-cards-render.mjs`)
+    }
+  }
+}
 // 问 · the account's own AI Agent, through the connection (each of these is a real model call)
 const uid = ((await json(await fetch(`${SB}/auth/v1/admin/users?per_page=200`, { headers: SVC })))?.users ?? []).find((u) => u.email === `${role}-test@stayloop.ai`)?.id
 const rowCount = async (table) => ((await json(await fetch(`${SB}/rest/v1/${table}?select=id&user_id=eq.${uid}`, { headers: SVC }))) ?? []).length

@@ -17,6 +17,8 @@ import { repairDirectory, type DirectoryCredential, type DirectoryProvider, type
 import { loadMarketplaceConfig, networkDispatchAllowed } from '@/lib/marketplace/server'
 import { isProfessionalTrade, providerEligible, tradeForCategory, TRADES, type Trade } from '@/lib/marketplace/trades'
 import { listedByLine, parseListedBy } from '@/lib/listings/listedBy'
+import { ownerPhotoToken } from './cardPhoto'
+import { CARDS, MAX_CARDS, ownCard, ownPayload } from './listingCards'
 import { listingsRaw, type OwnListing } from './listingLink'
 import { SCOPE_ACT, SCOPE_ACT2, SCOPE_ACT3 } from './oauth'
 import type { LinkSession } from './server'
@@ -490,10 +492,23 @@ export async function listListings(admin: SupabaseClient, s: LinkSession, args: 
   const act3 = s.scopes.includes(SCOPE_ACT) && s.scopes.includes(SCOPE_ACT3)
   // The read returns the listings that are not deleted first. Only when every row it returned is one of those were some of them left out.
   const cut = raw.moreListings && live.length === raw.listings.length
+  const outs = rows.map(listingOut)
+  // the same listings as cards, for a product that draws them. Each photo is at an address signed for
+  // that listing alone (cardPhoto.ts): most of these are not public, and the account holder's own agent is who receives it.
+  const cards = await Promise.all(rows.slice(0, MAX_CARDS).map(async (l, i) => {
+    const o = outs[i]
+    return ownCard({
+      id: String(l.id), address: str(l.address), unit: str(l.unit), city: str(l.city),
+      monthly_rent: num(l.monthly_rent), bedrooms: num(l.bedrooms), bathrooms: num(l.bathrooms), available_date: str(l.available_date),
+      public: o.public === true, active: l.is_active === true, verification: l.verification_status ?? null, photos: Number(l.photos) || 0,
+      client_name: l.representation ? str(l.representation.client_name) : null, is_test: l.is_test === true, link: String(o.link),
+    }, await ownerPhotoToken(String(l.id)))
+  }))
   return {
     total,
+    [CARDS]: ownPayload(cards, total),
     ...(cut ? { incomplete: 'This account has more listings than a connection reads; the rest are on the listings page in Stayloop (' + page('/dashboard') + ').' } : {}),
-    listings: rows.map(listingOut),
+    listings: outs,
     note: act3
       ? 'set_listing_on_shelf takes one of these off the market or puts it back (after the account holder confirms a sheet). Photos and edits are done on the listing’s page in Stayloop. A listing is public only when it is on the market, has photos and has passed Stayloop’s review.'
       : 'A listing is public only when it is on the market, has photos and has passed Stayloop’s review. Changes are made on the listing’s page in Stayloop.',

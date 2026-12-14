@@ -22,9 +22,16 @@
 // Which era a request belongs to is decided by the request alone: it carries
 // the modern `_meta` protocol version, or it does not.
 //
+// Views (2026-12-13 · MCP Apps, lib/mcp/apps.ts): a surface may serve HTML views that draw a tool's
+// result inside the host. Such a surface also answers `resources/list`, `resources/read` and
+// `resources/templates/list` (always empty), in both eras, and says so in its capabilities. A
+// surface without views — the public endpoint — has no resources and answers those methods as
+// before: method not found.
+//
 // Everything here is pure (no Request / Response); app/api/mcp/route.ts does
 // HTTP, this file does protocol, lib/mcp/tools.ts does the tools.
 import { API_VERSION } from '@/lib/api/v1Http'
+import { MCP_UI_EXTENSION, uiResourceContents, uiResourceEntry, type McpUiResource } from './apps'
 import { callTool, MCP_BOUNDARY, MCP_TOOLS, UnknownToolError, type McpTool, type McpToolContext, type McpToolResult } from './tools'
 
 /** Revisions that open with the `initialize` handshake, newest first. */
@@ -72,6 +79,8 @@ export const JSONRPC = {
   HEADER_MISMATCH: -32020,
   /** 2026-07-28: the request names a protocol revision we do not speak (HTTP 400). */
   UNSUPPORTED_PROTOCOL_VERSION: -32022,
+  /** Resource not found, as the handshake revisions say it. 2026-07-28 says it with INVALID_PARAMS (SEP-2164). */
+  RESOURCE_NOT_FOUND: -32002,
 } as const
 
 export function rpcError(id: JsonRpcId, code: number, message: string, data?: unknown): JsonRpcResponse {
@@ -138,7 +147,17 @@ export type McpSurface = {
   call: (name: string, args: unknown) => Promise<McpToolResult>
   /** Modern era: who may reuse a cached `server/discover` / `tools/list`. An endpoint behind a token says 'private'. Default 'public'. */
   cacheScope?: 'public' | 'private'
+  /** The views this surface serves (MCP Apps). None = no `resources/*` methods at all. */
+  resources?: McpUiResource[]
 }
+
+/** What a surface says it can do: tools always; resources and the views extension only when it serves views. */
+export function capabilitiesOf(surface?: McpSurface): Record<string, unknown> {
+  return surface?.resources?.length ? { tools: {}, resources: {}, extensions: { [MCP_UI_EXTENSION]: {} } } : { tools: {} }
+}
+
+const viewOf = (surface: McpSurface | undefined, uri: unknown): McpUiResource | null =>
+  (typeof uri === 'string' && surface?.resources?.find((r) => r.uri === uri)) || null
 
 export async function handleMcpMessage(msg: unknown, ctx: McpToolContext, surface?: McpSurface): Promise<JsonRpcResponse | null> {
   if (!isPlainObject(msg)) return rpcError(null, JSONRPC.INVALID_REQUEST, 'Invalid Request: expected a JSON-RPC object')
@@ -159,7 +178,7 @@ export async function handleMcpMessage(msg: unknown, ctx: McpToolContext, surfac
     case 'initialize':
       return rpcResult(id, {
         protocolVersion: negotiateProtocolVersion(params.protocolVersion),
-        capabilities: { tools: {} },
+        capabilities: capabilitiesOf(surface),
         serverInfo: surface?.info ?? SERVER_INFO,
         instructions: surface?.instructions ?? SERVER_INSTRUCTIONS,
       })
@@ -179,9 +198,20 @@ export async function handleMcpMessage(msg: unknown, ctx: McpToolContext, surfac
         return rpcError(id, JSONRPC.INTERNAL_ERROR, 'Internal error')
       }
     }
-    default:
-      return rpcError(id, JSONRPC.METHOD_NOT_FOUND, `Method not found: ${method}`)
+    case 'resources/list':
+      if (!surface?.resources?.length) break
+      return rpcResult(id, { resources: surface.resources.map(uiResourceEntry) })
+    case 'resources/templates/list':
+      if (!surface?.resources?.length) break
+      return rpcResult(id, { resourceTemplates: [] })
+    case 'resources/read': {
+      if (!surface?.resources?.length) break
+      const view = viewOf(surface, params.uri)
+      if (!view) return rpcError(id, JSONRPC.RESOURCE_NOT_FOUND, 'Resource not found', { uri: typeof params.uri === 'string' ? params.uri.slice(0, 200) : null })
+      return rpcResult(id, { contents: [uiResourceContents(view)] })
+    }
   }
+  return rpcError(id, JSONRPC.METHOD_NOT_FOUND, `Method not found: ${method}`)
 }
 
 // ── the modern era (2026-07-28): no handshake, the revision travels with every request ────────────
@@ -246,6 +276,11 @@ async function handleModernMessage(msg: Record<string, unknown>, ctx: McpToolCon
       if (!http.name) return mismatch(id, 'the Mcp-Name header is required for tools/call')
       if (decodeHeaderValue(http.name) !== params.name) return mismatch(id, 'the Mcp-Name header does not match params.name')
     }
+    // the same header names the resource of a read (transports · request metadata headers)
+    if (method === 'resources/read' && surface?.resources?.length) {
+      if (!http.name) return mismatch(id, 'the Mcp-Name header is required for resources/read')
+      if (decodeHeaderValue(http.name) !== params.uri) return mismatch(id, 'the Mcp-Name header does not match params.uri')
+    }
   }
 
   const cacheScope = surface?.cacheScope ?? 'public'
@@ -253,7 +288,7 @@ async function handleModernMessage(msg: Record<string, unknown>, ctx: McpToolCon
     case 'server/discover':
       return complete(id, {
         supportedVersions: [...SUPPORTED_PROTOCOL_VERSIONS],
-        capabilities: { tools: {} },
+        capabilities: capabilitiesOf(surface),
         instructions: surface?.instructions ?? SERVER_INSTRUCTIONS,
         _meta: { [MCP_META.serverInfo]: surface?.info ?? SERVER_INFO },
         ttlMs: MCP_LIST_TTL_MS,
@@ -274,11 +309,24 @@ async function handleModernMessage(msg: Record<string, unknown>, ctx: McpToolCon
         return { status: 200, body: rpcError(id, JSONRPC.INTERNAL_ERROR, 'Internal error') }
       }
     }
-    default:
-      // `initialize` and `ping` are not methods of this revision either: 404 with a JSON-RPC body is
-      // how a modern server says "I am modern, and I do not have that" (transports · protocol version header)
-      return { status: 404, body: rpcError(id, JSONRPC.METHOD_NOT_FOUND, `Method not found: ${method}`) }
+    // a view's document changes only with a deploy, like the tool list: the same lifetime, the same scope
+    case 'resources/list':
+      if (!surface?.resources?.length) break
+      return complete(id, { resources: surface.resources.map(uiResourceEntry), ttlMs: MCP_LIST_TTL_MS, cacheScope })
+    case 'resources/templates/list':
+      if (!surface?.resources?.length) break
+      return complete(id, { resourceTemplates: [], ttlMs: MCP_LIST_TTL_MS, cacheScope })
+    case 'resources/read': {
+      if (!surface?.resources?.length) break
+      const view = viewOf(surface, params.uri)
+      // this revision says "no such resource" with Invalid Params (SEP-2164)
+      if (!view) return { status: 200, body: rpcError(id, JSONRPC.INVALID_PARAMS, 'Resource not found', { uri: typeof params.uri === 'string' ? params.uri.slice(0, 200) : null }) }
+      return complete(id, { contents: [uiResourceContents(view)], ttlMs: MCP_LIST_TTL_MS, cacheScope })
+    }
   }
+  // `initialize` and `ping` are not methods of this revision either: 404 with a JSON-RPC body is
+  // how a modern server says "I am modern, and I do not have that" (transports · protocol version header)
+  return { status: 404, body: rpcError(id, JSONRPC.METHOD_NOT_FOUND, `Method not found: ${method}`) }
 }
 
 /**

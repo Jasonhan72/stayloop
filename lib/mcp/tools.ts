@@ -47,12 +47,16 @@ export type McpTool = {
   description: string
   inputSchema: JsonSchema
   annotations: McpToolAnnotations
+  /** MCP Apps (lib/mcp/apps.ts): the view that draws this tool's result, for hosts that draw. */
+  _meta?: Record<string, unknown>
 }
 
 export type McpToolResult = {
   content: { type: 'text'; text: string }[]
   structuredContent?: Record<string, unknown>
   isError?: boolean
+  /** Data for the tool's view. A host hands it to the view and does not put it in front of the model. */
+  _meta?: Record<string, unknown>
 }
 
 /** The fixed boundary sentence (same text as every REST response). */

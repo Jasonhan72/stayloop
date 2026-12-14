@@ -11,18 +11,50 @@
 //   · never a Realtor / MLS row
 //   · no usable photo, no listing
 //   · an address the seller withheld never leaves the server
-//   · card fields only — no description, no photos, no coordinates, nobody's phone number
+//   · card fields only — no description, no photo addresses, no coordinates, nobody's phone number
 //   · a test listing is labelled as one
 // tests/agentLink20261203 keeps the two in step. Limited like every other tool call (per connection
 // and site-wide), and to a page of at most 20.
+//
+// 2026-12-13: the same rows also become cards for a product that draws them (listingCards.ts).
+// A card has one photo, and the photo is an address of ours — /api/listings/card-photo/<id>, which
+// asks `catalogueListing` below whether the listing is still in the catalogue on every request.
+// So the catalogue's rules are written once, in `catalogue()`, and every read starts there.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { hasUsablePhotos, isTestListing, LISTING_VISIBILITY_OR, TEST_LISTING_LABEL } from '@/lib/listingVisibility'
 import { parseListedBy } from '@/lib/listings/listedBy'
+import { CARDS, cataloguePayload } from './listingCards'
 import { LinkToolError, READ_BOUNDARY } from './read'
 
 export const PUBLIC_LISTING_PAGE = { default: 10, max: 20 } as const
-const COLUMNS = 'id,slug,address,unit,city,province,monthly_rent,bedrooms,bathrooms,sqft,neighborhood,pets_allowed,property_type,created_at,images,available_date,has_den,brokerage,display_address,is_test,listed_by'
+const COLUMNS = 'id,slug,address,unit,city,province,monthly_rent,bedrooms,bathrooms,sqft,neighborhood,pet_policy,pets_allowed,property_type,created_at,images,available_date,has_den,brokerage,display_address,is_test,listed_by'
 const STALE_FEED_MS = 24 * 3600_000
+
+/**
+ * The public catalogue: active, verified, the seller allows internet display, the feed is not
+ * stale, never a Realtor / MLS row. The one place these rules are written for a connection —
+ * the search below and the card-photo check both start here.
+ */
+function catalogue(admin: SupabaseClient, columns: string, now: Date, counted = false) {
+  return admin.from('listings').select(columns, counted ? { count: 'exact' } : undefined)
+    .eq('is_active', true)
+    .eq('display_internet', true)
+    .or(LISTING_VISIBILITY_OR)
+    .or('feed_updated_at.is.null,feed_updated_at.gt.' + new Date(now.getTime() - STALE_FEED_MS).toISOString())
+    .neq('source', 'realtor')
+}
+
+/**
+ * Is this one listing in the catalogue right now? What the card-photo endpoint asks before it serves
+ * a photo to someone who showed no token. `images` only on request: a row can hold megabytes of
+ * inline photos, and the endpoint needs them only when its cache has nothing.
+ */
+export async function catalogueListing(admin: SupabaseClient, id: string, withImages: boolean, now = new Date()): Promise<{ id: string; updated_at: string | null; images: unknown } | null> {
+  const { data, error } = await catalogue(admin, withImages ? 'id,updated_at,images' : 'id,updated_at', now).eq('id', id).maybeSingle()
+  if (error || !data) return null
+  const row = data as unknown as Obj
+  return { id: String(row.id), updated_at: typeof row.updated_at === 'string' ? row.updated_at : null, images: withImages ? row.images : undefined }
+}
 
 type Obj = Record<string, unknown>
 
@@ -80,12 +112,7 @@ export async function searchPublicListings(admin: SupabaseClient, args: Obj, now
   const minBeds = int(args.min_bedrooms, 0, 20)
   const moveIn = typeof args.move_in === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(args.move_in) ? args.move_in : null
 
-  let q = admin.from('listings').select(COLUMNS, { count: 'exact' })
-    .eq('is_active', true)
-    .eq('display_internet', true)
-    .or(LISTING_VISIBILITY_OR)
-    .or('feed_updated_at.is.null,feed_updated_at.gt.' + new Date(now.getTime() - STALE_FEED_MS).toISOString())
-    .neq('source', 'realtor')
+  let q = catalogue(admin, COLUMNS, now, true)
   if (minRent != null) q = q.gte('monthly_rent', minRent)
   if (maxRent != null) q = q.lte('monthly_rent', maxRent)
   if (minBeds != null) q = q.gte('bedrooms', minBeds)
@@ -96,10 +123,13 @@ export async function searchPublicListings(admin: SupabaseClient, args: Obj, now
   const { data, error, count } = await q.order('id', { ascending: true }).range(offset, offset + limit + 9)
   // a page past the end is an empty page, not a failure
   if (error && error.code !== 'PGRST103') throw new LinkToolError('not_available', 'Stayloop could not search listings just now.')
-  const rows = ((error ? [] : data) as Obj[] | null ?? []).filter((l) => hasUsablePhotos(l.images)).slice(0, limit)
+  const rows = ((error ? [] : data) as unknown as Obj[] | null ?? []).filter((l) => hasUsablePhotos(l.images)).slice(0, limit)
+  const total = error ? 0 : (count ?? rows.length)
   return {
     searched: { area_words: tokens, min_rent: minRent, max_rent: maxRent, min_bedrooms: minBeds, move_in: moveIn },
-    total: error ? 0 : (count ?? rows.length),
+    total,
+    // the same rows as cards, for a product that draws them — carried beside the answer, never inside it (listingCards.ts)
+    [CARDS]: cataloguePayload(rows, total, now),
     listings: rows.map(listingOut),
     browse: 'https://www.stayloop.ai/listings',
     note: 'Homes listed on Stayloop itself — by their landlords, or (where `listed_by.kind` is `listing_agent`) by a registered agent acting for the landlord: when you mention such a home, name the agent together with the brokerage. Not an MLS feed and not the whole rental market. A listing marked `test_listing` is not a real rental: say so if you mention it. To apply or to ask a question, the person opens the `link`.',

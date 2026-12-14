@@ -15,12 +15,15 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { afterResponse } from '@/lib/afterResponse'
 import { ENTRY_PERMISSIONS, MAINTENANCE_CATEGORIES } from '@/lib/agent/maintenanceTriage'
 import { API_VERSION } from '@/lib/api/v1Http'
+import { uiToolMeta } from '@/lib/mcp/apps'
 import type { McpSurface } from '@/lib/mcp/jsonrpc'
 import { callTool, findTool, MCP_TOOLS, UnknownToolError, type McpTool, type McpToolContext, type McpToolResult } from '@/lib/mcp/tools'
 import { validateSchema, type JsonSchema } from '@/lib/mcp/validate'
 import { PROPERTY_TYPES } from '@/lib/listings/quickDraft'
 import { cancelAction, confirmAction, prepareCompletionAcceptance, prepareDispatch, prepareListingPublish, prepareListingShelf, prepareMessage, prepareQuoteApproval, prepareRentConfirm, prepareRentRecord, prepareRentReminder, prepareRepair } from './act'
 import { askAssistant } from './ask'
+import { CARDS, CARDS_META_KEY } from './listingCards'
+import { LISTING_CARDS_URI, LISTING_CARDS_VIEW } from './listingCardsView'
 import { searchPublicListings } from './publicListings'
 import { getRepair, getThread, LinkToolError, listApplications, listLandlordClients, listListings, listMaintenance, listPending, listRepairProviders, listTenancies, listThreads, READ_BOUNDARY, rentStatus, REPAIR_TRADES, whatsNew, whoami } from './read'
 import { logCall, type LinkSession } from './server'
@@ -243,8 +246,35 @@ export const PERSONAL_INSTRUCTIONS = [
   'The rule tools (list_rules, rent_increase_guideline, n4_earliest_termination, …) are deterministic rules and date arithmetic, not legal advice.',
 ].join(' ')
 
-function ok(result: Record<string, unknown>): McpToolResult {
-  return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result }
+/**
+ * The tools whose result is also a set of listing cards (2026-12-13): in a product that draws MCP
+ * Apps views the person sees Stayloop's own cards; everywhere else nothing changes. Reads only —
+ * a view never does anything for the account.
+ */
+export const CARD_TOOL_NAMES = ['search_listings', 'list_listings'] as const
+const hasCards = (name: string) => (CARD_TOOL_NAMES as readonly string[]).includes(name)
+
+/**
+ * What a card tool carries so a host knows which view draws its result. `ui.resourceUri` is the
+ * standard (lib/mcp/apps.ts); `openai/outputTemplate` is the older name ChatGPT and Grok still read.
+ */
+export const CARD_TOOL_META: Record<string, unknown> = { ...uiToolMeta(LISTING_CARDS_URI), 'openai/outputTemplate': LISTING_CARDS_URI }
+
+/** The tool list as a connection with cards sees it: the two listing tools name their view, nothing else differs. */
+export function withCardViews(tools: McpTool[]): McpTool[] {
+  return tools.map((t) => (hasCards(t.name) ? { ...t, _meta: CARD_TOOL_META } : t))
+}
+
+export const CARDS_INSTRUCTION = 'search_listings and list_listings also carry a view (MCP Apps): in a client that draws it, the person sees each home as a Stayloop listing card with its photo — then say what matters about the results instead of repeating every field. In a client that does not, nothing is drawn: list the homes in text as before.'
+
+/**
+ * `cards` = this connection draws views. The cards a read prepared ride beside its answer under a
+ * symbol key (listingCards.ts), which JSON leaves out: the text the model reads never contains them.
+ * They go to `_meta`, which a host hands to the view and keeps away from the model.
+ */
+function ok(result: Record<string, unknown>, cards = false): McpToolResult {
+  const payload = cards ? (result as Record<symbol, unknown>)[CARDS] : undefined
+  return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result, ...(payload ? { _meta: { [CARDS_META_KEY]: payload } } : {}) }
 }
 
 function fail(code: string, message: string): McpToolResult {
@@ -287,7 +317,7 @@ async function runPersonal(name: string, args: Args, admin: SupabaseClient, s: L
 }
 
 /** One personal tool call: validate, read as the account, log one line (tool name and outcome — never the arguments or the answer). */
-export async function callPersonalTool(name: string, rawArgs: unknown, admin: SupabaseClient, s: LinkSession): Promise<McpToolResult> {
+export async function callPersonalTool(name: string, rawArgs: unknown, admin: SupabaseClient, s: LinkSession, opts: { cards?: boolean } = {}): Promise<McpToolResult> {
   const def = PERSONAL_TOOLS.find((t) => t.name === name)
   if (!def) throw new UnknownToolError(name)
   const args: Args = rawArgs == null ? {} : (rawArgs as Args)
@@ -297,7 +327,7 @@ export async function callPersonalTool(name: string, rawArgs: unknown, admin: Su
   if (problems.length) result = fail('invalid_input', problems.join('; '))
   else {
     try {
-      result = ok(await runPersonal(name, args, admin, s))
+      result = ok(await runPersonal(name, args, admin, s), opts.cards === true && hasCards(name))
     } catch (err) {
       if (err instanceof UnknownToolError) throw err
       result = err instanceof LinkToolError ? fail(err.code, err.message) : fail('not_available', 'Stayloop could not answer this just now.')
@@ -308,13 +338,16 @@ export async function callPersonalTool(name: string, rawArgs: unknown, admin: Su
 }
 
 /** What the personal endpoint serves to one connection: the public rule tools and the account's own. */
-export function personalSurface(admin: SupabaseClient, s: LinkSession, ctx: McpToolContext): McpSurface {
+export function personalSurface(admin: SupabaseClient, s: LinkSession, ctx: McpToolContext, opts: { cards?: boolean } = {}): McpSurface {
+  const cards = opts.cards === true
   return {
     info: PERSONAL_SERVER_INFO,
-    instructions: PERSONAL_INSTRUCTIONS,
-    tools: [...PERSONAL_TOOLS, ...MCP_TOOLS],
+    instructions: cards ? `${PERSONAL_INSTRUCTIONS} ${CARDS_INSTRUCTION}` : PERSONAL_INSTRUCTIONS,
+    tools: [...(cards ? withCardViews(PERSONAL_TOOLS) : PERSONAL_TOOLS), ...MCP_TOOLS],
     // behind a token: a cached list is reused within that authorization only (2026-07-28 · caching)
     cacheScope: 'private',
-    call: (name, args) => (findTool(name) ? callTool(name, args, ctx) : callPersonalTool(name, args, admin, s)),
+    // the switch app_config.agent_connect.cards: off, there is no view and no resources/* at all
+    ...(cards ? { resources: [LISTING_CARDS_VIEW] } : {}),
+    call: (name, args) => (findTool(name) ? callTool(name, args, ctx) : callPersonalTool(name, args, admin, s, { cards })),
   }
 }

@@ -19,7 +19,7 @@
 import { createClient } from '@supabase/supabase-js'
 import type { BenchmarkClient } from '@/lib/api/v1Core'
 import { jsonResponse, v1Headers } from '@/lib/api/v1Http'
-import { LINK_LIMITS } from '@/lib/agentLink/config'
+import { LINK_LIMITS, loadLinkConfig } from '@/lib/agentLink/config'
 import { mcpPathOf, originFor, resourceOriginFor, wwwAuthenticate } from '@/lib/agentLink/oauth'
 import { adminClient, verifyAccess } from '@/lib/agentLink/server'
 import { bearerOf } from '@/lib/agentLink/tokens'
@@ -83,7 +83,9 @@ export async function POST(req: Request) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   const sb: BenchmarkClient | null = url && key ? createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } }) : null
-  const { status, body } = await handleMcpBody(text, { sb }, personalSurface(admin, session, { sb }), httpMetaOf(req.headers))
+  // listing cards (MCP Apps views) are a switch of their own: app_config.agent_connect.cards, read with the 60 s cache
+  const { cards } = await loadLinkConfig(admin)
+  const { status, body } = await handleMcpBody(text, { sb }, personalSurface(admin, session, { sb }, { cards }), httpMetaOf(req.headers))
   if (body === null) return new Response(null, { status, headers: headers(req) })
   return jsonResponse(body, status, headers(req))
 }

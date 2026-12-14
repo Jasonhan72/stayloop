@@ -4,8 +4,13 @@
 // user_metadata, which a person can write themselves. 'all' = every signed-in account.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
-export type LinkConfig = { enabled: boolean; audience: 'test' | 'all' }
-export const LINK_CONFIG_DEFAULTS: LinkConfig = { enabled: false, audience: 'test' }
+/**
+ * `cards` (2026-12-13): listing tools also hand their result to a view that draws it as Stayloop's
+ * listing cards inside the agent's product (lib/mcp/apps.ts). Only an explicit `true` opens it; off,
+ * the endpoint is exactly what it was — no view, no `resources/*`, nothing extra on a result.
+ */
+export type LinkConfig = { enabled: boolean; audience: 'test' | 'all'; cards: boolean }
+export const LINK_CONFIG_DEFAULTS: LinkConfig = { enabled: false, audience: 'test', cards: false }
 
 /** What a connection may do per hour / hold at once. The one place these numbers live. */
 export const LINK_LIMITS = {
@@ -44,7 +49,7 @@ export const LINK_LIMITS = {
 /** Pure: a raw app_config value → a sane config. */
 export function parseLinkConfig(raw: unknown): LinkConfig {
   const v = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  return { enabled: v.enabled === true, audience: v.audience === 'all' ? 'all' : 'test' }
+  return { enabled: v.enabled === true, audience: v.audience === 'all' ? 'all' : 'test', cards: v.cards === true }
 }
 
 /** Pure: may this account connect an agent? */

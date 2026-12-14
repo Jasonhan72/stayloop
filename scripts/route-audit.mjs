@@ -110,6 +110,27 @@ await probe('auth/email-status unknown address → three booleans', `${BASE}/api
 await probe('mcp GET → 405', `${BASE}/api/mcp`, {}, { status: 405, json: j => j.error === 'method_not_allowed' || `got ${JSON.stringify(j)}` })
 await probe('mcp initialize → 200 JSON', `${BASE}/api/mcp`, { method: 'POST', ...J, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'route-audit', version: '0' } } }) }, { status: [200, 429], headers: { 'content-type': /application\/json/, 'x-api-version': /^\d{4}-\d{2}-\d{2}$/ }, json: j => (j.error && j.error === 'rate_limited') || (j.result && j.result.serverInfo && j.result.serverInfo.name === 'stayloop' && typeof j.result.protocolVersion === 'string') || `got ${JSON.stringify(j).slice(0, 200)}` })
 await probe('mcp tools/list → 7 tools', `${BASE}/api/mcp`, { method: 'POST', ...J, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) }, { status: [200, 429], json: j => (j.error && j.error === 'rate_limited') || (j.result && Array.isArray(j.result.tools) && j.result.tools.length === 7 && j.result.tools.every(t => t.title && t.annotations && t.annotations.readOnlyHint === true)) || `got ${JSON.stringify(j).slice(0, 200)}` })
+// 房源卡的照片地址 (2026-12-13): the one photo of a listing card, for cards drawn inside a connected agent's
+// product. Without a public listing behind it — or a signature — it answers 404 with nothing, and never a 5xx.
+await probe('card photo: not an id → 404', `${BASE}/api/listings/card-photo/not-an-id`, {}, { status: 404, headers: { 'cache-control': /no-store/ } })
+await probe('card photo: a listing that does not exist → 404', `${BASE}/api/listings/card-photo/00000000-0000-4000-8000-000000000000`, {}, { status: 404, headers: { 'cache-control': /no-store/ } })
+await probe('card photo: a made-up signature opens nothing → 404', `${BASE}/api/listings/card-photo/00000000-0000-4000-8000-000000000000?t=1999999999.${'A'.repeat(32)}`, {}, { status: 404 })
+{
+  // a home that is in the public catalogue right now: its card photo is an image that may be drawn on another
+  // site's page. The bytes come from wherever the landlord keeps the photo, so "that server did not give us an
+  // image" (502, nothing kept) is within the contract and is reported, not failed; anything else is a failure.
+  const name = 'card photo: a public listing → an image, cross-origin allowed'
+  const first = await fetch(`${BASE}/api/listings/search`, { headers: { 'user-agent': 'stayloop-route-audit' } }).then((r) => r.json()).then((j) => (j.items ?? [])[0]).catch(() => null)
+  if (!first?.id) results.push({ name: `${name} (skipped: the catalogue is empty or the search did not answer)`, ok: true, note: '' })
+  else {
+    const t0 = Date.now()
+    const res = await fetch(`${BASE}/api/listings/card-photo/${first.id}`, { headers: { 'user-agent': 'stayloop-route-audit' } }).catch(() => null)
+    const h = (k) => res?.headers.get(k) || ''
+    const image = res?.status === 200 && /^image\/(jpeg|png|webp|gif|avif)$/.test(h('content-type')) && h('cross-origin-resource-policy') === 'cross-origin' && /^public, max-age=3600$/.test(h('cache-control')) && /^nosniff$/i.test(h('x-content-type-options'))
+    const upstream = res?.status === 502 && /no-store/.test(h('cache-control'))
+    results.push({ name: upstream ? `${name} — NOT SERVED: the photo’s own host gave our server no image (502)` : name, ok: !!(image || upstream), ms: Date.now() - t0, status: res?.status, note: image || upstream ? '' : `got ${res?.status} ${h('content-type')} corp=${h('cross-origin-resource-policy')} cache=${h('cache-control')}` })
+  }
+}
 // 个人 agent 的连接 (2026-12-03): the personal endpoint always wants a token; the metadata an agent
 // follows from the 401 is there; the endpoints behind it refuse what they should without one.
 await probe('mcp/me no token → 401', `${BASE}/api/mcp/me`, { method: 'POST', ...J, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }) }, { status: 401, json: j => j.error === 'unauthorized' || `got ${JSON.stringify(j)}` })

@@ -195,7 +195,7 @@ describe('the public endpoint over HTTP', () => {
   })
   it('both endpoints hand the headers to the protocol layer', () => {
     expect(src('app/api/mcp/route.ts')).toContain('handleMcpBody(text, ctx, undefined, httpMetaOf(req.headers))')
-    expect(src('app/api/mcp/me/route.ts')).toContain('personalSurface(admin, session, { sb }), httpMetaOf(req.headers))')
+    expect(src('app/api/mcp/me/route.ts')).toContain('personalSurface(admin, session, { sb }, { cards }), httpMetaOf(req.headers))')
     expect(src('app/api/mcp/me/route.ts')).toContain("[...MCP_CORS_REQUEST_HEADERS, 'authorization']")
     expect(src('app/api/mcp/me/route.ts')).toContain("'Access-Control-Expose-Headers': 'WWW-Authenticate, MCP-Protocol-Version'")
   })
