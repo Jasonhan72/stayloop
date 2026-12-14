@@ -53,6 +53,22 @@ const check = (name, ok, detail = '') => { if (!ok) failed++; console.log(`${ok 
 const json = async (res) => { try { return await res.json() } catch { return null } }
 const short = (e) => String(e?.message ?? e).replace(/sl[ar]_[A-Za-z0-9_-]+/g, '<token>').slice(0, 300)
 
+// 房源卡 (2026-12-13): when the endpoint announces views, the library's own resources/list and
+// resources/read — parsed by its own schemas — return the listing-cards document, and its own
+// tools/call hands the cards through in `_meta`. Skipped (and said so) when the switch is off.
+async function cardsThrough(client, tools, label) {
+  const named = tools.filter((t) => t._meta?.ui?.resourceUri)
+  if (!client.getServerCapabilities()?.resources || named.length === 0) { console.log(`SKIP  ${label}: listing cards — the endpoint names no view (app_config.agent_connect.cards is off)`); return }
+  const uri = named[0]._meta.ui.resourceUri
+  const listed = (await client.listResources()).resources
+  const doc = (await client.readResource({ uri })).contents?.[0]
+  const found = await client.callTool({ name: 'search_listings', arguments: { limit: 3 } })
+  const cards = found._meta?.['stayloop/cards']?.cards
+  check(`${label}: listing cards — the library lists and reads the view, and its tools/call carries the cards beside the answer`,
+    listed.length === 1 && listed[0].uri === uri && doc?.mimeType === 'text/html;profile=mcp-app' && /^<!doctype html>/i.test(doc.text ?? '') && Array.isArray(cards) && cards.length === (found.structuredContent?.listings ?? []).length && !found.isError,
+    `${named.map((t) => t.name).join(', ')} → ${uri}, ${(doc?.text ?? '').length} chars, ${cards?.length} cards`)
+}
+
 async function session(email) {
   const g = await json(await fetch(`${SB}/auth/v1/admin/generate_link`, { method: 'POST', headers: SVC, body: JSON.stringify({ type: 'magiclink', email }) }))
   const hashed = g?.hashed_token ?? g?.properties?.hashed_token
@@ -138,6 +154,7 @@ if (!jwt) { console.log('could not sign the test account in'); process.exit(1) }
       const tools = (await client.listTools()).tools
       const who = await client.callTool({ name: 'whoami', arguments: {} })
       check(`${label}: connected with the token — handshake, tools/list, tools/call`, transport.protocolVersion === LATEST_PROTOCOL_VERSION && client.getServerVersion()?.name === 'stayloop-account' && tools.length === 34 && who.structuredContent?.account?.email === ACCOUNT, `negotiated ${transport.protocolVersion}, ${tools.length} tools`)
+      await cardsThrough(client, tools, label)
       await client.close()
     } catch (e) { check(label, false, short(e)) }
   }
@@ -183,6 +200,7 @@ if (!jwt) { console.log('could not sign the test account in'); process.exit(1) }
       const tools = (await client.listTools()).tools
       const who = await client.callTool({ name: 'whoami', arguments: {} })
       check(`${label}: connected with the token — no handshake, tools/list, tools/call`, version === '2026-07-28' && client.getServerVersion()?.name === 'stayloop-account' && tools.length === 34 && who.structuredContent?.account?.email === ACCOUNT, `negotiated ${version}, ${tools.length} tools`)
+      await cardsThrough(client, tools, label)
       await client.close()
     } catch (e) { check(label, false, short(e)) }
   }

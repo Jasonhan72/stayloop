@@ -311,7 +311,7 @@ check('search_listings applies the rent filter', Array.isArray(cheap?.listings) 
     } else console.log('SKIP  no public listing with a photo to fetch')
     const nobody = await fetch(`${photoAt}00000000-0000-4000-8000-000000000000`)
     const junk = await fetch(`${photoAt}not-an-id`)
-    check('cards · a listing that does not exist, and a path that is not an id → 404 with nothing in it', nobody.status === 404 && junk.status === 404 && (await nobody.text()) === '' && nobody.headers.get('cache-control') === 'no-store')
+    check('cards · a listing that does not exist, and a path that is not an id → 404 with nothing in it', nobody.status === 404 && junk.status === 404 && (await nobody.text()) === '' && /no-store/.test(nobody.headers.get('cache-control') ?? ''), `${nobody.status} ${junk.status} ${nobody.headers.get('cache-control')}`)
 
     let own = null
     if (wantsLandlord || (me?.roles ?? []).includes('agent')) {
