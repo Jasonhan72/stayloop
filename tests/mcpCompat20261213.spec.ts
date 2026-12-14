@@ -382,6 +382,20 @@ describe('the reference client libraries are pointed at the live site by a scrip
   })
 })
 
+describe('the request log script shows where a client stopped, and nothing about the person', () => {
+  const script = src('scripts/mcp-request-log.mjs')
+  it('host and path without the query string; only the headers that tell a client generation apart', () => {
+    expect(script).toContain("const SHOWN_HEADERS = ['mcp-protocol-version', 'mcp-method', 'mcp-name', 'user-agent', 'origin']")
+    expect(script).toContain('${u.host}${u.pathname}')
+    expect(script).not.toMatch(/u\.search|u\.href|searchParams/)
+    expect(script).not.toMatch(/cf-connecting-ip|x-real-ip|x-forwarded-for/)
+  })
+  it('the token is read in-process and never printed', () => {
+    expect(script).toContain("readFileSync('.env.local', 'utf8')")
+    expect(script).not.toMatch(/console\.log\([^)]*(CLOUDFLARE_API_TOKEN|Authorization)/)
+  })
+})
+
 describe('what agents are told', () => {
   const llms = src('public/llms.txt')
   it('llms.txt names the address, both hosts, the revisions and the ten actions', () => {
