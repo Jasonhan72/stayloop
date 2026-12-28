@@ -204,6 +204,18 @@ describe('5 · of the OAuth endpoints, only registration and the token endpoint 
   })
 })
 
+describe('the end-to-end script asks the live site for 3 and 4 as well', () => {
+  const e2e = src('scripts/e2e/agent-link-flow.mjs')
+  it('a client that names itself by a URL refreshes with its id in a Basic header, as it is, and nothing in the form', () => {
+    expect(e2e).toContain("{ grant_type: 'refresh_token', refresh_token: t.body?.refresh_token ?? '', resource }, { Authorization: `Basic ${Buffer.from(`${c.id}:`).toString('base64')}` }")
+    expect(e2e).toContain('its URL-shaped id sent in a Basic header')
+  })
+  it('the instructions are read four ways: declared and not, in both eras', () => {
+    expect(e2e).toContain("check('cards · the instructions mention the cards to a client that declared the views extension — in both eras — and to no other'")
+    expect(e2e).toContain("await modern(access, 'server/discover', {}, { caps: DRAWS })")
+  })
+})
+
 function walk(dir: string): string[] {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { readdirSync } = require('node:fs') as typeof import('node:fs')

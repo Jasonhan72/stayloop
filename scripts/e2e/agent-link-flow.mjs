@@ -87,14 +87,14 @@ async function mcp(token, method, params) {
 const tool = async (token, name, args = {}) => (await mcp(token, 'tools/call', { name, arguments: args })).body?.result
 // the 2026-07-28 way: no handshake — the revision rides in _meta and in three headers
 const META = 'io.modelcontextprotocol/'
-async function modern(token, method, params = {}, { url = `${BASE}/mcp`, headers = true, version = '2026-07-28' } = {}) {
-  const body = { jsonrpc: '2.0', id: rpcId(), method, params: { ...params, _meta: { [`${META}protocolVersion`]: version, [`${META}clientInfo`]: { name: 'agent-link-flow', version: '0' }, [`${META}clientCapabilities`]: {} } } }
+async function modern(token, method, params = {}, { url = `${BASE}/mcp`, headers = true, version = '2026-07-28', caps = {} } = {}) {
+  const body = { jsonrpc: '2.0', id: rpcId(), method, params: { ...params, _meta: { [`${META}protocolVersion`]: version, [`${META}clientInfo`]: { name: 'agent-link-flow', version: '0' }, [`${META}clientCapabilities`]: caps } } }
   const meta = headers ? { 'MCP-Protocol-Version': version, 'Mcp-Method': method, ...(method === 'tools/call' ? { 'Mcp-Name': params.name } : {}), ...(method === 'resources/read' && headers !== 'no-name' ? { 'Mcp-Name': params.uri } : {}) } : {}
   const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...meta }, body: JSON.stringify(body) })
   return { res, body: await json(res) }
 }
 const consent = async (jwt, action, query) => { const res = await fetch(`${BASE}/api/oauth/consent`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt}` }, body: JSON.stringify({ action, query }) }); return { status: res.status, body: await json(res) } }
-const tokenCall = async (form) => { const res = await fetch(`${BASE}/api/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString() }); return { status: res.status, body: await json(res) } }
+const tokenCall = async (form, extra = {}) => { const res = await fetch(`${BASE}/api/oauth/token`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...extra }, body: new URLSearchParams(form).toString() }); return { status: res.status, body: await json(res) } }
 
 console.log(`# ${BASE} as ${role}-test`)
 
@@ -269,8 +269,15 @@ check('search_listings applies the rent filter', Array.isArray(cheap?.listings) 
     const uri = viewMeta('search_listings')?.ui?.resourceUri
     check('cards · search_listings and list_listings name one ui:// view, in the standard spelling and the two older ones; no other tool names any',
       /^ui:\/\/stayloop\//.test(uri ?? '') && ['search_listings', 'list_listings'].every((n) => viewMeta(n)?.ui?.resourceUri === uri && viewMeta(n)?.['ui/resourceUri'] === uri && viewMeta(n)?.['openai/outputTemplate'] === uri) && listed.filter((t) => t._meta).length === 2, uri)
-    const caps = (await mcp(access, 'initialize', { protocolVersion: '2025-11-25', capabilities: { extensions: { [UI]: { mimeTypes: ['text/html;profile=mcp-app'] } } }, clientInfo: { name: 'agent-link-flow', version: '0' } })).body?.result?.capabilities
-    const caps0 = (await modern(access, 'server/discover')).body?.result?.capabilities
+    const DRAWS = { extensions: { [UI]: { mimeTypes: ['text/html;profile=mcp-app'] } } }
+    const drawing = (await mcp(access, 'initialize', { protocolVersion: '2025-11-25', capabilities: DRAWS, clientInfo: { name: 'agent-link-flow', version: '0' } })).body?.result
+    const caps = drawing?.capabilities
+    const plain0 = (await modern(access, 'server/discover')).body?.result
+    const caps0 = plain0?.capabilities
+    // the sentence that tells the model "the person sees cards" goes only to a caller that said it draws views (code review 2026-12-27)
+    const drawing0 = (await modern(access, 'server/discover', {}, { caps: DRAWS })).body?.result
+    const aboutCards = (r) => /listing card/.test(String(r?.instructions ?? ''))
+    check('cards · the instructions mention the cards to a client that declared the views extension — in both eras — and to no other', aboutCards(drawing) && aboutCards(drawing0) && !aboutCards(init.body?.result) && !aboutCards(plain0) && String(drawing?.instructions).startsWith(String(init.body?.result?.instructions)), `${aboutCards(drawing)} ${aboutCards(drawing0)} ${aboutCards(init.body?.result)} ${aboutCards(plain0)}`)
     check('cards · both eras say so: resources, and the views extension', [caps, caps0].every((c) => c?.tools && c?.resources && c?.extensions?.[UI]), JSON.stringify(caps0))
     const rl = (await mcp(access, 'resources/list')).body?.result
     check('cards · resources/list has the view and nothing else; templates: none', rl?.resources?.length === 1 && rl.resources[0].uri === uri && rl.resources[0].mimeType === 'text/html;profile=mcp-app' && (await mcp(access, 'resources/templates/list')).body?.result?.resourceTemplates?.length === 0)
@@ -916,8 +923,9 @@ if (!flag('--no-cimd')) {
     check(`${c.name}: the code is exchanged for tokens${c.sendsRedirect ? '' : ' — with no redirect_uri in the request, as OAuth 2.1 clients send it'}`, t.status === 200 && /^sla_/.test(t.body?.access_token ?? '') && /^slr_/.test(t.body?.refresh_token ?? '') && typeof t.body?.expires_in === 'number', `${t.status} ${t.body?.error ?? ''}`)
     const its = await modern(t.body?.access_token, 'tools/list')
     check(`${c.name}: its token opens the endpoint`, its.res.status === 200 && its.body?.result?.tools?.length === 34, `${its.res.status}`)
-    const again = await tokenCall({ grant_type: 'refresh_token', refresh_token: t.body?.refresh_token ?? '', client_id: c.id, resource })
-    check(`${c.name}: the refresh token is traded for a new pair`, again.status === 200 && /^sla_/.test(again.body?.access_token ?? '') && again.body?.refresh_token !== t.body?.refresh_token, `${again.status} ${again.body?.error ?? ''}`)
+    // the id goes in a Basic header here, as it is (not form-encoded) and with nothing in the form: a URL has colons of its own, and the id must come out whole (code review 2026-12-27)
+    const again = await tokenCall({ grant_type: 'refresh_token', refresh_token: t.body?.refresh_token ?? '', resource }, { Authorization: `Basic ${Buffer.from(`${c.id}:`).toString('base64')}` })
+    check(`${c.name}: the refresh token is traded for a new pair — its URL-shaped id sent in a Basic header`, again.status === 200 && /^sla_/.test(again.body?.access_token ?? '') && again.body?.refresh_token !== t.body?.refresh_token, `${again.status} ${again.body?.error ?? ''}`)
     const listed = ((await json(await fetch(`${BASE}/api/agent-links`, { headers: { Authorization: `Bearer ${jwt}` } })))?.links ?? []).find((l) => l.name === c.name)
     check(`${c.name}: the account holder sees it by name, on its own host, marked as a known app`, !!listed && listed.verified === true && listed.host === new URL(c.back).host, JSON.stringify(listed && { host: listed.host, verified: listed.verified }))
     if (listed) {
