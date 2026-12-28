@@ -97,7 +97,8 @@ export async function POST(req: Request) {
   const said = clientFacts(text)
   // a caller on the handshake-first list is told at the probe to come in by `initialize` (lib/mcp/jsonrpc.ts)
   const shim = onHandshakeFirstList(handshakeFirst, said?.client ?? '', req.headers.get('user-agent'))
-  const surface = { ...personalSurface(admin, session, { sb }, { cards }), handshakeFirst: shim }
+  // the sentence about listing cards in the instructions goes only to a caller that declared the views extension in this request
+  const surface = { ...personalSurface(admin, session, { sb }, { cards, drawsViews: said?.ui != null }), handshakeFirst: shim }
   const { status, body } = await handleMcpBody(text, { sb }, surface, httpMetaOf(req.headers))
   logClient(said, { status, shim: shim ? 'handshake-first' : 'off', views: cards ? 'on' : 'off', cards: cardsIn(body) })
   if (body === null) return new Response(null, { status, headers: headers(req) })

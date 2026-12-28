@@ -333,8 +333,9 @@ describe('the proxy: what the bare domain answers itself, and who may read acros
   })
   it('the short address and the OAuth endpoints keep the cross-origin answer their handlers give; pages stay pinned to the site', () => {
     const pinned = (p: string) => run(`https://www.stayloop.ai${p}`, 'www.stayloop.ai').headers.get('access-control-allow-origin')
-    for (const p of ['/mcp', '/api/mcp', '/api/mcp/me', '/api/oauth/token', '/api/oauth/register', '/api/oauth/consent', '/.well-known/oauth-authorization-server', '/api/v1/rules']) expect(pinned(p), p).toBeNull()
-    for (const p of ['/', '/pricing', '/oauth/authorize', '/api/agent/turn', '/api/agent-links', '/mcpx', '/api/oauthx', '/settings']) expect(pinned(p), p).toBe('https://www.stayloop.ai')
+    for (const p of ['/mcp', '/api/mcp', '/api/mcp/me', '/api/oauth/token', '/api/oauth/register', '/.well-known/oauth-authorization-server', '/api/v1/rules']) expect(pinned(p), p).toBeNull()
+    // the consent endpoint is our own page's: it stays pinned (codeReview20261227)
+    for (const p of ['/', '/pricing', '/oauth/authorize', '/api/oauth/consent', '/api/agent/turn', '/api/agent-links', '/mcpx', '/api/oauthx', '/settings']) expect(pinned(p), p).toBe('https://www.stayloop.ai')
     // the handlers themselves answer `*`: no cookie is read on any of them
     expect(src('lib/agentLink/http.ts')).toContain("'Access-Control-Allow-Origin': '*'")
   })

@@ -207,6 +207,8 @@ const preMcp = await pre(`${BASE}/mcp`, 'authorization,content-type,mcp-protocol
 const preTok = await pre(`${BASE}/api/oauth/token`, 'content-type')
 const preReg = await pre(`${BASE}/api/oauth/register`, 'content-type')
 check('a browser-based client gets through the preflight: /mcp, the token endpoint and registration answer any origin', [preMcp, preTok, preReg].every((r) => r.headers.get('access-control-allow-origin') === '*') && /mcp-method/.test(preMcp.headers.get('access-control-allow-headers') || '') && /authorization/.test(preMcp.headers.get('access-control-allow-headers') || ''), [preMcp, preTok, preReg].map((r) => r.headers.get('access-control-allow-origin')).join(' | '))
+const preConsent = await pre(`${BASE}/api/oauth/consent`, 'authorization,content-type')
+check('…but not the consent endpoint: only our own page calls it', preConsent.headers.get('access-control-allow-origin') !== '*' && !/authorization/i.test(preConsent.headers.get('access-control-allow-headers') || ''), `${preConsent.status} ${preConsent.headers.get('access-control-allow-origin')}`)
 const me = (await tool(access, 'whoami'))?.structuredContent
 check('whoami names the account and its roles, and says acting takes a confirmation', me?.account?.email === `${role}-test@stayloop.ai` && Array.isArray(me?.roles) && (me?.can ?? []).some((c) => /confirm/.test(c)) && !(me?.cannot ?? []).some((c) => /^do anything on Stayloop/.test(c)), JSON.stringify(me?.roles))
 

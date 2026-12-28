@@ -28,8 +28,11 @@ bash scripts/icloud-nosync.sh
 node scripts/opennext-env-guard.mjs || fail "PRIVATE ENV VALUES IN THE BUNDLE"
 wrangler versions upload --preview-alias "$ALIAS" --message "preview: $ALIAS (no traffic)" || fail "UPLOAD FAILED"
 
-URL=$(node scripts/worker-preview.mjs on "$ALIAS") || fail "COULD NOT OPEN THE PREVIEW ADDRESS"
+# The trap goes in BEFORE the address is opened: `on` switches previews on first and reads the
+# address second, so a failure (or Ctrl-C) between the two used to leave the preview open with
+# nothing to shut it. Shutting a preview that is already shut changes nothing.
 trap 'node scripts/worker-preview.mjs off' EXIT
+URL=$(node scripts/worker-preview.mjs on "$ALIAS") || fail "COULD NOT OPEN THE PREVIEW ADDRESS"
 echo "preview address: $URL"
 n=0
 until [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$URL/api/public/stats")" = "200" ] || [ $n -ge 20 ]; do sleep 4; n=$((n+1)); done

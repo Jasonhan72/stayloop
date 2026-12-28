@@ -2,7 +2,7 @@
 // Plain `Response`, no Next import: the routes and the tests use the same helpers.
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'
 
-/** Every OAuth answer: never cached, readable by a browser-based client from any origin (these endpoints carry no cookies). */
+/** Every answer of the endpoints an agent calls (registration, the token endpoint): never cached, readable by a browser-based client from any origin (they carry no cookies). */
 export const OAUTH_HEADERS: Readonly<Record<string, string>> = {
   'Cache-Control': 'no-store',
   Pragma: 'no-cache',
@@ -15,6 +15,16 @@ export const OAUTH_HEADERS: Readonly<Record<string, string>> = {
 
 export function oauthJson(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', ...OAUTH_HEADERS, ...extra } })
+}
+
+/**
+ * An answer for our own pages only (the consent endpoint): never cached, and nothing that invites
+ * another origin to read it — no Access-Control-* at all, so the site's own pin (proxy.ts) is the
+ * only cross-origin answer there is. The consent endpoint approves a connection with the person's
+ * own sign-in; the one caller is /oauth/authorize, from this origin (code review 2026-12-27).
+ */
+export function ownPageJson(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', Pragma: 'no-cache', 'X-Content-Type-Options': 'nosniff' } })
 }
 
 /** RFC 6749 §5.2 error body. */

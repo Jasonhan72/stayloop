@@ -87,7 +87,13 @@ export async function loadLinkConfig(admin?: SupabaseClient): Promise<LinkConfig
     cache = { value, at: Date.now() }
     return value
   } catch {
-    cache = { value: cache?.value ?? LINK_CONFIG_DEFAULTS, at: Date.now() }
+    // A read that failed is not an answer. With an earlier good value, go on with it for another
+    // minute. With none — a fresh isolate whose first read failed — this request is answered "off"
+    // and the next one asks again: remembered for a minute, that one failure took the listing
+    // cards and the handshake-first list away from every request the isolate served meanwhile,
+    // and a client keeps the tool list it was given then for hours (code review 2026-12-27).
+    if (!cache) return LINK_CONFIG_DEFAULTS
+    cache = { value: cache.value, at: Date.now() }
     return cache.value
   }
 }

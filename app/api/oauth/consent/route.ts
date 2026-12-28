@@ -6,12 +6,12 @@
 // and checked here every time — the page is never trusted with what it validated earlier.
 // A request with an unknown client or redirect URI is answered with an error for OUR page to show;
 // it is never turned into a redirect.
-import { oauthJson, preflight, signedInUser } from '@/lib/agentLink/http'
+// Same-origin only: no preflight handler and no Access-Control-* on any answer (proxy.ts pins the
+// cross-origin answer to the site, as for every route that is not an agent's).
+import { ownPageJson as oauthJson, signedInUser } from '@/lib/agentLink/http'
 import { originFor, parseAuthorizeParams } from '@/lib/agentLink/oauth'
 import { approveAuthorization, denyAuthorization, describeAuthorization } from '@/lib/agentLink/server'
 import { underCostLimits } from '@/lib/rateLimit'
-
-export const OPTIONS = preflight
 
 export async function POST(req: Request) {
   const who = await signedInUser(req)

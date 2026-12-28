@@ -107,8 +107,11 @@ describe('protocol: a tool names its view, the endpoint serves it — only when 
     // nothing about the tools themselves changed
     const plain = without().tools
     expect(s.tools.map(({ _meta, ...t }) => { void _meta; return t })).toEqual(plain)
-    expect(s.instructions.startsWith(without().instructions)).toBe(true)
-    expect(s.instructions).toMatch(/list the homes in text as before/)
+    // the sentence about cards goes only to a caller that said it draws views (codeReview20261227): to any other, the instructions are the plain ones
+    expect(s.instructions).toBe(without().instructions)
+    const drawing = personalSurface({} as never, SESSION, ctx, { cards: true, drawsViews: true }).instructions
+    expect(drawing.startsWith(without().instructions)).toBe(true)
+    expect(drawing).toMatch(/list the homes in text as before/)
   })
 
   it('on: both eras announce resources and the views extension', async () => {

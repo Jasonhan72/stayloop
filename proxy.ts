@@ -143,10 +143,13 @@ export function proxy(request: NextRequest) {
 // (/api/v1/*, the remote MCP endpoints) and /.well-known discovery files need it; every other
 // response is pinned to the site's own origin. Those paths keep what their handler sets.
 // 2026-12-13: the short address of the personal MCP endpoint (/mcp) and the OAuth endpoints
-// (/api/oauth/*) were pinned to www although their handlers answer `*` — a browser-based MCP client
+// (/api/oauth/register, /api/oauth/token) were pinned to www although their handlers answer `*` — a browser-based MCP client
 // could reach /api/mcp/me but not /mcp, and could not register or trade its code for a token.
 // None of them reads a cookie: a bearer token or a PKCE verifier is the whole credential.
-const CORS_OPEN_PATH = /^\/(?:api\/v1(?:\/|$)|api\/mcp(?:\/|$)|mcp(?:\/|$)|api\/oauth\/|\.well-known\/)/
+// Of the OAuth endpoints only registration and the token endpoint are opened (code review 2026-12-27):
+// /api/oauth/consent approves a connection with the person's own sign-in and is called by our consent
+// page alone, from this origin — it stays pinned like every other route of the site.
+const CORS_OPEN_PATH = /^\/(?:api\/v1(?:\/|$)|api\/mcp(?:\/|$)|mcp(?:\/|$)|api\/oauth\/(?:register|token)(?:\/|$)|\.well-known\/)/
 function withCorsScope(res: NextResponse, pathname: string): NextResponse {
   if (!CORS_OPEN_PATH.test(pathname)) res.headers.set('Access-Control-Allow-Origin', 'https://www.stayloop.ai')
   return res

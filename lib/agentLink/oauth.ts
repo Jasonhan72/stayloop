@@ -246,6 +246,29 @@ export function isCimdClientId(clientId: string): boolean {
   return !!u && u.protocol === 'https:' && u.pathname.length > 1 && !u.hash && !u.username && !u.password && clientId.length <= 500
 }
 
+/**
+ * The client id out of the decoded credentials of a Basic header (`user:password`). No client here
+ * has a secret, so the password half is never read — but the id has to come out whole:
+ *   · a client that follows RFC 6749 §2.3.1 form-encodes the id before joining the two, so its id
+ *     holds no colon: everything before the first one, decoded;
+ *   · a client that names itself by a URL (an identity document) and put the URL in as it is has
+ *     colons inside the id — the scheme's, perhaps a port's. Cut at the first one it came out as
+ *     `https`, and the code was spent on "issued to another client" (code review 2026-12-27).
+ *     There the separator is the last colon — unless what follows it still has a `/` in it, which
+ *     is a port and a path, not a password — and nothing is decoded: a `%` or a `+` in that URL is
+ *     part of the id.
+ * Throws on a malformed escape, like decodeURIComponent; the caller treats that as "no id".
+ */
+export function basicUser(pair: string): string | null {
+  if (/^https:\/\//i.test(pair)) {
+    const cut = pair.lastIndexOf(':')
+    const separated = cut > 'https'.length && !pair.slice(cut + 1).includes('/')
+    return (separated ? pair.slice(0, cut) : pair) || null
+  }
+  const user = pair.split(':')[0]
+  return user ? decodeURIComponent(user.replace(/\+/g, ' ')) : null
+}
+
 // ── the authorization request ────────────────────────────────────────────────────────────────────
 
 export type AuthorizeParams = {

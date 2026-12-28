@@ -5,7 +5,7 @@
 // Form-encoded only (RFC 6749 §4.1.3); the rules are in lib/agentLink/server.ts.
 import { LINK_LIMITS } from '@/lib/agentLink/config'
 import { oauthError, oauthJson, preflight } from '@/lib/agentLink/http'
-import { originFor } from '@/lib/agentLink/oauth'
+import { basicUser, originFor } from '@/lib/agentLink/oauth'
 import { adminClient, exchangeCode, refreshTokens } from '@/lib/agentLink/server'
 import { ipBucket, requestIp, underCostLimits } from '@/lib/rateLimit'
 
@@ -13,8 +13,9 @@ const MAX_BODY = 16 * 1024
 
 /**
  * The client's id: in the form (a public client's place for it, RFC 6749 §4.1.3) or, for a client
- * library that always authenticates the HTTP way, the user part of a Basic header. Whatever stands
- * in the password part is ignored — no client here has a secret.
+ * library that always authenticates the HTTP way, the user part of a Basic header (cut out by
+ * lib/agentLink/oauth.ts `basicUser`, which keeps a URL-shaped id whole). Whatever stands in the
+ * password part is ignored — no client here has a secret.
  */
 function clientIdOf(req: Request, form: URLSearchParams): string | null {
   const inForm = form.get('client_id')
@@ -22,8 +23,7 @@ function clientIdOf(req: Request, form: URLSearchParams): string | null {
   const m = /^Basic\s+([A-Za-z0-9+/=]{1,2000})\s*$/i.exec(req.headers.get('authorization') || '')
   if (!m) return null
   try {
-    const user = atob(m[1]).split(':')[0]
-    return user ? decodeURIComponent(user.replace(/\+/g, ' ')) : null
+    return basicUser(atob(m[1]))
   } catch {
     return null
   }

@@ -265,6 +265,7 @@ export function withCardViews(tools: McpTool[]): McpTool[] {
   return tools.map((t) => (hasCards(t.name) ? { ...t, _meta: CARD_TOOL_META } : t))
 }
 
+/** Added to the instructions of a caller that declared the views extension — and of no other (personalSurface `drawsViews`). */
 export const CARDS_INSTRUCTION = 'search_listings and list_listings also carry a view (MCP Apps): in a client that draws it, the person sees each home as a Stayloop listing card with its photo — then say what matters about the results instead of repeating every field. In a client that does not, nothing is drawn: list the homes in text as before.'
 
 /**
@@ -338,11 +339,15 @@ export async function callPersonalTool(name: string, rawArgs: unknown, admin: Su
 }
 
 /** What the personal endpoint serves to one connection: the public rule tools and the account's own. */
-export function personalSurface(admin: SupabaseClient, s: LinkSession, ctx: McpToolContext, opts: { cards?: boolean } = {}): McpSurface {
+export function personalSurface(admin: SupabaseClient, s: LinkSession, ctx: McpToolContext, opts: { cards?: boolean; drawsViews?: boolean } = {}): McpSurface {
   const cards = opts.cards === true
   return {
     info: PERSONAL_SERVER_INFO,
-    instructions: cards ? `${PERSONAL_INSTRUCTIONS} ${CARDS_INSTRUCTION}` : PERSONAL_INSTRUCTIONS,
+    // `drawsViews` = this request declared the views extension (the instructions are only ever sent in
+    // answer to `initialize` / `server/discover`, the two requests in which a client declares what it
+    // can do). A model told "the person sees cards — say what matters instead of repeating every
+    // field" inside a product that draws nothing leaves the person with neither cards nor a list.
+    instructions: cards && opts.drawsViews === true ? `${PERSONAL_INSTRUCTIONS} ${CARDS_INSTRUCTION}` : PERSONAL_INSTRUCTIONS,
     tools: [...(cards ? withCardViews(PERSONAL_TOOLS) : PERSONAL_TOOLS), ...MCP_TOOLS],
     // behind a token: a cached list is reused within that authorization only (2026-07-28 · caching)
     cacheScope: 'private',

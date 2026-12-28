@@ -150,6 +150,8 @@ await probe('mcp 2026-07-28 request without its headers → 400 -32020', `${BASE
 const PREFLIGHT = asks => ({ method: 'OPTIONS', headers: { origin: 'https://inspector.example', 'access-control-request-method': 'POST', 'access-control-request-headers': asks } })
 await probe('mcp short address: preflight from another origin → *', `${BASE}/mcp`, PREFLIGHT('authorization,content-type,mcp-protocol-version,mcp-method,mcp-name'), { status: [200, 204], headers: { 'access-control-allow-origin': /^\*$/, 'access-control-allow-headers': /mcp-method/ } })
 await probe('oauth token endpoint: preflight from another origin → *', `${BASE}/api/oauth/token`, PREFLIGHT('content-type'), { status: [200, 204], headers: { 'access-control-allow-origin': /^\*$/ } })
+// the consent endpoint approves a connection with the person's own sign-in: only our own page calls it, so it is not opened like the two above
+await probe('oauth consent: not opened to other origins', `${BASE}/api/oauth/consent`, { method: 'POST', headers: { 'content-type': 'application/json', origin: 'https://inspector.example' }, body: '{}' }, { status: 401, headers: { 'access-control-allow-origin': /^https:\/\/www\.stayloop\.ai$/ } })
 await probe('a page: cross-origin answer still pinned to the site', `${BASE}/pricing?${bust()}`, { headers: { origin: 'https://inspector.example' } }, { status: 200, headers: { 'access-control-allow-origin': /^https:\/\/www\.stayloop\.ai$/ } })
 // the bare domain is production's own host: on a preview address these would be asking the live site
 if (BASE === 'https://www.stayloop.ai') {
