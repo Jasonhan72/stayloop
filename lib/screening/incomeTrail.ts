@@ -84,7 +84,20 @@ export function payFrequency(v: unknown): PayFrequency | null {
   if (k === 'biweekly' || k === 'everytwoweeks' || k === 'every2weeks' || k === 'fortnightly') return 'biweekly'
   if (k === 'semimonthly' || k === 'twicemonthly' || k === 'twiceamonth' || k === 'twicepermonth') return 'semimonthly'
   if (k === 'monthly' || k === 'everymonth') return 'monthly'
-  return null
+  // The model sometimes adds to the word — "Biweekly (Fridays)", "paid semi-monthly", "every other week".
+  // Read as nothing, the figures could not be brought to a month, and a trail the documents bear out was
+  // marked down to partial over a spelling (code review 2026-12-28). Taken only when the text names exactly
+  // one of the four: one that names two (the template echoed back, "weekly or biweekly") or a period we do
+  // not multiply by ("bi-monthly", "4-weekly") stays unknown, as before.
+  let t = v.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const named = new Set<PayFrequency>()
+  const take = (re: RegExp, f: PayFrequency) => { const rest = t.replace(re, ' '); if (rest !== t) { named.add(f); t = rest } }
+  take(/\b(?:bi ?weekly|every (?:two|2|other|second) weeks?|fortnight(?:ly)?)\b/g, 'biweekly')
+  take(/\b(?:semi ?monthly|twice (?:a |per |each |every )?month(?:ly)?|(?:two|2) times (?:a|per|each) month)\b/g, 'semimonthly')
+  if (/\b(?:bi|semi|tri|two|three|four|six|\d+) ?(?:weekly|monthly)\b/.test(t)) return null
+  take(/\b(?:weekly|every week|each week|once a week)\b/g, 'weekly')
+  take(/\b(?:monthly|every month|each month|once a month)\b/g, 'monthly')
+  return named.size === 1 ? Array.from(named)[0] : null
 }
 
 /** One period's amount as a monthly equivalent. Null without a usable amount or frequency. */

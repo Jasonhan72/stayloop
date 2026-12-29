@@ -118,7 +118,7 @@ const num = (s: string) => parseFloat(s.replace(/,/g, ''))
 
 // Toronto neighbourhood pages Rentals.ca links from its own Toronto page (read 2026-12-08).
 // A neighbourhood outside this list reads the city page: guessing a slug gets a challenge page.
-const RENTALS_TORONTO_HOODS = new Set([
+export const RENTALS_TORONTO_HOODS = new Set([
   'bay-street-corridor', 'church-yonge-corridor', 'corktown', 'danforth', 'financial-district', 'forest-hill-south', 'garden-district',
   'high-park-north', 'kensington-chinatown', 'leslieville', 'liberty-village', 'midtown-toronto', 'moss-park', 'mount-pleasant-east',
   'mount-pleasant-west', 'roncesvalles', 'south-riverdale', 'st-james-town', 'the-annex', 'the-beaches', 'waterfront-communities-the-island',

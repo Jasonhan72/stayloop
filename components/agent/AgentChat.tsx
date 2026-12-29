@@ -38,7 +38,7 @@ import { assistantStatusLine } from '@/lib/agent/statusLine'
 import { splitCardsByThread, scheduledInThread } from '@/lib/agent/threadCards'
 import { AssistantAvatar } from '@/lib/agent/avatars'
 import IntakeCard from './IntakeCard'
-import ScreeningChatCard from './ScreeningChatCard'
+import ScreeningChatCard, { screeningAskNotSent } from './ScreeningChatCard'
 import { SCREENING_RESULT_ASK } from '@/lib/agent/screeningIntent'
 import type { SendExtra } from '@/lib/agent/useAgentSession'
 import { useScreeningChatGate } from '@/lib/screening/useChatGate'
@@ -279,19 +279,26 @@ export default function AgentChat({
   const onSendRef = useRef(onSend); useSyncRef(onSendRef, onSend)
   const askLangRef = useRef(lang); useSyncRef(askLangRef, lang)
   const busyRef = useRef(false); useSyncRef(busyRef, thinking || threadLoading)
-  const scoredWaiting = useRef<string[]>([])
+  // An ask that waits for a turn to end remembers the conversation it was made in: sent into whichever
+  // conversation is open by then, the report and the sentence asked on the person's behalf landed in another
+  // thread, and the card that asked never went through its report.
+  const threadIdRef = useRef<string | null>(currentThreadId ?? null); useSyncRef(threadIdRef, currentThreadId ?? null)
+  const scoredWaiting = useRef<{ id: string; thread: string | null }[]>([])
   const sendExplain = useCallback((id: string) => {
     void onSendRef.current(SCREENING_RESULT_ASK[askLangRef.current === 'en' ? 'en' : 'zh'], undefined, { screeningRef: id, screeningResult: true, silent: true })
   }, [])
   const explainScreening = useCallback((id: string) => {
     if (!busyRef.current) { sendExplain(id); return }
-    if (!scoredWaiting.current.includes(id)) scoredWaiting.current.push(id)
+    if (!scoredWaiting.current.some((w) => w.id === id)) scoredWaiting.current.push({ id, thread: threadIdRef.current })
   }, [sendExplain])
   useEffect(() => {
     if (thinking || threadLoading) return
-    const id = scoredWaiting.current.shift()
-    if (id) sendExplain(id)
-  }, [thinking, threadLoading, sendExplain])
+    const here = currentThreadId ?? null
+    let next = scoredWaiting.current.shift()
+    // made in another conversation: not sent here — its card asks again the next time it is on screen
+    while (next && next.thread !== here) { screeningAskNotSent(next.id); next = scoredWaiting.current.shift() }
+    if (next) sendExplain(next.id)
+  }, [thinking, threadLoading, currentThreadId, sendExplain])
   useEffect(() => {
     scrollToEnd()
   }, [messages.length, thinking])

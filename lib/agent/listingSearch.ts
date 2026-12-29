@@ -14,7 +14,8 @@ import { readRentBenchmark, type RentBenchmark } from '@/lib/market/rentBenchmar
 import { captureException } from '../observability/sentry'
 import { BUDGET_ANON, BUDGET_MEMBER, commercialKind, searchCommercial, summarizeCommercial, resolveRealtorBase, listPageUrls, searchAreas, type CommercialKind } from './commercialSearch'
 import { EXTERNAL_SOURCES, rentalsCaCity, rentalsCaUrl, kijijiUrl, sourceNames, type ExternalLink, type ExternalSource } from '@/lib/listings/externalSources'
-import { PAGE_BLOCKED, kijijiPage, readKijiji, readPlain, readRentalsCa } from './externalRentals'
+import { PAGE_BLOCKED, RENTALS_TORONTO_HOODS, kijijiPage, readKijiji, readPlain, readRentalsCa } from './externalRentals'
+import { cityNameProvince, provinceFromCity } from '@/lib/provinces/detect'
 
 // Whether the live Realtor.ca source actually answered. 'unavailable' is a
 // provider failure (Jina 402 balance exhausted, 401/403 key, 429 quota, or
@@ -364,11 +365,55 @@ export function externalNotice(listings: readonly ListingCard[], missed: readonl
  * them differently; its reader resolves its own aliases (resolveRealtorSlugs).
  */
 export function searchPlace(c: SearchCriteria): { city: string; hoodSlugs: string[] } {
+  const away = cityOfItsOwn(c)
+  if (away) return { city: away, hoodSlugs: [] }
   const rest = resolveRealtorBase(c.area, c.area_candidates).replace('https://www.realtor.ca/on/', '')
   const city = rest.split('/')[0].replace(/-/g, ' ')
   const names = [c.area, ...(c.area_candidates ?? [])].filter((n) => !!n && !/^(toronto|gta|greater toronto area)$/i.test(n.trim()))
   const own = names.map((n) => slugifyArea(n as string)).filter((s): s is string => !!s)
   return { city, hoodSlugs: city === 'toronto' ? Array.from(new Set([...own, ...resolveRealtorSlugs(names, 3)])).slice(0, 5) : [] }
+}
+
+/** Every site was skipped: none has a page we know for the place this search names. */
+export const NO_EXTERNAL_PAGE = 'no page for this area'
+
+// What the City of Toronto goes by — a district of it is never "a city of its own".
+const TORONTO_ITSELF = new Set(['toronto', 'scarborough', 'north-york', 'etobicoke', 'east-york', 'york', 'downtown', 'old-toronto'])
+// Names the province dictionary knows as a city elsewhere that are also a Toronto neighbourhood or street
+// (Sherwood Park AB / the one off Mount Pleasant; Westmount QC / Humber Heights-Westmount; Bathurst NB / the
+// street…). In a search here they stay what they were: a place in Toronto. A short hand list, added to as
+// such names turn up.
+const TORONTO_NAMESAKES = new Set(['sherwood-park', 'westmount', 'bathurst', 'bedford', 'victoria', 'richmond', 'thompson'])
+
+/**
+ * The search names a city of its own that we have no page for — not a Toronto neighbourhood. Returns the
+ * city as it was named (lower case), else null.
+ *
+ * resolveRealtorBase files every name it does not know under Toronto ("/on/toronto/vancouver"). That is right
+ * for a neighbourhood and wrong for a city: a search for Vancouver, Montreal or Sudbury read Toronto's pages
+ * on all three sites, with the city's name as a neighbourhood or a keyword, and Toronto homes came back as
+ * that search's results. A city is one the province dictionary knows by its whole name (any province), or a
+ * text that names another province's city ("downtown Vancouver", "温哥华"). A name either site lists as a
+ * Toronto neighbourhood stays one, and so does anything the dictionary does not know.
+ */
+export function cityOfItsOwn(c: Pick<SearchCriteria, 'area' | 'area_candidates'>): string | null {
+  const named = [c.area, ...(c.area_candidates ?? [])].map((s) => (s || '').trim()).find(Boolean)
+  if (!named) return null
+  const base = resolveRealtorBase(c.area, c.area_candidates)
+  const underToronto = base.startsWith('https://www.realtor.ca/on/toronto/')
+  // a city resolveRealtorBase has a page for, the City of Toronto itself, or a district filed under its parent
+  if (!underToronto && base !== 'https://www.realtor.ca/on/greater-toronto-area') return null
+  const head = named.split(',')[0].trim()
+  const as = head.toLowerCase()
+  if (underToronto) {
+    const slug = slugifyArea(head)
+    if (slug && (TORONTO_ITSELF.has(slug) || TORONTO_NAMESAKES.has(slug) || REALTOR_SLUG_ALIASES[slug] || RENTALS_TORONTO_HOODS.has(slug))) return null
+    const whole = cityNameProvince(head)
+    if (whole) return as
+  }
+  // a GTA-wide answer for a name with no slug at all ("温哥华"), or a longer text that names another province's city
+  const province = provinceFromCity(named)
+  return province && province !== 'ON' ? as : null
 }
 
 /** Round-robin across the sites so one site's page does not fill the reply. */
@@ -389,6 +434,9 @@ async function readExternal(
   notRead: ExternalStatus,
 ): Promise<{ cards: ListingCard[]; statRows: StatRow[]; external: ExternalStatus }> {
   if (!sources.length) return { cards: [], statRows: [], external: notRead }
+  // A city of its own that no site has a page we know for: nothing is read — not Toronto's pages in its place
+  // (the Realtor.ca reader looks under /on/toronto/, and Rentals.ca's parser keeps Ontario addresses only).
+  if (cityOfItsOwn(c)) return { cards: [], statRows: [], external: { status: 'unavailable', reason: NO_EXTERNAL_PAGE, tried: [], ok: [] } }
   const key = process.env.JINA_API_KEY
   if (!key) return { cards: [], statRows: [], external: { status: 'no_key', tried: [...sources] } }
   const where = searchPlace(c)
@@ -423,7 +471,7 @@ async function readExternal(
   for (const b of blocked) if (b.source !== 'realtor' && /bot check/.test(b.reason || '')) captureException(new Error(`external listings: ${b.reason}`), { route: 'listingSearch', level: 'warning' })
   const external: ExternalStatus = ok.length
     ? { status: 'ok', tried, ok }
-    : { status: 'unavailable', reason: blocked.map((b) => b.reason).filter(Boolean).join(' · ').slice(0, 160) || 'no page for this area', tried, ok }
+    : { status: 'unavailable', reason: blocked.map((b) => b.reason).filter(Boolean).join(' · ').slice(0, 160) || NO_EXTERNAL_PAGE, tried, ok }
   return { cards, statRows: res.flatMap((r) => r.rows), external }
 }
 
@@ -439,6 +487,13 @@ export function buildExternalLinks(c: SearchCriteria, kind: CommercialKind | nul
       links.push({ site: 'realtor', label: `Realtor.ca · ${city}`, url: listPageUrls(resolveRealtorBase(city), kind)[0] })
     }
     if (!links.length) links.push({ site: 'realtor', label: 'Realtor.ca', url: listPageUrls(resolveRealtorBase(c.area, c.area_candidates), kind)[0] })
+    return links
+  }
+  // A city we have no page for is not linked to Toronto's pages either: only a site that has this city's own page.
+  const away = cityOfItsOwn(c)
+  if (away) {
+    if (rentalsCaCity(away)) links.push({ site: 'rentals', label: 'Rentals.ca', url: rentalsCaUrl(away) })
+    if (kijijiPage({}, { city: away, hoodSlugs: [] })) links.push({ site: 'kijiji', label: 'Kijiji', url: kijijiUrl(away) })
     return links
   }
   // A named GTA city (Markham, Mississauga…) gets its city page; a Toronto

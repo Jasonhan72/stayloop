@@ -178,6 +178,17 @@ async function supersede(admin: SupabaseClient, slot: ModelSlot, keepTo: string 
   await q
 }
 
+/**
+ * The row for a switch that did not happen after all (the defaults were edited while the run was under way).
+ * It is closed, not deleted — the table is a history. Tried twice: left as `applied` it would read as a
+ * switch that took place (the watch ignores it: the slot does not hold its model).
+ */
+async function markNotApplied(admin: SupabaseClient, id: string): Promise<void> {
+  const close = () => admin.from('model_default_changes').update({ status: 'superseded', revert_reason: 'not applied: the defaults were edited while this run was under way' }).eq('id', id).eq('status', 'applied')
+  const { error } = await close()
+  if (error) await close()
+}
+
 // ── The weekly run ───────────────────────────────────────────────────────────
 export async function runAutoUpgrade(admin: SupabaseClient, opts: { dryRun?: boolean; actorId?: string | null } = {}): Promise<UpgradeReport> {
   const dryRun = !!opts.dryRun
@@ -223,7 +234,11 @@ export async function runAutoUpgrade(admin: SupabaseClient, opts: { dryRun?: boo
   if (!defaults) return report
 
   // What an admin declined and what was taken back: never offered for that slot again.
-  const { data: past } = await admin.from('model_default_changes').select('slot, to_model, status').in('status', ['dismissed', 'reverted'])
+  // Unreadable is not "none": with an empty list a model that was taken back for failing passes the trial
+  // again and is switched in again, and one an admin declined is proposed again. No list, no run — like an
+  // unreadable catalogue or price table.
+  const { data: past, error: pastError } = await admin.from('model_default_changes').select('slot, to_model, status').in('status', ['dismissed', 'reverted'])
+  if (pastError) return report
   const declined = new Set<string>(), rolledBack = new Set<string>()
   for (const r of (past || []) as { slot: string; to_model: string; status: string }[]) (r.status === 'dismissed' ? declined : rolledBack).add(`${r.slot}:${r.to_model}`)
 
@@ -260,10 +275,16 @@ export async function runAutoUpgrade(admin: SupabaseClient, opts: { dryRun?: boo
     if (dryRun) continue
     const detail = trialDetail(passed, out.baseline, plan)
     if (action === 'switch') {
-      if (!(await setSlotDefault(admin, plan.slot, passed.id, plan.current, null))) { out.result = 'none'; out.note = 'edited_meanwhile'; out.to = undefined; continue }
+      // The record first, the default second. The daily watch and the back office's 「换回去」 read these rows:
+      // a default that moved with no row for it was watched by nobody and could not be taken back. A row that
+      // cannot be written means nothing is switched this week.
+      const { data: logged, error } = await admin.from('model_default_changes').insert({ slot: plan.slot, from_model: plan.current, to_model: passed.id, basis: passed.basis, status: 'applied', applied_by: 'auto', detail, decided_at: new Date().toISOString() }).select('id').maybeSingle()
+      if (error || !logged) { out.result = 'none'; out.note = 'log_failed'; out.to = undefined; continue }
+      if (!(await setSlotDefault(admin, plan.slot, passed.id, plan.current, null))) {
+        await markNotApplied(admin, (logged as { id: string }).id)
+        out.result = 'none'; out.note = 'edited_meanwhile'; out.to = undefined; continue
+      }
       await supersede(admin, plan.slot, null)
-      const { error } = await admin.from('model_default_changes').insert({ slot: plan.slot, from_model: plan.current, to_model: passed.id, basis: passed.basis, status: 'applied', applied_by: 'auto', detail, decided_at: new Date().toISOString() })
-      if (error) out.note = 'log_failed'
       continue
     }
     await supersede(admin, plan.slot, passed.id)
@@ -272,7 +293,8 @@ export async function runAutoUpgrade(admin: SupabaseClient, opts: { dryRun?: boo
     const { error } = open
       ? await admin.from('model_default_changes').update({ from_model: plan.current, basis: passed.basis, detail }).eq('id', (open as { id: string }).id)
       : await admin.from('model_default_changes').insert({ slot: plan.slot, from_model: plan.current, to_model: passed.id, basis: passed.basis, status: 'proposed', detail })
-    if (error) out.note = 'log_failed'
+    // No row, no proposal: the report must not announce one the back office does not have.
+    if (error) { out.result = 'none'; out.note = 'log_failed'; out.to = undefined }
   }
   __resetModelConfigCaches()
   return report
@@ -293,9 +315,20 @@ export async function applyProposal(admin: SupabaseClient, id: string, actorId: 
   if (row.status !== 'proposed') return { ok: false, error: 'not_open' }
   const catalog = await freshCatalog(admin)
   if (!catalog || !modelUsableForSlot(findModel(row.to_model, catalog), row.slot)) return { ok: false, error: 'not_usable' }
-  if (!(await setSlotDefault(admin, row.slot, row.to_model, row.from_model, actorId))) return { ok: false, error: 'edited_meanwhile' }
+  // The row is claimed first (only one accept can), the default moves second. The other order left, when the
+  // row's write failed, a default that had moved under a row still saying "proposed": it could not be accepted
+  // again (the slot no longer held the old model) and had no 「换回去」.
   const { data, error } = await admin.from('model_default_changes').update({ status: 'applied', applied_by: 'admin', decided_at: new Date().toISOString(), decided_by: actorId }).eq('id', id).eq('status', 'proposed').select(CHANGE_COLUMNS).maybeSingle()
-  return error || !data ? { ok: false, error: 'write_failed' } : { ok: true, row: data as ChangeRow }
+  if (error) return { ok: false, error: 'write_failed' }
+  if (!data) return { ok: false, error: 'not_open' }
+  if (!(await setSlotDefault(admin, row.slot, row.to_model, row.from_model, actorId))) {
+    // not switched: the proposal is open again, as it was
+    const reopen = () => admin.from('model_default_changes').update({ status: 'proposed', applied_by: null, decided_at: null, decided_by: null }).eq('id', id).eq('status', 'applied')
+    const back = await reopen()
+    if (back.error) await reopen()
+    return { ok: false, error: 'edited_meanwhile' }
+  }
+  return { ok: true, row: data as ChangeRow }
 }
 
 export async function dismissProposal(admin: SupabaseClient, id: string, actorId: string): Promise<DecideResult> {
@@ -311,9 +344,17 @@ export async function revertChange(admin: SupabaseClient, id: string, actorId: s
   if (row.status !== 'applied') return { ok: false, error: 'not_open' }
   const catalog = await freshCatalog(admin)
   if (!catalog || !modelUsableForSlot(findModel(row.from_model, catalog), row.slot)) return { ok: false, error: 'not_usable' }
-  if (!(await setSlotDefault(admin, row.slot, row.from_model, row.to_model, actorId))) return { ok: false, error: 'edited_meanwhile' }
-  const { data, error } = await admin.from('model_default_changes').update({ status: 'reverted', reverted_at: new Date().toISOString(), revert_reason: reason.slice(0, 200), decided_by: actorId ?? row.decided_by }).eq('id', id).eq('status', 'applied').select(CHANGE_COLUMNS).maybeSingle()
-  return error || !data ? { ok: false, error: 'write_failed' } : { ok: true, row: data as ChangeRow }
+  // The default goes back first — the safe side — and the row second. The row is what keeps the weekly run
+  // from switching to the same model again, so its write is tried twice; and a default that is already back
+  // on the old model (an earlier attempt got that far) only needs the row, so trying again finishes the job
+  // instead of answering "edited meanwhile" for ever.
+  const defaults = await readDefaults(admin, catalog)
+  const alreadyBack = !!defaults && defaults.values[row.slot] === row.from_model
+  if (!alreadyBack && !(await setSlotDefault(admin, row.slot, row.from_model, row.to_model, actorId))) return { ok: false, error: 'edited_meanwhile' }
+  const mark = () => admin.from('model_default_changes').update({ status: 'reverted', reverted_at: new Date().toISOString(), revert_reason: reason.slice(0, 200), decided_by: actorId ?? row.decided_by }).eq('id', id).eq('status', 'applied').select(CHANGE_COLUMNS).maybeSingle()
+  let marked = await mark()
+  if (marked.error) marked = await mark()
+  return marked.error || !marked.data ? { ok: false, error: 'write_failed' } : { ok: true, row: marked.data as ChangeRow }
 }
 
 // ── The daily watch ──────────────────────────────────────────────────────────

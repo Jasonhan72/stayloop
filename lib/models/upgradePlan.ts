@@ -263,6 +263,7 @@ export function outcomeText(s: SlotOutcome, lang: 'zh' | 'en', dry = false): str
   }
   if (s.note === 'baseline_failed') return zh ? `${cur} · 现用的模型这次自己没通过验收（${s.baseline?.error || 'failed'}），所以这一格这次没有比，也没有换` : `${cur} · the current model failed its own trial this time (${s.baseline?.error || 'failed'}), so nothing was compared or switched`
   if (s.note === 'edited_meanwhile') return zh ? `${cur} · 检查期间有人改过这一格，这次没有换` : `${cur} · the slot was edited during the check; nothing switched`
+  if (s.note === 'log_failed') return zh ? `${cur} · 有通过验收的新模型，但这次的记录没有写成，所以没有换、也没有提议；下次检查再试` : `${cur} · a newer model passed its trial, but the record could not be written, so nothing was switched or proposed; the next check tries again`
   if (!s.candidates.length) return zh ? `${cur} · 这条型号线上没有更新的版本` : `${cur} · no newer version on this line`
   return zh ? `${cur} · 没有换：${s.candidates.map((c) => `${c.label} ${why(c)}`).join('；')}` : `${cur} · not switched: ${s.candidates.map((c) => `${c.label} ${why(c)}`).join('; ')}`
 }

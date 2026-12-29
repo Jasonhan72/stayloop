@@ -51,12 +51,27 @@ type Step = 'loading' | 'pick' | 'reading' | 'ready' | 'running' | 'scored' | 'e
 type Saved = { screeningId?: string; explained?: boolean }
 type ReadSet = { prepared: PreparedFile[]; rejected: { name: string; size: number }[]; kinds: Record<string, string[]>; name: string | null; rent: number | null; failedBatches: number; batches: number; dropped: number; refused: string | null }
 
-/** One read per card, however often the thread mounts it again (each read is a model call per three files). */
+/** One read of the files a MESSAGE carried per card, however often the thread mounts it again (each read is a
+ *  model call per three files). Files chosen on the card itself are never answered from here. */
 const READS = new Map<string, Promise<ReadSet>>()
 /** The assistant is asked to go through a report once per card. */
 const EXPLAINED = new Set<string>()
+/** Which card asked about a screening — so an ask the conversation never sent can be handed back to it. */
+const ASKED = new Map<string, { uid: string; offerId: string }>()
 /** Test seam: forget the reads and the asks made so far. */
-export function forgetScreeningCards() { READS.clear(); EXPLAINED.clear() }
+export function forgetScreeningCards() { READS.clear(); EXPLAINED.clear(); ASKED.clear() }
+/**
+ * The conversation did not send the ask after all — it waited for a turn to end and the person had moved to
+ * another conversation by then (components/agent/AgentChat.tsx). The card is free to ask again the next time
+ * it is on screen, instead of the report never being gone through.
+ */
+export function screeningAskNotSent(screeningId: string) {
+  const asked = ASKED.get(screeningId)
+  if (!asked) return
+  ASKED.delete(screeningId)
+  EXPLAINED.delete(asked.offerId)
+  writeSaved(asked.uid, asked.offerId, { explained: false })
+}
 
 export const screeningCardKey = (uid: string, offerId: string) => `sl-screening-chat:${uid}:${offerId}`
 
@@ -164,8 +179,15 @@ export default function ScreeningChatCard({
   }, [sample])
 
   // ── the result ──────────────────────────────────────────────────────────
-  const showResult = useCallback(async (id: string): Promise<'scored' | 'scoring' | 'other'> => {
-    const { data } = await getSupabaseBrowser().from('screenings').select(REPORT_FACT_COLUMNS).eq('id', id).maybeSingle()
+  // 'unread' = the row could not be read this time. That says nothing about the screening: it is never
+  // "the scoring did not finish" (a failed read used to end the wait and offer a second, real scoring).
+  const showResult = useCallback(async (id: string): Promise<'scored' | 'scoring' | 'other' | 'unread'> => {
+    let data: unknown = null
+    try {
+      const res = await getSupabaseBrowser().from('screenings').select(REPORT_FACT_COLUMNS).eq('id', id).maybeSingle()
+      if (res.error) return 'unread'
+      data = res.data
+    } catch { return 'unread' }
     const row = data as unknown as ReportRow | null
     if (!row) return 'other'
     if (row.status === 'scored') { setHead(reportHeadline(row, zh)); setScreeningId(id); setStep('scored'); return 'scored' }
@@ -178,6 +200,7 @@ export default function ScreeningChatCard({
     if (!uid || resultRef || !onScored || EXPLAINED.has(offer.id) || readSaved(uid, offer.id).explained) return
     EXPLAINED.add(offer.id)
     writeSaved(uid, offer.id, { screeningId: id, explained: true })
+    ASKED.set(id, { uid, offerId: offer.id })
     onScored(id)
   }, [uid, resultRef, onScored, offer.id])
 
@@ -189,7 +212,8 @@ export default function ScreeningChatCard({
     let tries = 0
     const t = setInterval(async () => {
       tries++
-      const r = await showResult(id).catch(() => 'scoring' as const)
+      // a read that failed ('unread') is tried again on the next tick, like a row still being scored
+      const r = await showResult(id).catch(() => 'unread' as const)
       if (r === 'scored') { clearInterval(t); askOnce(id) }
       else if (r === 'other' || tries > 120) { clearInterval(t); setError(zh ? '这次评分没有完成。文件已经上传，可以直接再评一次。' : 'The scoring did not finish. The files are uploaded: you can run it again.'); setStep('error') }
     }, 3000)
@@ -201,7 +225,11 @@ export default function ScreeningChatCard({
     unfollow.current = watchChatRun(offer.id, (s) => {
       setRun(s)
       if (s.screeningId) setScreeningId(s.screeningId)
-      if (s.phase === 'scored' && s.screeningId) { void showResult(s.screeningId).then((r) => { if (r === 'scored') askOnce(s.screeningId as string) }) }
+      if (s.phase === 'scored' && s.screeningId) {
+        const id = s.screeningId
+        // scored, but the row could not be read just now: keep looking instead of sitting on the progress bar
+        void showResult(id).then((r) => { if (r === 'scored') askOnce(id); else if (r === 'unread') waitFor(id) }, () => waitFor(id))
+      }
       else if (s.phase === 'error') {
         // being scored already (a second tab, a double start): wait for that run instead of failing this one
         if (s.code === 'in_progress' && s.screeningId) { waitFor(s.screeningId); return }
@@ -213,21 +241,24 @@ export default function ScreeningChatCard({
   }, [offer.id, uid, showResult, askOnce, waitFor, zh])
 
   // ── reading the files ───────────────────────────────────────────────────
-  const read = useCallback(async (incoming: File[], have: PreparedFile[]) => {
+  // `fromMessage`: these are the files the message carried, read when the card mounts. Only that read is
+  // remembered per card. Files chosen on the card are read afresh every time — answering them from the
+  // remembered set put the first files back in place of the ones just chosen (and an empty first read made
+  // every later choice fail).
+  const read = useCallback(async (incoming: File[], have: PreparedFile[], fromMessage = false) => {
     if (sample || !incoming.length) return
     acted.current = true
     setError(null); setNote(null); setStep('reading')
-    const first = have.length === 0
     const job = async (): Promise<ReadSet> => {
       const p = await prepareForChat(incoming, have.length)
       const c = p.files.length ? await classifyForChat(p.files) : { kinds: {}, applicantName: null, monthlyRent: null, failedBatches: 0, batches: 0, refused: null }
       return { prepared: p.prepared, rejected: p.rejected, kinds: c.kinds, name: c.applicantName, rent: c.monthlyRent, failedBatches: c.failedBatches, batches: c.batches, dropped: p.dropped, refused: c.refused }
     }
-    let pending = first ? READS.get(offer.id) : undefined
-    if (!pending) { pending = job(); if (first) READS.set(offer.id, pending) }
+    let pending = fromMessage ? READS.get(offer.id) : undefined
+    if (!pending) { pending = job(); if (fromMessage) READS.set(offer.id, pending) }
     let set: ReadSet
-    try { set = await pending } catch { READS.delete(offer.id); setError(zh ? '这些文件没有读出来，请重试。' : 'The files could not be read. Please try again.'); setStep(have.length ? 'ready' : 'pick'); return }
-    if (set.refused && !set.prepared.length) READS.delete(offer.id)
+    try { set = await pending } catch { if (fromMessage) READS.delete(offer.id); setError(zh ? '这些文件没有读出来，请重试。' : 'The files could not be read. Please try again.'); setStep(have.length ? 'ready' : 'pick'); return }
+    if (fromMessage && set.refused && !set.prepared.length) READS.delete(offer.id)
     const all = [...have, ...set.prepared]
     setPrepared(all)
     setRejected((r) => [...r, ...set.rejected])
@@ -252,12 +283,13 @@ export default function ScreeningChatCard({
     if (known) {
       void showResult(known).then((r) => {
         if (r === 'scored') askOnce(known)
-        else if (r === 'scoring') waitFor(known)
+        // not read this time: look again shortly, never "it did not finish"
+        else if (r === 'scoring' || r === 'unread') waitFor(known)
         else { setScreeningId(known); setError(zh ? '这次筛查没有做完。如果文件已经上传，可以直接再评一次；否则请重新添加文件。' : 'This screening did not finish. If the files were uploaded you can run it again; otherwise please add them again.'); setStep('error') }
-      }, () => setStep('pick'))
+      }, () => waitFor(known))
       return
     }
-    if (given.length) void read(given, [])
+    if (given.length) void read(given, [], true)
     else setStep('pick')
   }, [uid, mine, offer.id, resultRef, given, follow, showResult, askOnce, waitFor, read, zh, sample])
 
@@ -307,9 +339,18 @@ export default function ScreeningChatCard({
     if (!screeningId) { setError(null); setStep(prepared.length ? 'ready' : 'pick'); return }
     acted.current = true
     setError(null)
-    void rescoreChatRun(offer.id, screeningId)
-    setStep('running')
-    follow()
+    const id = screeningId
+    setRun(null); setStep('running')
+    // Look before scoring again: the first run may have finished after this tab stopped hearing from it (the
+    // request was cut when the phone slept, a poll failed). Scoring again is a real run — it costs a scoring
+    // and counts against this screening's runs for the month. A row still marked as being scored goes to the
+    // scoring route as before: it answers in_progress, or takes over a run that got stuck.
+    void showResult(id).catch(() => 'unread' as const).then((r) => {
+      if (r === 'scored') { askOnce(id); return }
+      if (r === 'unread') { setError(zh ? '现在读不到这份筛查的状态，请检查网络后再试。' : 'The screening could not be read just now. Check your connection and try again.'); setStep('error'); return }
+      void rescoreChatRun(offer.id, id)
+      follow()
+    })
   }
   const remove = (i: number) => { const next = prepared.filter((_, j) => j !== i); setPrepared(next); if (!next.length) setStep('pick') }
   const kindOf = (f: File) => { const k = kinds[fileKey(f)]; return (k && k.length ? k : [guessKind(f.name)]).map((x) => kindLabel(x, zh)).join(zh ? '、' : ', ') }

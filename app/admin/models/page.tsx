@@ -101,6 +101,8 @@ export default function AdminModelsPage() {
   // What is stored, as opposed to what the selects show before 「保存槽位」.
   const [savedValues, setSavedValues] = useState<Record<ModelSlot, string>>({ ...DEFAULT_MODELS })
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
+  // The stored row as it was read (it may hold keys this page does not edit): a save writes on top of it.
+  const [storedRow, setStoredRow] = useState<{ value: Record<string, unknown>; exists: boolean }>({ value: {}, exists: false })
   const [rowLoading, setRowLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
@@ -153,6 +155,7 @@ export default function AdminModelsPage() {
     setValues(next)
     setSavedValues(next)
     setUpdatedAt(data?.updated_at ?? null)
+    setStoredRow({ value: data?.value && typeof data.value === 'object' ? { ...(data.value as Record<string, unknown>) } : {}, exists: !!data })
     setDirty(false)
     setRowLoading(false)
   }, [loadCatalog])
@@ -236,12 +239,24 @@ export default function AdminModelsPage() {
       }
     }
     setBusy(true); setMsg(null)
-    const { error } = await supabase.from('app_config').upsert(
-      { key: 'models', value: values, updated_at: new Date().toISOString(), updated_by: auth.user?.id ?? null },
-      { onConflict: 'key' },
-    )
-    if (error) setMsg({ ok: false, text: error.message || (zh ? '保存失败' : 'Save failed') })
-    else { setMsg({ ok: true, text: zh ? '已保存,边缘节点最多 60 秒后生效。' : 'Saved — edge nodes pick it up within 60 seconds.' }); await load() }
+    // The row's updated_at is the lock the weekly upgrade job writes behind (lib/models/autoUpgrade.ts
+    // setSlotDefault), and this save now honours it too. Written blind, a page that had been open since before
+    // the job ran put all four slots back to what the page had loaded: a switch the job had just made was
+    // undone with its record still saying "applied", so nothing watched it and nothing offered to take it back.
+    const row = { value: { ...storedRow.value, ...values }, updated_at: new Date().toISOString(), updated_by: auth.user?.id ?? null }
+    const stale = { ok: false, text: zh ? '这一行在你打开页面之后被改过（比如每周的自动升级换了默认模型），这次没有保存。已经重新读取，请核对后再改。' : 'These defaults were changed after you opened the page (the weekly upgrade may have switched one), so nothing was saved. They have been read again — check them and make your change again.' }
+    if (storedRow.exists && updatedAt) {
+      const { data: wrote, error } = await supabase.from('app_config').update(row).eq('key', 'models').eq('updated_at', updatedAt).select('key')
+      if (error) setMsg({ ok: false, text: error.message || (zh ? '保存失败' : 'Save failed') })
+      else if (!(wrote || []).length) { await load(); setMsg(stale) }
+      else { setMsg({ ok: true, text: zh ? '已保存,边缘节点最多 60 秒后生效。' : 'Saved — edge nodes pick it up within 60 seconds.' }); await load() }
+    } else {
+      // no row yet: created, never written over one that appeared meanwhile
+      const { error } = await supabase.from('app_config').insert({ key: 'models', ...row })
+      if (error?.code === '23505') { await load(); setMsg(stale) }
+      else if (error) setMsg({ ok: false, text: error.message || (zh ? '保存失败' : 'Save failed') })
+      else { setMsg({ ok: true, text: zh ? '已保存,边缘节点最多 60 秒后生效。' : 'Saved — edge nodes pick it up within 60 seconds.' }); await load() }
+    }
     setBusy(false)
   }
 

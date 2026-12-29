@@ -25,7 +25,7 @@ import { isPublicHost, readTextCapped } from '@/lib/net/publicUrl'
 import { isMlsHost, isExternalSource, sourceNames, MLS_READ_REFUSED_REASON, EXTERNAL_LINKS_NOTE, type ExternalLink, type ExternalSource } from '@/lib/listings/externalSources'
 import { externalSourcesFor, loadExternalListingsConfig } from '@/lib/listings/externalConfig'
 import { bucketAnonIp, clampMemories, normalizeWorkflow, safeParseJson, salvageReply } from '@/lib/agent/turnHelpers'
-import { searchListings } from '@/lib/agent/listingSearch'
+import { searchListings, NO_EXTERNAL_PAGE } from '@/lib/agent/listingSearch'
 import { applyHardConstraints, constraintsNote } from '@/lib/agent/hardConstraints'
 import { commercialKind, summarizeCommercial } from '@/lib/agent/commercialSearch'
 import { underHourlyLimit, underCostLimits } from '@/lib/rateLimit'
@@ -90,6 +90,9 @@ type TurnRequest = {
   stageLabel?: string
   images?: { media_type: string; data: string }[]
   attachment_names?: string[]
+  // Names among attachment_names whose bytes did not come with the turn (too large, or past the three a
+  // turn carries): the model is told it cannot see them. Only ever adds that note.
+  unread_names?: string[]
   // PDF attachments (base64, ≤ 4 MB each, ≤ 3; anonymous turns read the first only) — the
   // server extracts the text layer (lib/agent/attachmentText.ts) so 「解读租约」 reads the lease.
   documents?: TurnDocument[]
@@ -443,6 +446,7 @@ export async function POST(req: Request) {
     .filter((im) => im && typeof im.data === 'string' && im.data.length <= IMAGE_MAX_BASE64_CHARS && /^image\//.test(im.media_type || ''))
     .slice(0, 3)
   const attachmentNames = Array.isArray(body.attachment_names) ? body.attachment_names.slice(0, 10).map((n) => String(n).slice(0, 120)) : []
+  const unreadNames = new Set(Array.isArray(body.unread_names) ? body.unread_names.slice(0, 20).map((n) => String(n).slice(0, 120)) : [])
   // PDF attachments: count / size clamps here (anonymous: first file only); the text budget
   // (12,000 per file · 25,000 total · 6,000 anonymous) is applied at extraction time.
   let docs = parseTurnDocuments(body.documents, { anonymous })
@@ -833,18 +837,23 @@ export async function POST(req: Request) {
   // Build the user turn — text (+ attachment note) and any image blocks for Vision.
   // PDFs that went through extraction carry their own block above; the "not extracted" note is
   // only for the other non-image files (e.g. .docx).
-  const nonImage = attachmentNames.filter((n) => !/\.(png|jpe?g|webp|gif|heic|heif)$/i.test(n) && !docNames.has(n))
+  const IMAGE_NAME = /\.(png|jpe?g|webp|gif|heic|heif)$/i
+  const nonImage = attachmentNames.filter((n) => !IMAGE_NAME.test(n) && !docNames.has(n))
+  // A picture whose bytes did not come with the turn (the composer of an account that may screen here keeps
+  // files a turn does not carry): the model has its name and nothing else. Said plainly, or it answers as
+  // if it had looked at the photo.
+  const unseenImages = attachmentNames.filter((n) => IMAGE_NAME.test(n) && unreadNames.has(n))
+  const withCard = [...nonImage, ...unseenImages]
   // 对话里做租客筛查: a refused ask's files were withheld, not unreadable — and the files the screening card
   // took beyond what a turn reads are with the card. Neither is something to ask the person to paste in.
   const note = withheldFiles
     ? `\n\n[用户随这条消息附了 ${withheldFiles} 个文件。按规定这些文件没有交给你——不是读取失败。不要请用户截图、粘贴或转述其中的内容。]`
     : attachmentNames.length
       ? `\n\n[用户上传了文件：${attachmentNames.join('、')}]` +
-        (nonImage.length
-          ? screeningOffer
-            ? `\n[其中 ${nonImage.join('、')} 你这一轮看不到正文:它们已经交给下面的筛查卡去读,不需要用户截图或粘贴。]`
-            : `\n[注意：${nonImage.join('、')} 不是图片,系统没有提取其内容,你看不到正文——请如实说明并请用户截图或粘贴文字,不要凭想象回答其中的条款。]`
-          : '')
+        (screeningOffer
+          ? withCard.length ? `\n[其中 ${withCard.join('、')} 你这一轮看不到正文:它们已经交给下面的筛查卡去读,不需要用户截图或粘贴。]` : ''
+          : (nonImage.length ? `\n[注意：${nonImage.join('、')} 不是图片,系统没有提取其内容,你看不到正文——请如实说明并请用户截图或粘贴文字,不要凭想象回答其中的条款。]` : '') +
+            (unseenImages.length ? `\n[注意：图片 ${unseenImages.join('、')} 这一轮没有交给你(文件超过 4 MB,或排在一轮能看的三个文件之后),你看不到它——请如实说明,可以请用户换一张小一些的图片再发,不要凭想象描述或判断图片里的内容。]` : ''))
       : ''
   // An earlier reply about an applicant's documents or report rides along only when this turn is one too —
   // and so is going to a provider the screening pipeline uses. On any other turn its place is kept, its text is not.
@@ -1257,6 +1266,18 @@ export async function POST(req: Request) {
       // Which sites this search tried, and how the reply says they were not read. Written by the system, not the model.
       const triedNow = result.external.tried?.length ? result.external.tried : extSources
       const extNames = { zh: sourceNames(triedNow, true) || '外站', en: sourceNames(triedNow, false) || 'the other sites' }
+      // A site that was tried and did not answer (a bot check, an error) is never one whose page "had nothing":
+      // 「没有符合条件的」is said only of the sites that were read, the rest are named as not read.
+      const readNow = result.external.ok ?? []
+      const missedNow = (result.external.tried ?? []).filter((s) => !readNow.includes(s))
+      const readNames = { zh: sourceNames(readNow, true) || extNames.zh, en: sourceNames(readNow, false) || extNames.en }
+      const missedNote = missedNow.length
+        ? { zh: `${sourceNames(missedNow, true)} 这次没读到`, en: `${sourceNames(missedNow, false)} could not be read this time` }
+        : null
+      // No site has a page we know for this place (a city outside the ones we read): nothing was tried, so it
+      // is neither 「这次没读到」 nor something that asking again later would change.
+      const noPage = result.external.status === 'unavailable' && result.external.reason === NO_EXTERNAL_PAGE
+      const seeLinks = result.links?.length ? { zh: '可以点下方链接直接去看。', en: ' Open the links below to look there.' } : { zh: '', en: '' }
       const extMiss = result.external.reason === 'limit'
         ? { zh: '读外站房源的次数这一小时用完了', en: 'the hourly allowance for reading other sites is used up' }
         : { zh: `${extNames.zh} 这次没读到`, en: `${extNames.en} could not be read this time` }
@@ -1295,10 +1316,19 @@ export async function POST(req: Request) {
             out.reply += zhMsg
               ? `\n\n（Stayloop 库里符合条件的只有 ${result.listings.length} 套。${EXTERNAL_LINKS_NOTE.zh}见下方链接。）`
               : `\n\n(Only ${result.listings.length} in Stayloop's own inventory match. ${EXTERNAL_LINKS_NOTE.en} see the links below.)`
+          } else if (noPage) {
+            out.reply += zhMsg
+              ? `\n\n（Stayloop 库里符合条件的只有 ${result.listings.length} 套；这个地区在外站没有我们能读的页面。${seeLinks.zh}）`
+              : `\n\n(Only ${result.listings.length} in Stayloop's own inventory match; the other sites have no page we can read for this area.${seeLinks.en})`
           } else if (result.external.status === 'unavailable') {
             out.reply += zhMsg
               ? `\n\n（这次只有 ${result.listings.length} 套；${extMiss.zh}，所以不是该区域真的只有这些。稍后再问我一次，或点下方链接直接去看。）`
               : `\n\n(Only ${result.listings.length} here; ${extMiss.en}, so this is not the area's full picture. Ask again a little later, or open the links below.)`
+          } else if (missedNote) {
+            // some sites answered, others did not: thin results are not the area's whole picture
+            out.reply += zhMsg
+              ? `\n\n（这次只有 ${result.listings.length} 套；${missedNote.zh}，所以不是该区域真的只有这些。稍后再问我一次，或点下方链接直接去看。）`
+              : `\n\n(Only ${result.listings.length} here; ${missedNote.en}, so this is not the area's full picture. Ask again a little later, or open the links below.)`
           } else {
             out.reply += zhMsg
               ? `\n\n（符合条件且没给你看过的这次只找到 ${result.listings.length} 套 —— 该区域预算内的新房源有限。想看更多可以放宽预算/扩大区域，或过两天再来，我会盯着新上的。）`
@@ -1314,13 +1344,17 @@ export async function POST(req: Request) {
           ? (zhReply
             ? `\n\nStayloop 库里没有符合条件的房源。${EXTERNAL_LINKS_NOTE.zh}见下方链接。`
             : `\n\nNothing in Stayloop's own inventory matches. ${EXTERNAL_LINKS_NOTE.en} see the links below.`)
+          : noPage
+          ? (zhMsg
+            ? `\n\n这次没有找到符合条件的房源：Stayloop 库里没有匹配，这个地区在外站也没有我们能读的页面。${seeLinks.zh}我不会拿编造的房源充数。`
+            : `\n\nNothing matched this time: no Stayloop listing fits, and the other sites have no page we can read for this area.${seeLinks.en} I won't pad the results with made-up listings.`)
           : result.external.status === 'unavailable' || result.external.status === 'no_key'
           ? (zhMsg
             ? `\n\n这次没能拿到房源：Stayloop 库里没有匹配，${extMiss.zh}。请稍后再问我一次，或点下方链接直接去看 —— 我不会拿编造的房源充数。`
             : `\n\nNo listings this time: nothing matched in Stayloop's inventory and ${extMiss.en}. Ask again a little later, or open the links below — I won't pad the results with made-up listings.`)
           : (zhMsg
-            ? `\n\n这次没有找到符合条件的房源：Stayloop 库里没有匹配，${extNames.zh} 的页面上也没有符合条件的。你可以放宽预算或区域再让我搜一次，或点下方链接直接去看 —— 我不会拿编造的房源充数。`
-            : `\n\nNothing matched this time: no Stayloop listing fits, and nothing on ${extNames.en} did either. Try widening the budget or the area, or open the links below — I won't pad the results with made-up listings.`)
+            ? `\n\n这次没有找到符合条件的房源：Stayloop 库里没有匹配，${readNames.zh} 的页面上也没有符合条件的${missedNote ? `；${missedNote.zh}` : ''}。你可以放宽预算或区域再让我搜一次，或点下方链接直接去看 —— 我不会拿编造的房源充数。`
+            : `\n\nNothing matched this time: no Stayloop listing fits, and nothing on ${readNames.en} did either${missedNote ? `; ${missedNote.en}` : ''}. Try widening the budget or the area, or open the links below — I won't pad the results with made-up listings.`)
       }
       // The system, not the model, says what was filtered and how many the cap removed.
       if (hc && (result.listings.length || (result.overBudget ?? 0) > 0)) out.reply += constraintsNote(hc.constraints, uiLang !== 'en' || /[\u4e00-\u9fff]/.test(message), result.overBudget ?? 0)

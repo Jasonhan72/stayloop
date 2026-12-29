@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { EXTERNAL_LISTINGS_DEFAULTS, externalSourcesFor, parseExternalListingsConfig } from '@/lib/listings/externalConfig'
 import { EXTERNAL_LINKS_NOTE, isExternalSource, isMlsHost, rentalsCaCity, sourceNames } from '@/lib/listings/externalSources'
 import { PAGE_BLOCKED, inSearchedCity, kijijiPage, looksBlocked, parseKijiji, parseRentalsCa, readPlain, rentalsCaPage, typeOf } from '@/lib/agent/externalRentals'
-import { buildExternalLinks, externalNotice, interleave, searchPlace } from '@/lib/agent/listingSearch'
+import { NO_EXTERNAL_PAGE, buildExternalLinks, cityOfItsOwn, externalNotice, interleave, searchPlace } from '@/lib/agent/listingSearch'
 import { listingDataBoundary } from '@/lib/agent/prompts'
 import type { ListingCard } from '@/lib/agent/types'
 
@@ -165,6 +165,67 @@ describe('only list pages robots.txt allows — every filter that is disallowed 
     expect(inSearchedCity('Mississauga', 'greater toronto area')).toBe(true)
     expect(searchPlace({ ...none, area: 'Markham' }).city).toBe('markham')
     expect(searchPlace({ ...none, area: 'Toronto' }).hoodSlugs).toEqual([])
+  })
+  // Code review 2026-12-28: a city no page is known for came out as { city: 'toronto', hoodSlugs: ['vancouver'] } —
+  // Rentals.ca read Toronto's page, Kijiji searched Toronto for the word, Realtor.ca looked under /on/toronto/.
+  it('a city of its own that we have no page for is that city — never Toronto with the city as a neighbourhood', () => {
+    for (const area of ['Vancouver', 'Vancouver, BC', 'downtown Vancouver', 'Calgary', 'Sudbury', 'Peterborough', 'Thunder Bay', '温哥华']) {
+      const where = searchPlace({ ...none, area })
+      expect(where.city, area).not.toBe('toronto')
+      expect(where.city, area).not.toMatch(/greater toronto|gta/)
+      expect(where.hoodSlugs, area).toEqual([])
+      expect(kijijiPage(none, where), area).toBeNull()
+      expect(cityOfItsOwn({ area }), area).toBe(where.city)
+    }
+    // nothing these sites show for another province becomes a card, so nothing is read there
+    for (const area of ['Vancouver', 'Sudbury', 'Calgary', '温哥华']) expect(rentalsCaPage(none, searchPlace({ ...none, area })), area).toBeNull()
+    // the candidates do not turn it back into Toronto
+    expect(searchPlace({ ...none, area: 'Vancouver', area_candidates: ['Kitsilano', 'Yaletown'] })).toEqual({ city: 'vancouver', hoodSlugs: [] })
+  })
+  it('an Ontario city written in Chinese is that city — not the GTA-wide page a name with no Latin letters used to fall through to', () => {
+    for (const [zh, city] of [['渥太华', 'ottawa'], ['伦敦', 'london'], ['滑铁卢', 'waterloo'], ['金斯顿', 'kingston'], ['汉密尔顿', 'hamilton']] as const) {
+      expect(searchPlace({ area: zh } as Parameters<typeof searchPlace>[0]), zh).toEqual({ city, hoodSlugs: [] })
+    }
+    // and one from another province, in Chinese, is still a city of its own that no site is read for
+    expect(cityOfItsOwn({ area: '温哥华' })).toBe('温哥华')
+  })
+  it('a Toronto neighbourhood, a district of Toronto and a city with its own page are still read as before', () => {
+    // the last four are also the name of a city in another province: here they are the Toronto place
+    for (const area of ['Bay Street Corridor', 'Liberty Village', 'Leslieville', 'Scarborough', 'North York', 'York', 'Downtown', 'Victoria Park', 'Yonge and Eglinton', 'University of Toronto', 'Annex', 'Sherwood Park', 'Westmount', 'Bathurst', 'Bedford']) {
+      expect(cityOfItsOwn({ area }), area).toBeNull()
+      expect(searchPlace({ ...none, area }).city, area).toBe('toronto')
+    }
+    for (const [area, city] of [['Markham', 'markham'], ['Ottawa', 'ottawa'], ['Hamilton', 'hamilton'], ['London', 'london'], ['Kingston', 'kingston'], ['Thornhill', 'vaughan'], ['密西沙加', 'mississauga']] as const) {
+      expect(cityOfItsOwn({ area }), area).toBeNull()
+      expect(searchPlace({ ...none, area }).city, area).toBe(city)
+    }
+    expect(cityOfItsOwn({ area: null })).toBeNull()
+    expect(cityOfItsOwn({ area: 'GTA' })).toBeNull()
+    expect(cityOfItsOwn({ area: '大多伦多' })).toBeNull()
+  })
+  it('the links follow: no link to Toronto’s pages for a city we have no page for', () => {
+    expect(buildExternalLinks({ ...none, area: 'Vancouver' }, null)).toEqual([])
+    expect(buildExternalLinks({ ...none, area: 'Sudbury' }, null)).toEqual([])
+    for (const l of buildExternalLinks({ ...none, area: 'Montreal' }, null)) expect(l.url).not.toMatch(/toronto/)
+  })
+  it('no site is read for such a city, and the reply says there is no page — not that the sites failed', () => {
+    const s = read('lib/agent/listingSearch.ts')
+    // before the reader key is even looked at, and before any source is asked
+    expect(s).toMatch(/if \(cityOfItsOwn\(c\)\) return \{ cards: \[\], statRows: \[\], external: \{ status: 'unavailable', reason: NO_EXTERNAL_PAGE, tried: \[\], ok: \[\] \} \}\s*\n\s*const key = process\.env\.JINA_API_KEY/)
+    expect(NO_EXTERNAL_PAGE).toBe('no page for this area')
+    const route = read('app/api/agent/turn/route.ts')
+    expect(route).toMatch(/const noPage = result\.external\.status === 'unavailable' && result\.external\.reason === NO_EXTERNAL_PAGE/)
+    expect(route).toMatch(/这个地区在外站也没有我们能读的页面/)
+  })
+  // Code review 2026-12-28: one site answered, another hit a bot check, nothing matched — the reply said the
+  // pages of ALL of them had nothing.
+  it('「页面上也没有符合条件的」 is said of the sites that were read; a site that was not read is named as not read', () => {
+    const route = read('app/api/agent/turn/route.ts')
+    expect(route).toMatch(/const readNow = result\.external\.ok \?\? \[\]/)
+    expect(route).toMatch(/const missedNow = \(result\.external\.tried \?\? \[\]\)\.filter\(\(s\) => !readNow\.includes\(s\)\)/)
+    expect(route).toMatch(/\$\{readNames\.zh\} 的页面上也没有符合条件的\$\{missedNote \? `；\$\{missedNote\.zh\}` : ''\}/)
+    expect(route).not.toMatch(/\$\{extNames\.zh\} 的页面上也没有符合条件的/)
+    expect(route).toMatch(/\} else if \(missedNote\) \{/)
   })
 })
 

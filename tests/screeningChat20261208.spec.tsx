@@ -29,13 +29,15 @@ const db = vi.hoisted(() => ({
   rescored: [] as string[],
   run: null as Row | null,
   listeners: [] as Array<(s: Row) => void>,
+  /** how many of the next reads of the screening row fail */
+  readFails: 0,
 }))
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => React.createElement('a', { href, ...rest }, children) }))
 vi.mock('@/lib/useAuth', () => ({ useAuth: () => ({ loading: false, user: db.user, role: null }) }))
 vi.mock('@/components/screening/ConsumerAlertBanner', () => ({ default: () => null }))
 vi.mock('@/components/screening/CorrectionsNotice', () => ({ default: () => null }))
 vi.mock('@/lib/supabase', () => {
-  const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: db.row, error: null }) }
+  const q = { select: () => q, eq: () => q, maybeSingle: async () => (db.readFails > 0 ? (db.readFails--, { data: null, error: { message: 'Failed to fetch' } }) : { data: db.row, error: null }) }
   const client = { from: () => q, auth: { getSession: async () => ({ data: { session: null } }) }, rpc: async () => ({ data: null, error: null }) }
   return { getSupabaseBrowser: () => client, supabase: client }
 })
@@ -61,7 +63,7 @@ vi.mock('@/lib/screening/chatRun', async (orig) => {
 })
 
 import { I18nProvider } from '../lib/i18n'
-import ScreeningChatCard, { forgetScreeningCards, screeningCardKey, screeningFilesFromAttachments } from '../components/agent/ScreeningChatCard'
+import ScreeningChatCard, { forgetScreeningCards, screeningAskNotSent, screeningCardKey, screeningFilesFromAttachments } from '../components/agent/ScreeningChatCard'
 import {
   APPLICANT_MATERIAL_RULE, APPLICANT_REPLY_PLACEHOLDER, SCREENING_IN_CHAT_RULE, SCREENING_REF_WINDOW, SCREENING_RESULT_ASK, SCREENING_RESULT_TURN_NOTE,
   latestScreeningRef, screeningGateNote, screeningTurnNote, wantsAnotherScreening, wantsScreening,
@@ -521,7 +523,7 @@ const NAME_ONLY: ChatAttachment = { name: 'bank.pdf', mediaType: 'application/pd
 
 beforeEach(() => {
   localStorage.setItem('stayloop_lang', 'zh')
-  db.user = { id: 'u-landlord' }; db.row = null; db.classifies = 0; db.started.length = 0; db.rescored.length = 0; db.run = null; db.listeners = []
+  db.user = { id: 'u-landlord' }; db.row = null; db.classifies = 0; db.started.length = 0; db.rescored.length = 0; db.run = null; db.listeners = []; db.readFails = 0
   db.classified = { kinds: { 'paystub.pdf': ['pay_stub'], 'id.jpg': ['id_document'] }, applicantName: 'Test Applicant', monthlyRent: 2400, failedBatches: 0, batches: 1, refused: null }
   forgetScreeningCards(); forgetCarries()
 })
@@ -627,11 +629,120 @@ describe('the card', () => {
     expect(textOf(only(container, '[data-testid="screening-chat-failed"]'))).toContain('这一小时内评分次数过多，请稍后再试。')
     expect(textOf(only(container, '[data-testid="screening-chat-retry"]'))).toBe('再评一次')
     fireEvent.click(only(container, '[data-testid="screening-chat-retry"]'))
-    expect(db.rescored).toEqual(['scr-1'])
+    // it looks at the row first (2026-12-28); this one is not scored, so it is scored again
+    await waitFor(() => expect(db.rescored).toEqual(['scr-1']))
     push({ phase: 'error', screeningId: 'scr-1', stage: 'signing_files', pct: 5, detail: null, startedAt: Date.now(), skipped: [], error: 'No documents', code: 'no_documents' })
     await at(container, 'error')
     await waitFor(() => expect(textOf(only(container, '[data-testid="screening-chat-retry"]'))).toBe('重试'))
     expect(JSON.parse(localStorage.getItem(screeningCardKey('u-landlord', 'offer-1')) || '{}').screeningId).toBeUndefined()
+  })
+  // ── code review 2026-12-28 ──
+  const ERR = (code: string, error: string): Row => ({ phase: 'error', screeningId: 'scr-1', stage: 'ai_scoring', pct: 40, detail: null, startedAt: Date.now(), skipped: [], error, code })
+  const toFailure = async (container: ParentNode) => {
+    await at(container, 'ready')
+    fireEvent.click(only(container, '[data-testid="screening-chat-notice-box"]'))
+    fireEvent.click(only(container, '[data-testid="screening-chat-start"]'))
+    await at(container, 'running')
+    push(ERR('network', 'TypeError: Failed to fetch'))
+    await at(container, 'error')
+  }
+  it('「再评一次」 looks first: a run that finished after this tab stopped hearing from it is shown — not scored a second time', async () => {
+    const onScored = vi.fn()
+    const { container } = mount({ onScored })
+    await toFailure(container)
+    // the request was cut (the phone slept); the scoring itself went on and finished
+    db.row = { ...SCORED, id: 'scr-1' } as unknown as Row
+    fireEvent.click(only(container, '[data-testid="screening-chat-retry"]'))
+    await at(container, 'scored')
+    expect(db.rescored).toEqual([])
+    expect(textOf(only(container, '[data-testid="screening-chat-score"]'))).toBe('71')
+    await waitFor(() => expect(onScored).toHaveBeenCalledTimes(1))
+    expect(onScored).toHaveBeenCalledWith('scr-1')
+  })
+  it('「再评一次」 when the row cannot be read: says so and scores nothing; once it can be read, it goes on', async () => {
+    const { container } = mount()
+    await toFailure(container)
+    db.readFails = 1
+    fireEvent.click(only(container, '[data-testid="screening-chat-retry"]'))
+    await waitFor(() => expect(textOf(only(container, '[data-testid="screening-chat-failed"]'))).toContain('现在读不到这份筛查的状态'))
+    expect(db.rescored).toEqual([])
+    expect(textOf(only(container, '[data-testid="screening-chat-retry"]'))).toBe('再评一次')
+    fireEvent.click(only(container, '[data-testid="screening-chat-retry"]'))
+    await waitFor(() => expect(db.rescored).toEqual(['scr-1']))
+  })
+  it('back in the thread while the row cannot be read: the card waits and looks again — it never says the screening did not finish', async () => {
+    localStorage.setItem(screeningCardKey('u-landlord', 'offer-1'), JSON.stringify({ screeningId: SCORED.id }))
+    db.row = SCORED as unknown as Row
+    db.readFails = 1
+    const onScored = vi.fn()
+    const { container } = mount({ onScored })
+    await at(container, 'running')
+    expect(all(container, '[data-testid="screening-chat-failed"]').length).toBe(0)
+    expect(textOf(card(container))).not.toMatch(/没有做完|没有完成/)
+    // the next look (three seconds on) reads the row and shows the result
+    await waitFor(() => expect(card(container).dataset.step).toBe('scored'), { timeout: 6000 })
+    expect(db.rescored).toEqual([])
+    expect(db.started.length).toBe(0)
+  }, 10000)
+  it('a run that ends while the row cannot be read does not sit on the progress bar: it looks again', async () => {
+    const { container } = mount()
+    await at(container, 'ready')
+    fireEvent.click(only(container, '[data-testid="screening-chat-notice-box"]'))
+    fireEvent.click(only(container, '[data-testid="screening-chat-start"]'))
+    await at(container, 'running')
+    db.row = SCORED as unknown as Row
+    db.readFails = 1
+    push({ phase: 'scored', screeningId: SCORED.id, stage: 'done', pct: 100, detail: null, startedAt: Date.now(), skipped: [], error: null, code: null })
+    await waitFor(() => expect(card(container).dataset.step).toBe('scored'), { timeout: 6000 })
+    expect(all(container, '[data-testid="screening-chat-failed"]').length).toBe(0)
+  }, 10000)
+  it('files chosen on the card are read afresh — the first files are not put back in place of the ones just chosen', async () => {
+    const { container } = mount({ attachments: undefined })
+    await at(container, 'pick')
+    const choose = (name: string) => fireEvent.change(only<HTMLInputElement>(container, '[data-testid="screening-chat-file"]'), { target: { files: [new File([`synthetic ${name}`], name, { type: 'application/pdf' })] } })
+    choose('first.pdf')
+    await at(container, 'ready')
+    expect(all(container, '[data-testid="screening-chat-file-row"]').map(textOf).join(' ')).toContain('first.pdf')
+    fireEvent.click(only(container, '[aria-label="移除 first.pdf"]'))
+    await at(container, 'pick')
+    choose('second.pdf')
+    await at(container, 'ready')
+    const rows = all(container, '[data-testid="screening-chat-file-row"]').map(textOf).join(' ')
+    expect(rows).toContain('second.pdf')
+    expect(rows).not.toContain('first.pdf')
+    expect(db.classifies).toBe(2)
+  })
+  it('the files a message carried are still read once per card, however often the thread mounts it', async () => {
+    const a = mount()
+    await at(a.container, 'ready')
+    cleanup()
+    const b = mount()
+    await at(b.container, 'ready')
+    expect(db.classifies).toBe(1)
+  })
+  it('an ask the conversation never sent is handed back: the card asks again the next time it is on screen', async () => {
+    const onScored = vi.fn()
+    localStorage.setItem(screeningCardKey('u-landlord', 'offer-1'), JSON.stringify({ screeningId: SCORED.id }))
+    db.row = SCORED as unknown as Row
+    const first = mount({ onScored })
+    await at(first.container, 'scored')
+    await waitFor(() => expect(onScored).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(localStorage.getItem(screeningCardKey('u-landlord', 'offer-1')) || '{}').explained).toBe(true)
+    cleanup()
+    // sent: mounting again does not ask a second time
+    const sent = mount({ onScored })
+    await at(sent.container, 'scored')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(onScored).toHaveBeenCalledTimes(1)
+    cleanup()
+    // not sent after all (the person had moved to another conversation when the turn ended)
+    screeningAskNotSent(SCORED.id)
+    expect(JSON.parse(localStorage.getItem(screeningCardKey('u-landlord', 'offer-1')) || '{}')).toMatchObject({ screeningId: SCORED.id, explained: false })
+    const back = mount({ onScored })
+    await at(back.container, 'scored')
+    await waitFor(() => expect(onScored).toHaveBeenCalledTimes(2))
+    // a screening no card asked about is a no-op
+    screeningAskNotSent('never-asked')
   })
   it('no file with the message: the card asks for them; a forwarded e-mail’s attachments are not taken', async () => {
     const a = mount({ attachments: undefined })
@@ -698,6 +809,10 @@ describe('the thread and the composer', () => {
   it('when scoring ends the assistant is asked on the person’s behalf — no bubble of theirs, held back while a turn is under way', () => {
     expect(chat).toMatch(/SCREENING_RESULT_ASK\[askLangRef\.current === 'en' \? 'en' : 'zh'\], undefined, \{ screeningRef: id, screeningResult: true, silent: true \}/)
     expect(chat).toMatch(/if \(!busyRef\.current\) \{ sendExplain\(id\); return \}/)
+    // an ask that waited remembers its conversation: in another one it is not sent — it goes back to its card (2026-12-28)
+    expect(chat).toMatch(/if \(!scoredWaiting\.current\.some\(\(w\) => w\.id === id\)\) scoredWaiting\.current\.push\(\{ id, thread: threadIdRef\.current \}\)/)
+    expect(chat).toMatch(/while \(next && next\.thread !== here\) \{ screeningAskNotSent\(next\.id\); next = scoredWaiting\.current\.shift\(\) \}\s*\n\s*if \(next\) sendExplain\(next\.id\)/)
+    expect(chat).toMatch(/\}, \[thinking, threadLoading, currentThreadId, sendExplain\]\)/)
     const session = read('lib/agent/useAgentSession.ts')
     expect(session).toMatch(/if \(!silent\) setMessages\(\(m\) => \[\.\.\.m, userMsg\]\)/)
     expect(session).toMatch(/\.\.\.\(extra\?\.screeningRef && \(extra\.screeningResult \|\| \(extra\.screeningOpen && screening\)\) \? \{ screeningRef: extra\.screeningRef \} : \{\}\)/)

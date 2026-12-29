@@ -213,6 +213,13 @@ const CHINESE_CITIES: Array<[string, ProvinceCode]> = [
   ['圣约翰斯', 'NL'], ['白马市', 'YT'], ['耶洛奈夫', 'NT'], ['伊魁特', 'NU'], ['多伦多', 'ON'], ['渥太华', 'ON'], ['密西沙加', 'ON'], ['万锦', 'ON'], ['列治文山', 'ON'],
 ]
 
+/** The WHOLE value is a city in the dictionary ("Sudbury", "Victoria, BC" → the part before the comma): its
+ *  province, else null. Nothing is looked for inside a longer text — "Victoria Park" is not Victoria. */
+export function cityNameProvince(name: string | null | undefined): ProvinceCode | null {
+  const head = fold(String(name ?? '').split(',')[0] ?? '')
+  return head ? CITY_EXACT.get(head) ?? null : null
+}
+
 /** A city name → its province: the whole value first ("Victoria"), then distinctive names
  *  anywhere in the text ("…, Montréal (Ville-Marie)"); the last match wins. */
 export function provinceFromCity(text: string | null | undefined): ProvinceCode | null {

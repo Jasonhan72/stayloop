@@ -98,6 +98,24 @@ describe('the arithmetic is done here, not by the model', () => {
     expect(payFrequency(26)).toBeNull()
     expect(payFrequency(null)).toBeNull()
   })
+  // Code review 2026-12-28: the word with anything added to it was read as nothing — the figures could not be
+  // brought to a month and a trail the documents bear out came out "partial" over a spelling.
+  it('the word with something added to it is still the word; anything that names two, or a period we do not multiply by, is unknown', () => {
+    for (const [said, is] of [
+      ['Biweekly (Fridays)', 'biweekly'], ['bi-weekly pay', 'biweekly'], ['paid biweekly', 'biweekly'], ['every other week', 'biweekly'], ['Every 2 weeks (bi-weekly)', 'biweekly'], ['fortnightly, on Thursdays', 'biweekly'],
+      ['Semi-monthly (15th and last day)', 'semimonthly'], ['twice monthly on the 1st and 15th', 'semimonthly'], ['paid twice per month', 'semimonthly'],
+      ['Weekly (every Friday)', 'weekly'], ['paid every week', 'weekly'],
+      ['Monthly salary', 'monthly'], ['once a month, on the 28th', 'monthly'],
+    ] as const) expect(payFrequency(said), said).toBe(is)
+    for (const said of ['weekly or biweekly', 'biweekly until March, then semi-monthly', 'bi-monthly', 'bimonthly', 'semi-weekly', '4-weekly', 'every four weeks', 'quarterly', 'annual', 'hourly', 'varies', '']) expect(payFrequency(said), said).toBeNull()
+  })
+  it('with the frequency read, the same documents settle as corroborated instead of partial', () => {
+    const raw = { verdict: 'corroborated' as const, claimedMonthly: STRONG.annual / 12, depositAmount: STRONG.stubNet, stubGross: STRONG.stubGross, stubNetMatches: true }
+    const plain = settleIncomeTrail(trailFiguresFrom({ ...raw, payFrequency: payFrequency('biweekly') }))
+    const dressed = settleIncomeTrail(trailFiguresFrom({ ...raw, payFrequency: payFrequency('Biweekly (Fridays)') }))
+    expect(dressed).toEqual(plain)
+    expect(dressed.verdict).toBe('corroborated')
+  })
 
   it('brings one period to a month', () => {
     expect(monthlyEquivalent(2_900, 'biweekly')).toBe(6_283.33)

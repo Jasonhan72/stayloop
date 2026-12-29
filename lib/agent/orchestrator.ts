@@ -235,6 +235,10 @@ export async function runAgentTurn(args: {
     .filter((a) => a.isImage && a.dataUrl.includes(';base64,'))
     .map((a) => ({ media_type: a.mediaType, data: a.dataUrl.split(';base64,')[1] }))
   const attachmentNames = (attachments ?? []).map((a) => a.name)
+  // Chips with no bytes behind them: an account that may screen in the conversation keeps a screening's worth
+  // of files in the composer, and a turn carries only the first three small ones. The route is told which
+  // names came without content, so the model is not left believing it saw a picture it was given only the name of.
+  const unreadNames = (attachments ?? []).filter((a) => !a.dataUrl.includes(';base64,')).map((a) => a.name)
   // PDF attachments (乙 #9, 2026-10-16) → base64 the route extracts the text layer from
   // (≤ 3 files, ≤ 4 MB each — the same limits the composer applies). Anonymous previews
   // send them too; the server reads only the first one there.
@@ -267,7 +271,7 @@ export async function runAgentTurn(args: {
     res = await fetch('/api/agent/turn', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ role, agentName: name, message, memories, workflow, stageLabel, images, attachment_names: attachmentNames, documents, exclude: exclude ?? [], history: history ?? [], lang, ...(!anonymous && args.screeningRef ? { screening_ref: args.screeningRef, ...(args.screeningResult ? { screening_result: true } : {}), ...(args.screeningOpen ? { screening_open: true } : {}) } : {}), ...(!anonymous && args.carryFiles ? { carry_files: args.carryFiles } : {}), ...(args.onDraft ? { stream: true } : {}) }),
+      body: JSON.stringify({ role, agentName: name, message, memories, workflow, stageLabel, images, attachment_names: attachmentNames, documents, exclude: exclude ?? [], history: history ?? [], lang, ...(!anonymous && args.screeningRef ? { screening_ref: args.screeningRef, ...(args.screeningResult ? { screening_result: true } : {}), ...(args.screeningOpen ? { screening_open: true } : {}) } : {}), ...(!anonymous && args.carryFiles ? { carry_files: args.carryFiles } : {}), ...(unreadNames.length ? { unread_names: unreadNames } : {}), ...(args.onDraft ? { stream: true } : {}) }),
       signal: AbortSignal.timeout(100_000),
     })
     // A 429 says which limit: Retry-After 600 = the site-wide anonymous cap, 3600 = this visitor's hour.

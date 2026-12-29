@@ -72,6 +72,10 @@ const CITY_ALIASES: Record<string, string> = {
   奥克维尔: 'oakville', 布兰普顿: 'brampton', 宾顿: 'brampton', 汉密尔顿: 'hamilton', 多伦多: 'toronto',
   北约克: 'north-york', 士嘉堡: 'scarborough', 怡陶碧谷: 'etobicoke', 大多伦多: 'greater-toronto-area',
   gta: 'greater-toronto-area', 'greater toronto': 'greater-toronto-area',
+  // Ontario cities outside the GTA that have a page of their own, by the names people write in Chinese. A name
+  // with no Latin letters has no slug, so without an alias a search for 渥太华 fell through to the GTA-wide page.
+  渥太华: 'ottawa', 伦敦: 'london', 滑铁卢: 'waterloo', 基奇纳: 'kitchener', 温莎: 'windsor', 金斯顿: 'kingston', 京士顿: 'kingston',
+  贵湖: 'guelph', 伯灵顿: 'burlington', 奥沙瓦: 'oshawa', 奥沙华: 'oshawa',
 }
 // A GTA-wide ask ("GTA 都行", no area at all) fans the detail search out over
 // the employment-land municipalities a commercial broker would actually
