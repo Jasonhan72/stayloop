@@ -24,10 +24,12 @@
 // 2026-12-30 (user: 「产品这个菜单的页面，需要重做，第1，介绍我们的主要产品，要带图片，可以和首页一样的 3d 动画图…第2，每个
 // 主要产品都要有介绍，也要有入口，第3，所有的 UI/UX 都需要重新设计制作，现在的太简单。要和首页类似的」): the page is rebuilt
 // on the homepage's language — white and pale-blue bands, one product per band, picture and words alternating:
-//   hero (headline, ask bar, the six products turning in a 3D ring — components/platform/ProductOrbit)
-//   → 01 the AI Agent → 02–05 the modules → 06 the API → the whole flow → what runs through it → four doors.
-// Six products: the AI Agent is the first (it is what the modules are reached through; until now this page
-// only linked to /ai), then the five modules of the list. 房源 and 租客筛查 are still not here.
+//   hero (headline, ask bar, the eight products turning in a 3D ring — components/platform/ProductOrbit)
+//   → 01 the AI Agent → 02 房源 → 03 租客筛查 → 04–07 the modules → 08 the API → the whole flow → what runs through it → four doors.
+// Eight products: the AI Agent is the first (it is what the others are reached through), then the header
+// row's own two — 房源 and 租客筛查 (HEADER_PRODUCTS; kept off this page from 2026-11-24 until the user, asked
+// on 2026-12-30, said 「加上这两个」) — then the five modules of the list. The list itself (lib/nav/siteNav.ts)
+// and the footer's columns are unchanged: the two are still the header's items, not modules of the list.
 // Each product's picture is a 3D scene of the film's own cast with the product in front of it
 // (components/platform/ProductStage): the homepage's phone playing that product's scene — the real chat and
 // cards, in a sample's state — the real approval card, or an answer the API really gives. The scenes are
@@ -48,6 +50,7 @@ import { useT, type Lang } from '@/lib/i18n'
 import { PRODUCT_PAGE_MODULES, RESOURCE_NAV } from '@/lib/nav/siteNav'
 import { PROVIDER_ACCENT, ROLE_THEME } from '@/lib/roleTheme'
 import { moduleInChat, type ModuleAsk } from '@/lib/agent/productModules'
+import ListingCardView from '@/components/listings/ListingCardView'
 import { inChatOnPage } from '@/lib/agent/inChatIndex'
 import InChatLine from '@/components/agent/InChatLine'
 import { assistantPromptHref } from '@/lib/homeDeepLink'
@@ -136,6 +139,29 @@ const ICON = (d: string) => (
 )
 /** What each module's block says beyond its name and one line (those come from the list): who it is for, three things it does, and its door. */
 const MODULE: Record<string, { id: string; icon: ReactNode; color: string; tint: string; who: Who[]; note?: Bi; points: Bi[]; cta: Bi; more?: { href: string; t: Bi } }> = {
+  '/listings': {
+    id: 'listings', color: '#00ACE4', tint: '#E6F7FD', who: ['tenant', 'landlord', 'agent'],
+    icon: ICON('M3 10.5 12 3l9 7.5|M5 9.5V21h14V9.5|M10 21v-6h4v6'),
+    points: [
+      { zh: '公开目录里的每一套都经工作人员人工核验，有照片才上线', en: 'Every home in the public catalogue is checked by hand, and none goes up without photos' },
+      { zh: '在对话里说出城市、预算和户型，AI 助理把房源卡放在回复下面；别的网站读来的会标明「外部房源 · 未经 Stayloop 核验」', en: 'Say the city, the budget and the size in the conversation and the AI Agent puts listing cards under its reply; anything read from another site is marked “External listing · not verified by Stayloop”' },
+      { zh: '房东发布的房源先进人工核验；改了地址或租金要重新核验', en: 'A landlord’s listing goes to a human check first, and goes back to it when the address or the rent changes' },
+    ],
+    cta: { zh: '浏览房源', en: 'Browse listings' },
+    more: { href: '/dashboard', t: { zh: '你是房东？发布房源', en: 'A landlord? Publish a listing' } },
+  },
+  '/screening': {
+    id: 'screening', color: ROLE_THEME.landlord.accent, tint: '#E6F5EF', who: ['landlord', 'agent'],
+    note: { zh: '房东，或注册有效的持牌经纪', en: 'Landlords, or agents with a live registration' },
+    icon: ICON('M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z|M9 12l2 2 4-4'),
+    points: [
+      { zh: '把申请人的材料交上来，得到一份四项计分的报告：付款能力、信用、租务与司法历史、核验', en: 'Hand in the applicant’s documents and get a report scored on four things: ability to pay, credit, tenancy and court history, verification' },
+      { zh: '没有硬性的收入比或信用分截止线；报告给的是依据，租不租由你决定', en: 'No hard income ratio and no credit-score cut-off: the report gives the grounds, and the decision is yours' },
+      { zh: '申请人要先收到书面通知；免费档每月可以筛查 3 份', en: 'The applicant is told in writing first; the free plan covers 3 screenings a month' },
+    ],
+    cta: { zh: '了解租客筛查', en: 'About screening' },
+    more: { href: '/consumer-rights#method', t: { zh: '筛查方法', en: 'How screening works' } },
+  },
   '/tenant/passport': {
     id: 'passport', color: ROLE_THEME.tenant.accent, tint: '#F3EEFF', who: ['tenant'],
     icon: ICON('M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z|M8.5 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4z|M5.5 16a3 3 0 0 1 6 0|M14 9h4|M14 13h4'),
@@ -191,7 +217,23 @@ const Check = ({ color }: { color: string }) => (
 // ── the pictures ─────────────────────────────────────────────────────────────
 type Step = { h: Bi; p: Bi }
 /** A module's picture and the paragraph beside it: the scene, one true line floating on it, and what stands in front. */
-const ART: Record<string, { img: string; alt: Bi; chip: Bi; lead: Bi; scenes?: SceneKey[]; side?: 'left' | 'right'; steps?: Step[] }> = {
+const ART: Record<string, { img: string; alt: Bi; chip: Bi; lead: Bi; scenes?: SceneKey[]; side?: 'left' | 'right'; steps?: Step[]; card?: boolean }> = {
+  '/listings': {
+    img: '/home/products/listings.webp',
+    alt: { zh: '租客 Mia 在一套明亮的空公寓里看房，经纪 David 在门口', en: 'Mia, a tenant, viewing a bright empty apartment with David, an agent, at the door' },
+    chip: { zh: '人工核验 · 有照片才上线', en: 'Checked by hand · no photos, no listing' },
+    lead: { zh: '找房从这里开始：可以在目录里筛，也可以直接告诉 AI 助理你要什么样的房子。看中了，申请时自动带上你的申请包。', en: 'Finding a home starts here: filter the catalogue, or just tell the AI Agent what you are looking for. When one fits, your applicant pack is carried into the application.' },
+    side: 'right',
+    card: true,
+  },
+  '/screening': {
+    img: '/home/products/screening.webp',
+    alt: { zh: '房东 Sarah 在书桌前看几页申请材料，旁边是笔记本电脑和一只熊猫玩偶', en: 'Sarah, a landlord, reading a few application pages at her desk beside a laptop and a plush panda' },
+    chip: { zh: '申请人先收到书面通知，才能开始', en: 'It starts only after the applicant is told in writing' },
+    lead: { zh: '换租客的时候用：工资单、在职信、银行流水、信用报告交上来，AI 读出事实，分数由固定规则算，每一项都写明依据。', en: 'For when a tenant changes: pay stubs, the employment letter, bank statements and the credit report go in, the AI reads the facts, fixed rules do the scoring, and every item states its grounds.' },
+    scenes: ['screening'],
+    side: 'left',
+  },
   '/tenant/passport': {
     img: '/home/products/passport.webp',
     alt: { zh: '租客 Mia 在书桌前把材料收进一个文件夹', en: 'Mia, a tenant, putting her documents into one folder at her desk' },
@@ -235,6 +277,45 @@ const ART: Record<string, { img: string; alt: Bi; chip: Bi; lead: Bi; scenes?: S
     chip: { zh: '第一档免费 · 不用密钥', en: 'Tier 1 is free · no key' },
     lead: { zh: '', en: '' },
   },
+}
+
+/** The header row's own two — 房源 and 租客筛查. They are not on the product list (lib/nav/siteNav.ts keeps them in
+ *  SHORTCUT_NAV, and the footer keeps them in a column of their own); since 2026-12-30 this page presents them too,
+ *  right after the AI Agent (the user, asked: 「加上这两个」). Their names are the header's. */
+const HEADER_PRODUCTS: { key: string; href: string; desc: Bi }[] = [
+  { key: 'foot.listings', href: '/listings', desc: { zh: '核验过的房源，说出条件就能找', en: 'Verified homes; say what you need and find one' } },
+  { key: 'foot.screening', href: '/screening', desc: { zh: '把材料读成一份四项计分的报告，决定由你做', en: 'Documents read into a four-part report; the decision stays yours' } },
+]
+/** How to open on these two in the conversation: questions that carry nobody's facts (the rule of lib/agent/productModules.ts). */
+const HEADER_ASKS: Record<string, ModuleAsk[]> = {
+  '/listings': [
+    { role: 'tenant', ask: { zh: '我想找房，要告诉你哪些条件？', en: 'I am looking for a home — what should I tell you?' } },
+    { role: 'landlord', ask: { zh: '我想发布一套房源，要准备什么？', en: 'I want to publish a listing — what do I need?' } },
+  ],
+  '/screening': [
+    { role: 'landlord', ask: { zh: '我想筛查一位申请人，要准备哪些材料？', en: 'I want to screen an applicant — which documents do I need?' } },
+    { role: 'agent', ask: { zh: '替房东客户筛查申请人，要注意什么？', en: 'Screening an applicant for a landlord client — what should I mind?' } },
+  ],
+}
+/** The product's own listing card (components/listings/ListingCardView), in a sample state: not a home anyone can rent. */
+function ListingSample({ zh }: { zh: boolean }) {
+  return (
+    <div inert aria-hidden className="relative max-sm:hidden" data-testid="platform-listing-sample">
+      <span className="absolute right-2 top-2 z-10 rounded-full bg-ink/80 px-2 py-0.5 text-[11px] font-semibold text-white">{zh ? '示例' : 'Sample'}</span>
+      <ListingCardView
+        zh={zh}
+        href="/listings"
+        image="/home/film/showing.webp"
+        fav={false}
+        onToggleFav={() => {}}
+        kicker={zh ? '示例房源' : 'Sample listing'}
+        title={zh ? '示例街 100 号 · 两居室' : '100 Sample St · two bedrooms'}
+        price={2450}
+        size={[{ key: 'bed', text: zh ? '2 卧' : '2 bed', short: '2' }, { key: 'bath', text: zh ? '1 浴' : '1 bath', short: '1' }]}
+        note={{ text: zh ? '示例数据，不是在架的房源' : 'Sample data, not a home on the shelf', tone: 'info' }}
+      />
+    </div>
+  )
 }
 
 /** The first product. It is not a module of the list: it is what the modules are reached through, and /ai is its page. */
@@ -381,13 +462,14 @@ function ModuleAsks({ asks, lang, dark = false, tight = false }: { asks: ModuleA
 export default function PlatformPage() {
   const { lang, t } = useT()
   const zh = lang === 'zh'
-  const cards = PRODUCT_PAGE_MODULES.filter((m) => m.href !== '/stayloop-api')
+  const products = [...HEADER_PRODUCTS, ...PRODUCT_PAGE_MODULES]
+  const cards = products.filter((m) => m.href !== '/stayloop-api')
   const api = MODULE['/stayloop-api']
   const apiArt = ART['/stayloop-api']
   // the ring at the top: the AI Agent, then the modules in the list's order
   const orbit: OrbitItem[] = [
     { id: AGENT.id, img: AGENT.img, alt: pick(AGENT.alt, lang), name: pick(AGENT.name, lang), line: pick(AGENT.tagline, lang), color: '#00ACE4' },
-    ...PRODUCT_PAGE_MODULES.map((m) => ({ id: MODULE[m.href].id, img: ART[m.href].img, alt: pick(ART[m.href].alt, lang), name: t(m.key), line: m.desc[lang], color: m.href === '/stayloop-api' ? '#93C5FD' : MODULE[m.href].color })),
+    ...products.map((m) => ({ id: MODULE[m.href].id, img: ART[m.href].img, alt: pick(ART[m.href].alt, lang), name: t(m.key), line: m.desc[lang], color: m.href === '/stayloop-api' ? '#93C5FD' : MODULE[m.href].color })),
   ]
   return (
     <div style={{ background: '#FFFFFF' }} className="overflow-x-clip text-body">
@@ -399,8 +481,8 @@ export default function PlatformPage() {
           <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-brand">{zh ? '产品' : 'Product'}</div>
           <h1 className="sl-type-head mx-auto mt-3 max-w-[980px] text-[clamp(28px,7.4vw,36px)] leading-[1.12] text-ink sm:text-[48px] lg:text-[58px]">
             {zh
-              ? <>一个 <em className="not-italic" style={{ color: '#00ACE4' }}>AI 助理</em>，{Z}六个产品，{Z}一条流程</>
-              : <>One <em className="not-italic" style={{ color: '#00ACE4' }}>AI Agent</em>, six products, one flow</>}
+              ? <>一个 <em className="not-italic" style={{ color: '#00ACE4' }}>AI 助理</em>，{Z}八个产品，{Z}一条流程</>
+              : <>One <em className="not-italic" style={{ color: '#00ACE4' }}>AI Agent</em>, eight products, one flow</>}
           </h1>
           <p className="sl-type-text mx-auto mt-4 max-w-[720px] text-[16px] leading-[1.6] text-body-3 sm:mt-5 sm:text-[20px]">
             {zh
@@ -422,7 +504,7 @@ export default function PlatformPage() {
           {/* the page's own map: every block below is one tap away */}
           <nav className="mt-6 flex flex-wrap justify-center gap-2 sm:mt-8" aria-label={zh ? '本页内容' : 'On this page'} data-testid="platform-jump">
             <a href={`#${AGENT.id}`} className={JUMP}>{pick(AGENT.name, lang)}</a>
-            {PRODUCT_PAGE_MODULES.map((m) => <a key={m.href} href={`#${MODULE[m.href].id}`} className={JUMP}>{t(m.key)}</a>)}
+            {products.map((m) => <a key={m.href} href={`#${MODULE[m.href].id}`} className={JUMP}>{t(m.key)}</a>)}
             <a href="#lifecycle" className={JUMP}>{zh ? '整条流程' : 'The whole flow'}</a>
           </nav>
         </div>
@@ -454,7 +536,7 @@ export default function PlatformPage() {
         </div>
       </section>
 
-      {/* ================= 02–05 · THE MODULES ================= */}
+      {/* ================= 02–07 · 房源, 租客筛查, THE MODULES ================= */}
       {/* One block per module of the product list (lib/nav/siteNav.ts) — the same names the footer's 产品 column uses. */}
       <div data-testid="platform-modules">
         {cards.map((m, i) => {
@@ -473,7 +555,8 @@ export default function PlatformPage() {
                     scenes={art.scenes}
                     side={art.side}
                     glow={d.color}
-                    front={art.steps ? <StepsCard steps={art.steps} color={d.color} lang={lang} /> : undefined}
+                    front={art.steps ? <StepsCard steps={art.steps} color={d.color} lang={lang} /> : art.card ? <ListingSample zh={zh} /> : undefined}
+                    frontWidth={art.card ? 'sm:w-[46%]' : undefined}
                     testId="platform-stage"
                   />
                 </div>
@@ -489,7 +572,7 @@ export default function PlatformPage() {
                   </ul>
                   {/* what the conversation finishes of this module, named exactly (lib/agent/inChatIndex.ts) */}
                   <InChatLine items={inChatOnPage(m.href)} zh={zh} className="mt-6 max-w-[560px]" testid="platform-module-inchat" />
-                  <ModuleAsks asks={moduleInChat(m.href)?.asks ?? []} lang={lang} tight={inChatOnPage(m.href).length > 0} />
+                  <ModuleAsks asks={HEADER_ASKS[m.href] ?? moduleInChat(m.href)?.asks ?? []} lang={lang} tight={inChatOnPage(m.href).length > 0} />
                   <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
                     <Link href={m.href} className="sl-btn-primary min-h-[44px] !px-6 !py-0 !text-[15px]" data-testid="platform-module">{pick(d.cta, lang)}<span aria-hidden>→</span></Link>
                     {d.more && <Link href={d.more.href} className="text-[14.5px] font-semibold text-brand underline-offset-2 hover:underline">{pick(d.more.t, lang)} →</Link>}
@@ -501,7 +584,7 @@ export default function PlatformPage() {
         })}
       </div>
 
-      {/* ================= 06 · THE API ================= */}
+      {/* ================= 08 · THE API ================= */}
       <section id="api" className="scroll-mt-20 text-white" style={{ background: 'linear-gradient(135deg,#0B0B1E 0%,#1B1B3C 55%,#12304A 100%)' }} data-testid="platform-api">
         <div className={BAND}>
           <div className="sl-reveal min-w-0 lg:order-2">
@@ -509,7 +592,7 @@ export default function PlatformPage() {
           </div>
           <div className="sl-reveal min-w-0">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-[12px] font-bold uppercase tracking-[0.12em]" style={{ color: '#93C5FD' }}>
-              <span>06</span><span aria-hidden className="h-px w-8 bg-white/30" /><span>{zh ? '给开发者与合作方' : 'For developers and partners'}</span>
+              <span>08</span><span aria-hidden className="h-px w-8 bg-white/30" /><span>{zh ? '给开发者与合作方' : 'For developers and partners'}</span>
             </div>
             <h2 className="sl-type-head mt-3 text-[32px] leading-[1.12] sm:text-[44px]">Stayloop API</h2>
             <p className="sl-type-head mt-3 text-[18px] leading-snug sm:text-[22px]" style={{ color: '#E2E8F0' }}>{api && PRODUCT_PAGE_MODULES.find((m) => m.href === '/stayloop-api')!.desc[lang]}</p>
@@ -552,7 +635,7 @@ export default function PlatformPage() {
         <div className="mx-auto max-w-[1180px] px-5 py-16 sm:px-7 sm:py-28">
           <div className="sl-reveal mx-auto max-w-[760px] text-center">
             <div className="text-[14px] font-semibold text-brand">{zh ? '整条流程' : 'The whole flow'}</div>
-            <h2 className={`mt-2 ${H2}`}>{zh ? `六个产品，${Z}接成一条流程` : 'Six products, joined into one flow'}</h2>
+            <h2 className={`mt-2 ${H2}`}>{zh ? `八个产品，${Z}接成一条流程` : 'Eight products, joined into one flow'}</h2>
             <p className={`mx-auto mt-4 max-w-[680px] ${LEAD}`}>
               {zh
                 ? '三个阶段不是三个产品：同一个房源、同一位申请人、同一份租约在每个阶段接力，你的 AI 助理在每个节点先动，会对外产生影响的事一律先变成等你批准的卡片。'

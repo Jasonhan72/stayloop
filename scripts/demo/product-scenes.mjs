@@ -37,6 +37,14 @@ const SCENES = {
     refs: ['david-lobby.webp', 'provider-repair.webp'],
     prompt: 'A friendly group portrait in a bright condo lobby: the man in the suit from the first reference (David, a real-estate agent), the contractor from the second reference with his toolbox, and a new character — a woman in her forties in a navy blazer carrying a briefcase (a paralegal) — standing side by side, smiling at the camera.',
   },
+  listings: {
+    refs: ['showing.webp', 'mia-subway.webp'],
+    prompt: 'The young woman from the references (Mia) stands in a bright, empty apartment living room with large windows and a city view, looking around with delight during a viewing, while the man in the suit from the first reference (David) holds the door open behind her; warm daylight, wooden floor, a potted plant.',
+  },
+  screening: {
+    refs: ['sarah-report.webp', 'sarah-kitchen.webp'],
+    prompt: 'The woman from the references (Sarah) sits at a home desk in daylight, carefully reading a few printed application pages spread in front of her with a laptop open beside them, pen in hand, thoughtful and calm; a small plush panda toy with a tiny glowing blue light on its chest sits on the desk next to the papers. No readable text on the pages or the screen.',
+  },
   api: {
     refs: ['david-car.webp'],
     prompt: 'A new character in the same style — a young software developer in a hoodie — sits at a desk with two monitors that glow with soft abstract coloured blocks (no text). On the desk small toy models of apartment buildings are linked to the laptop by thin glowing blue lines of light, like data flowing between them.',

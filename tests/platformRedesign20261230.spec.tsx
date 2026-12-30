@@ -41,10 +41,10 @@ const page = read('app/platform/page.tsx')
 const stage = read('components/platform/ProductStage.tsx')
 const orbit = read('components/platform/ProductOrbit.tsx')
 
-describe('six products, each with a picture, an introduction and a door', () => {
-  it('the AI Agent is the first, then the five modules of the list, then the flow — and every one is reachable from the top', () => {
+describe('eight products, each with a picture, an introduction and a door', () => {
+  it('the AI Agent is the first, then the header’s two (房源, 租客筛查), then the five modules of the list, then the flow — and every one is reachable from the top', () => {
     const c = mount()
-    const ids = ['agent', 'passport', 'leases', 'services', 'directory', 'api']
+    const ids = ['agent', 'listings', 'screening', 'passport', 'leases', 'services', 'directory', 'api']
     for (const id of ids) expect(c.querySelector(`#${id}`), id).not.toBeNull()
     // in that order on the page
     const tops = ids.map((id) => c.querySelector(`#${id}`)!)
@@ -52,14 +52,14 @@ describe('six products, each with a picture, an introduction and a door', () => 
     // the ring names all six and links each to its block
     const ring = all<HTMLAnchorElement>(c, '[data-testid="platform-orbit-card"]')
     expect(ring.map((a) => a.getAttribute('href'))).toEqual(ids.map((id) => `#${id}`))
-    expect(ring.map((a) => textOf(a).replace(/↓/g, '')).map((x) => x.slice(0, 5))).toEqual(['AI 助理', '租客护照一', '租约与租金', '维修与服务', '找经纪 ·', 'Stayl'])
-    expect(textOf(only(c, 'h1'))).toContain('六个产品')
-    expect(ids.length).toBe(1 + PRODUCT_PAGE_MODULES.length)
+    expect(ring.map((a) => textOf(a).replace(/↓/g, '')).map((x) => x.slice(0, 5))).toEqual(['AI 助理', '房源核验过', '租客筛查把', '租客护照一', '租约与租金', '维修与服务', '找经纪 ·', 'Stayl'])
+    expect(textOf(only(c, 'h1'))).toContain('八个产品')
+    expect(ids.length).toBe(1 + 2 + PRODUCT_PAGE_MODULES.length)
   })
   it('each has a scene with words for it, a name, a line, a paragraph, three points and a door', () => {
     const c = mount()
     const blocks = [only(c, '[data-testid="platform-agent"]'), ...all(c, '[data-testid="platform-module-card"]')]
-    expect(blocks.length).toBe(5)
+    expect(blocks.length).toBe(7)
     for (const b of blocks) {
       const img = only<HTMLImageElement>(only(b, '[data-testid="platform-stage"]'), 'img')
       expect(img.getAttribute('src')).toMatch(/^\/home\/products\/[a-z]+\.webp$/)
@@ -72,7 +72,7 @@ describe('six products, each with a picture, an introduction and a door', () => 
     expect(only<HTMLImageElement>(only(api, '[data-testid="platform-stage"]'), 'img').getAttribute('src')).toBe('/home/products/api.webp')
     // the doors: /ai for the AI Agent, each module's own page for the rest
     expect(only<HTMLAnchorElement>(c, '[data-testid="platform-to-ai"]').getAttribute('href')).toBe('/ai')
-    expect(all<HTMLAnchorElement>(c, '[data-testid="platform-module"]').map((a) => a.getAttribute('href'))).toEqual(PRODUCT_PAGE_MODULES.map((m) => m.href))
+    expect(all<HTMLAnchorElement>(c, '[data-testid="platform-module"]').map((a) => a.getAttribute('href'))).toEqual(['/listings', '/screening', ...PRODUCT_PAGE_MODULES.map((m) => m.href)])
     // and the four role pages, as picture cards
     expect(all<HTMLAnchorElement>(c, '[data-testid="platform-door"]').map((a) => a.getAttribute('href'))).toEqual(['/tenant', '/landlord', '/agent', '/services'])
   })
@@ -96,10 +96,8 @@ describe('what stands in front of a scene is the product, not a drawing of it', 
     expect(stage).not.toMatch(/CardSamplesProvider|api\/agent|fetch\(/)
     const keys = IN_CHAT_SCENES.map((s) => s.key)
     const used = [...page.matchAll(/scenes: \[([^\]]+)\]/g)].flatMap((m) => m[1].split(',').map((x) => x.trim().replace(/'/g, '')))
-    expect(used).toEqual(['pack', 'lease', 'rent', 'directory'])
+    expect(used).toEqual(['screening', 'pack', 'lease', 'rent', 'directory'])
     for (const k of used) expect(keys, k).toContain(k)
-    // screening is the header row's own item: its scene is not played on this page
-    expect(used).not.toContain('screening')
   })
   it('the phone is mounted only near the viewport — and not at all without IntersectionObserver (jsdom, old browsers) or below sm', () => {
     expect(stage).toContain("!('IntersectionObserver' in window)) return")
@@ -132,9 +130,9 @@ describe('the ring and the stage behave', () => {
     expect(orbit).not.toMatch(/Date\.now|new Date|localStorage|Math\.random/)
     const c = mount()
     const cards = all<HTMLAnchorElement>(c, '[data-testid="platform-orbit-card"]')
-    expect(cards.map((a) => a.getAttribute('aria-current'))).toEqual(['true', null, null, null, null, null])
+    expect(cards.map((a) => a.getAttribute('aria-current'))).toEqual(['true', null, null, null, null, null, null, null])
     // the card that stands behind the ring cannot be tabbed to
-    expect(cards.filter((a) => a.getAttribute('tabindex') === '-1').length).toBe(1)
+    expect(cards.filter((a) => a.getAttribute('tabindex') === '-1').length).toBe(3)
   })
   it('the motion is CSS, off under reduced motion; the mouse only moves CSS variables', () => {
     const css = read('app/globals.css')
@@ -158,7 +156,7 @@ describe('it says only what an ordinary account has today', () => {
     expect(code).not.toMatch(/\d+\s*%\s*(的|of)|\d[\d,]*\+?\s*(位|名|家)(用户|房东|租客|客户)/)
     const c = mount()
     const agent = only(c, '[data-testid="platform-agent"]')
-    // the AI Agent block does not bring 租客筛查 or 房源 onto the page by another door
+    // the AI Agent block is not a second door to 租客筛查 or 房源: each has its own block
     expect(textOf(agent)).not.toMatch(/租客筛查|筛查|房源发布/)
     for (const a of all<HTMLAnchorElement>(agent, 'a')) expect(a.getAttribute('href') ?? '').not.toMatch(/^\/(listings|screening)/)
   })
@@ -166,7 +164,7 @@ describe('it says only what an ordinary account has today', () => {
     localStorage.setItem('stayloop_lang', 'en')
     const c = mount()
     return new Promise<void>((done) => setTimeout(() => {
-      expect(textOf(only(c, 'h1'))).toBe('One AI Agent, six products, one flow')
+      expect(textOf(only(c, 'h1'))).toBe('One AI Agent, eight products, one flow')
       expect(textOf(only(c, '[data-testid="platform-agent"]'))).not.toMatch(/[一-鿿]/)
       expect(textOf(only(c, '[data-testid="platform-orbit"]'))).not.toMatch(/[一-鿿]/)
       for (const d of all(c, '[data-testid="platform-door"]')) expect(textOf(d)).not.toMatch(/[一-鿿]/)

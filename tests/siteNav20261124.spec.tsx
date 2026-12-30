@@ -164,9 +164,9 @@ describe('the header', () => {
 describe('/platform is the product, on one page', () => {
   it('every module of the product page has a block of its own, in the list’s order, each with its door', () => {
     const { container: c } = mount(<PlatformPage />)
-    expect(all<HTMLAnchorElement>(c, '[data-testid="platform-module"]').map((a) => a.getAttribute('href'))).toEqual(PRODUCT_PAGE_MODULES.map((m) => m.href))
+    expect(all<HTMLAnchorElement>(c, '[data-testid="platform-module"]').map((a) => a.getAttribute('href'))).toEqual(['/listings', '/screening', ...PRODUCT_PAGE_MODULES.map((m) => m.href)])
     const cards = all(c, '[data-testid="platform-module-card"]')
-    expect(cards.map((x) => textOf(only(x, 'h2')))).toEqual(['租客护照', '租约与租金记录', '维修与服务网络', '找经纪 · 服务商'])
+    expect(cards.map((x) => textOf(only(x, 'h2')))).toEqual(['房源', '租客筛查', '租客护照', '租约与租金记录', '维修与服务网络', '找经纪 · 服务商'])
     for (const card of cards) {
       expect(all(card, 'ul li').length, textOf(only(card, 'h2'))).toBe(3)
       expect(all(card, '[data-testid="platform-module-who"] span span').length).toBeGreaterThan(0)
@@ -178,19 +178,33 @@ describe('/platform is the product, on one page', () => {
   it('the menu items sit at the top of the page as jump links to those blocks', () => {
     const { container: c } = mount(<PlatformPage />)
     const jump = all<HTMLAnchorElement>(c, '[data-testid="platform-jump"] a')
-    expect(jump.map((a) => [a.getAttribute('href'), textOf(a)])).toEqual([['#agent', 'AI 助理'], ['#passport', '租客护照'], ['#leases', '租约与租金记录'], ['#services', '维修与服务网络'], ['#directory', '找经纪 · 服务商'], ['#api', 'Stayloop API'], ['#lifecycle', '整条流程']])
+    expect(jump.map((a) => [a.getAttribute('href'), textOf(a)])).toEqual([['#agent', 'AI 助理'], ['#listings', '房源'], ['#screening', '租客筛查'], ['#passport', '租客护照'], ['#leases', '租约与租金记录'], ['#services', '维修与服务网络'], ['#directory', '找经纪 · 服务商'], ['#api', 'Stayloop API'], ['#lifecycle', '整条流程']])
     for (const a of jump) expect(c.querySelector(a.getAttribute('href')!), a.getAttribute('href')!).not.toBeNull()
   })
-  it('房源 and 租客筛查 are in the header row and nowhere on this page — not as blocks, not as jump links, not inside the flow', () => {
-    // user, 2026-11-24, said twice: 「房源和租客筛选已经在头部菜单里有了，不要再放进产品页面里了」
+  it('房源 and 租客筛查 each have one block on this page, right after the AI Agent — and are still not modules of the list', () => {
+    // user, 2026-11-24, twice: 「房源和租客筛选已经在头部菜单里有了，不要再放进产品页面里了」;
+    // user, 2026-12-30, asked whether the redone page should present them too: 「加上这两个」
     const { container: c } = mount(<PlatformPage />)
     const own = all<HTMLAnchorElement>(c, 'a').filter((a) => !a.closest('footer'))
-    const hrefs = own.map((a) => a.getAttribute('href') ?? '')
-    for (const h of hrefs) expect(h, h).not.toMatch(/^\/(listings|screening)(\/|$)|^\/dashboard\/listings/)
-    expect(own.map(textOf).filter((x) => /^(房源|租客筛查)/.test(x))).toEqual([])
-    for (const block of [...all(c, '[data-testid="platform-module-card"]'), only(c, '#lifecycle')]) expect(textOf(block)).not.toMatch(/租客筛查|房源发布|在线申请|看房请求|对话找房/)
+    // one door each, inside its own block; the flow below still does not list them
+    for (const [id, href] of [['listings', '/listings'], ['screening', '/screening']]) {
+      const doors = own.filter((a) => a.getAttribute('href') === href && !a.closest('[inert]'))
+      expect(doors.length, href).toBe(1)
+      expect(doors[0].closest('[data-testid="platform-module-card"]')?.id, href).toBe(id)
+    }
+    expect(textOf(only(c, '#lifecycle'))).not.toMatch(/租客筛查|房源发布|在线申请|看房请求|对话找房/)
     const s = read('app/platform/page.tsx')
-    expect(s).not.toMatch(/href: '\/(listings|screening|dashboard\/listings\/new|tenant\/agent)'/)
+    expect(s).toMatch(/const HEADER_PRODUCTS[^\n]*\n\s*\{ key: 'foot\.listings', href: '\/listings'[^\n]*\n\s*\{ key: 'foot\.screening', href: '\/screening'/)
+    expect(s).not.toMatch(/href: '\/(dashboard\/listings\/new|tenant\/agent)'/)
+    // what the screening block says is what the module does: four scored parts, no hard cut-off, written notice first, who may use it
+    const scr = textOf(only(c, '#screening'))
+    for (const w of ['付款能力、信用、租务与司法历史、核验', '没有硬性的收入比或信用分截止线', '申请人要先收到书面通知', '注册有效的持牌经纪']) expect(scr, w).toContain(w)
+    // the listing card in front of the scene is the product's own, marked as a sample
+    expect(s).toContain("import ListingCardView from '@/components/listings/ListingCardView'")
+    expect(textOf(only(c, '[data-testid="platform-listing-sample"]'))).toMatch(/示例/)
+    expect(only(c, '[data-testid="platform-listing-sample"]').hasAttribute('inert')).toBe(true)
+    // outside sites are not named on the page
+    expect(textOf(only(c, '#listings'))).not.toMatch(/Realtor|Kijiji|Rentals\.ca|MLS/i)
     // the stage that used to be about them now lists what else happens before a lease
     expect(all<HTMLAnchorElement>(only(c, '#lifecycle'), 'a').slice(0, 3).map((a) => a.getAttribute('href'))).toEqual(['/tenant/passport', '/agents', '/rules'])
   })

@@ -156,6 +156,9 @@ describe('the line, rendered', () => {
     const { container: c } = mount(<PlatformPage />)
     const cards = all(c, '[data-testid="platform-module-card"]')
     expect(cards.map((card) => [textOf(only(card, 'h2')), all(card, '[data-testid="platform-module-inchat-items"]').map(textOf).join('')])).toEqual([
+      // the header row's own two, on this page since 2026-12-30
+      ['房源', '找房（租客）'],
+      ['租客筛查', '租客筛查（房东 · 经纪，需通过核验）'],
       ['租客护照', '填申请包（租客）'],
       ['租约与租金记录', '导入已签的租约 · 记租金（房东 · 租客）'],
       ['维修与服务网络', '报修（租客）'],
@@ -167,7 +170,7 @@ describe('the line, rendered', () => {
       expect(line.compareDocumentPosition(asks) & Node.DOCUMENT_POSITION_FOLLOWING, textOf(only(card, 'h2'))).toBeTruthy()
     }
     // the API is how other AI conversations call Stayloop — nothing of it is 「在对话里办」
-    expect(all(c, '[data-testid="platform-module-inchat"]').length).toBe(4)
+    expect(all(c, '[data-testid="platform-module-inchat"]').length).toBe(6)
   })
   it('the homepage: one line under each identity’s modules — and none for the provider, who has no AI Agent', () => {
     const home = read('components/home/HomeNext.tsx')

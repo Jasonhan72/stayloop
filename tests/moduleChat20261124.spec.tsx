@@ -176,7 +176,17 @@ describe('the product page leads into the one conversation', () => {
   })
   it('under each module: the sentences that start it, each a link into the conversation as that role', () => {
     const { container: c } = mount(<PlatformPage />)
-    const cards = all(c, '[data-testid="platform-module-card"]')
+    // the first two blocks are the header row's own (房源, 租客筛查; on this page since 2026-12-30): their asks are the page's own, checked below
+    const blocks = all(c, '[data-testid="platform-module-card"]')
+    expect(blocks.slice(0, 2).map((b) => b.id)).toEqual(['listings', 'screening'])
+    for (const b of blocks.slice(0, 2)) {
+      const links = all<HTMLAnchorElement>(only(b, '[data-testid="platform-module-asks"]'), '[data-testid="platform-module-ask"]')
+      expect(links.length).toBe(2)
+      // a question that carries nobody's facts: no digits, no 【】
+      for (const a of links) expect(new URLSearchParams((a.getAttribute('href') ?? '').split('?')[1]).get('prompt') ?? '1', b.id).not.toMatch(/\d|【|】/)
+    }
+    expect(all<HTMLAnchorElement>(blocks[1], '[data-testid="platform-module-asks"] a').map((a) => a.getAttribute('data-role'))).toEqual(['landlord', 'agent'])
+    const cards = blocks.slice(2)
     const listed = PRODUCT_PAGE_MODULES.filter((m) => m.href !== '/stayloop-api')
     expect(cards.length).toBe(listed.length)
     cards.forEach((card, i) => {
@@ -194,7 +204,8 @@ describe('the product page leads into the one conversation', () => {
   it('no link on the page goes to a second conversation: every ask lands on a role’s AI Agent page', () => {
     const { container: c } = mount(<PlatformPage />)
     const asks = all<HTMLAnchorElement>(c, '[data-testid="platform-module-ask"]')
-    expect(asks.length).toBe(MODULES_IN_CHAT.reduce((n, m) => n + m.asks.length, 0))
+    // the modules' asks, plus two each for 房源 and 租客筛查
+    expect(asks.length).toBe(MODULES_IN_CHAT.reduce((n, m) => n + m.asks.length, 0) + 4)
     for (const a of asks) expect(a.getAttribute('href') ?? '', a.getAttribute('href') ?? '').toMatch(/^\/(tenant|landlord|agent)\/agent\?prompt=[^&]+&send=1$/)
     const s = read('app/platform/page.tsx')
     expect(s).not.toMatch(/api\/agent\/turn|useAgentSession|AgentChat/)
@@ -205,7 +216,7 @@ describe('the product page leads into the one conversation', () => {
     const { container: c } = mount(<PlatformPage />)
     const asks = all<HTMLAnchorElement>(c, '[data-testid="platform-module-ask"]')
     for (const a of asks) expect(textOf(a), textOf(a)).not.toMatch(/[一-鿿「」]/)
-    expect(asks[0].getAttribute('href')).toBe(assistantPromptHref('tenant', MODULES_IN_CHAT[0].asks[0].ask.en))
+    expect(asks[4].getAttribute('href')).toBe(assistantPromptHref('tenant', MODULES_IN_CHAT[0].asks[0].ask.en))
     expect(only<HTMLInputElement>(only(c, '[data-testid="platform-ask-bar"]'), 'input').placeholder).toBe('Tell the AI Agent what you need')
   })
 })
