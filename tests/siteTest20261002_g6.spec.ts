@@ -34,7 +34,8 @@ describe('L7-anon D-09: /agent persona story carries no fabricated outcome metri
 describe('L7-anon D-10 + L6-public D6: /platform', () => {
   const s = read('app/platform/page.tsx')
   it('the tenant entry goes to the tenant role page, like landlord and agent', () => {
-    expect(s).toContain('<Link href="/tenant" className="sl-btn-secondary">')
+    // 2026-12-30: the four entries are picture cards (DOORS), still the role pages
+    expect(s).toContain("{ href: '/tenant', who: 'tenant',")
     expect(s).not.toContain('/?role=tenant')
   })
   it('stage list items break at phrase boundaries, not mid-word, and avoid orphans', () => {

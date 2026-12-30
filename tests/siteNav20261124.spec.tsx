@@ -178,7 +178,7 @@ describe('/platform is the product, on one page', () => {
   it('the menu items sit at the top of the page as jump links to those blocks', () => {
     const { container: c } = mount(<PlatformPage />)
     const jump = all<HTMLAnchorElement>(c, '[data-testid="platform-jump"] a')
-    expect(jump.map((a) => [a.getAttribute('href'), textOf(a)])).toEqual([['#passport', '租客护照'], ['#leases', '租约与租金记录'], ['#services', '维修与服务网络'], ['#directory', '找经纪 · 服务商'], ['#api', 'Stayloop API'], ['#lifecycle', '整条流程']])
+    expect(jump.map((a) => [a.getAttribute('href'), textOf(a)])).toEqual([['#agent', 'AI 助理'], ['#passport', '租客护照'], ['#leases', '租约与租金记录'], ['#services', '维修与服务网络'], ['#directory', '找经纪 · 服务商'], ['#api', 'Stayloop API'], ['#lifecycle', '整条流程']])
     for (const a of jump) expect(c.querySelector(a.getAttribute('href')!), a.getAttribute('href')!).not.toBeNull()
   })
   it('房源 and 租客筛查 are in the header row and nowhere on this page — not as blocks, not as jump links, not inside the flow', () => {
@@ -215,10 +215,11 @@ describe('/platform is the product, on one page', () => {
     const code = s.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n')
     expect(code).not.toMatch(/助手|管家|背调|催收|上报|按时收租|验证一次|实时挂牌/)
   })
-  it('it sits on the directory’s ground and uses its surfaces; English carries no Chinese in the module blocks', () => {
+  it('it sits on the homepage’s ground (2026-12-30; the directory’s until then); English carries no Chinese in the module blocks', () => {
     const s = read('app/platform/page.tsx')
-    expect(s).toContain('<div style={{ background: FIND_GROUND }} className="text-body">')
-    expect(s).toContain('className={`${PANEL} flex scroll-mt-24 flex-col`}')
+    // 2026-12-30: rebuilt on the homepage's ground (white and pale-blue bands), one product per band — tests/platformRedesign20261230
+    expect(s).toContain('<div style={{ background: \'#FFFFFF\' }} className="overflow-x-clip text-body">')
+    expect(s).not.toMatch(/FIND_GROUND|PANEL\b/)
     localStorage.setItem('stayloop_lang', 'en')
     const { container: c } = mount(<PlatformPage />)
     return new Promise<void>((done) => setTimeout(() => {

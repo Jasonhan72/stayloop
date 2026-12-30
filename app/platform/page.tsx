@@ -20,14 +20,29 @@
 // assistant's own prompt is built from), each a link that sends the sentence as that role.
 // Every capability listed links to the page that actually does it and carries its real status;
 // nothing here is a promise.
+//
+// 2026-12-30 (user: 「产品这个菜单的页面，需要重做，第1，介绍我们的主要产品，要带图片，可以和首页一样的 3d 动画图…第2，每个
+// 主要产品都要有介绍，也要有入口，第3，所有的 UI/UX 都需要重新设计制作，现在的太简单。要和首页类似的」): the page is rebuilt
+// on the homepage's language — white and pale-blue bands, one product per band, picture and words alternating:
+//   hero (headline, ask bar, the six products turning in a 3D ring — components/platform/ProductOrbit)
+//   → 01 the AI Agent → 02–05 the modules → 06 the API → the whole flow → what runs through it → four doors.
+// Six products: the AI Agent is the first (it is what the modules are reached through; until now this page
+// only linked to /ai), then the five modules of the list. 房源 and 租客筛查 are still not here.
+// Each product's picture is a 3D scene of the film's own cast with the product in front of it
+// (components/platform/ProductStage): the homepage's phone playing that product's scene — the real chat and
+// cards, in a sample's state — the real approval card, or an answer the API really gives. The scenes are
+// public/home/products/*.webp (scripts/demo/product-scenes.mjs). What a block says, who it is for and its
+// door are unchanged in kind: MODULE below, plus ART for the picture and the one paragraph a band has room for.
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import Header from '@/components/Header'
 import Footer from '@/components/Footer'
 import AskBar from '@/components/agent/AskBar'
 import { ROLE_LABEL } from '@/components/home/HeroComposer'
-import { FIND_GROUND } from '@/components/directory/FindHeader'
-import { PANEL } from '@/components/directory/cardStyle'
+import dynamic from 'next/dynamic'
+import ProductOrbit, { type OrbitItem } from '@/components/platform/ProductOrbit'
+import ProductStage from '@/components/platform/ProductStage'
+import type { SceneKey } from '@/lib/home/inChat'
 import { eyebrowFor } from '@/lib/ui/eyebrow'
 import { useT, type Lang } from '@/lib/i18n'
 import { PRODUCT_PAGE_MODULES, RESOURCE_NAV } from '@/lib/nav/siteNav'
@@ -173,8 +188,158 @@ const MODULE: Record<string, { id: string; icon: ReactNode; color: string; tint:
 const Check = ({ color }: { color: string }) => (
   <svg aria-hidden width="16" height="16" viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className="mt-[3px] flex-none"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
 )
-const EYEBROW = 'font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-body-3'
-const H2 = 'mt-2 text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[32px]'
+// ── the pictures ─────────────────────────────────────────────────────────────
+type Step = { h: Bi; p: Bi }
+/** A module's picture and the paragraph beside it: the scene, one true line floating on it, and what stands in front. */
+const ART: Record<string, { img: string; alt: Bi; chip: Bi; lead: Bi; scenes?: SceneKey[]; side?: 'left' | 'right'; steps?: Step[] }> = {
+  '/tenant/passport': {
+    img: '/home/products/passport.webp',
+    alt: { zh: '租客 Mia 在书桌前把材料收进一个文件夹', en: 'Mia, a tenant, putting her documents into one folder at her desk' },
+    chip: { zh: 'AI 读出的每一项，你确认才写入', en: 'Whatever the AI reads is written only when you confirm' },
+    lead: { zh: '把自述、材料和同意书整理成一份申请包。看中哪套房，申请时自动带入，不用每次重填。', en: 'Your details, documents and consent become one applicant pack. When you apply for a home it is carried in — nothing to fill in twice.' },
+    scenes: ['pack'],
+    side: 'left',
+  },
+  '/leases/import': {
+    img: '/home/products/lease.webp',
+    alt: { zh: '房东 Sarah 在餐桌上把钥匙交给租客 Mia，桌上是签好的租约', en: 'Sarah, a landlord, handing the keys to Mia across a table with the signed lease on it' },
+    chip: { zh: '确认导入之前，什么都不保存', en: 'Nothing is saved until you confirm' },
+    lead: { zh: '已经在租的房子，从导入签好的租约开始：之后每月记一笔租金，需要时把记录导出来。', en: 'For a home that is already let, start by bringing in the signed lease; then record the rent each month and export the record when you need it.' },
+    scenes: ['lease', 'rent'],
+    side: 'right',
+  },
+  '/services': {
+    img: '/home/products/repair.webp',
+    alt: { zh: '服务商带着工具箱上门，租客 Mia 开门迎接', en: 'A contractor arriving with his toolbox as Mia opens the door' },
+    chip: { zh: '报价要房东批准才开工', en: 'No work starts before the landlord approves the quote' },
+    lead: { zh: '租客报修，房东派单，服务商报价、上门、完工，一张工单一条时间线，三方看到的是同一份。', en: 'The tenant reports, the landlord dispatches, the provider quotes, arrives and finishes: one work order, one timeline, the same for all three.' },
+    side: 'right',
+    steps: [
+      { h: { zh: '报修', en: 'Reported' }, p: { zh: '租客说清哪里坏了，可以附照片', en: 'The tenant says what broke, with photos if any' } },
+      { h: { zh: '派单与报价', en: 'Dispatch and quote' }, p: { zh: '房东选服务商，对方报价', en: 'The landlord picks a provider, who quotes' } },
+      { h: { zh: '批准与进入通知', en: 'Approval and entry notice' }, p: { zh: '房东批准后，按法规通知租客上门时间', en: 'Once approved, the tenant gets the entry notice the law requires' } },
+      { h: { zh: '完工验收', en: 'Done and accepted' }, p: { zh: '房东确认完工，费用线下结算', en: 'The landlord accepts the work; payment is settled directly' } },
+    ],
+  },
+  '/agents': {
+    img: '/home/products/directory.webp',
+    alt: { zh: '经纪 David、一位维修师傅和一位法律服务人员站在公寓大堂', en: 'David, an agent, with a tradesperson and a paralegal in a condo lobby' },
+    chip: { zh: '排序固定 · 不收排名费', en: 'A fixed order · no fee for position' },
+    lead: { zh: '需要人帮忙时，在同一个目录里找：经纪、物业管理服务、专业服务，资质都由工作人员人工核验。', en: 'When you need a person, one directory has them: agents, property maintenance and professional services, each with credentials checked by hand.' },
+    scenes: ['directory'],
+    side: 'right',
+  },
+  '/stayloop-api': {
+    img: '/home/products/api.webp',
+    alt: { zh: '一位开发者在电脑前，桌上的公寓模型由光线连到电脑', en: 'A developer at a desk, model apartment buildings linked to the laptop by lines of light' },
+    chip: { zh: '第一档免费 · 不用密钥', en: 'Tier 1 is free · no key' },
+    lead: { zh: '', en: '' },
+  },
+}
+
+/** The first product. It is not a module of the list: it is what the modules are reached through, and /ai is its page. */
+const AGENT = {
+  id: 'agent',
+  img: '/home/products/agent.webp',
+  alt: { zh: '房东 Sarah 晚上在沙发上看手机，身边坐着一只熊猫玩偶，几张发光的卡片浮在空中', en: 'Sarah, a landlord, on her sofa in the evening with her phone, a plush panda beside her and glowing cards in the air' } as Bi,
+  name: { zh: 'AI 助理', en: 'AI Agent' } as Bi,
+  tagline: { zh: '说一句话，事情就在对话里办完', en: 'Say it once. It gets done in the conversation' } as Bi,
+  chip: { zh: '你批准才执行 · 60 秒内可撤销', en: 'Nothing runs until you approve · 60 seconds to undo' } as Bi,
+  lead: { zh: '每个人有一个自己的 AI 助理。签好的租约、工资单直接发给它：它读出内容、填好卡片，你核对确认后才保存。', en: 'Everyone has an AI Agent of their own. Send it a signed lease or a pay stub: it reads the file and fills in a card, and nothing is saved until you have checked and confirmed.' } as Bi,
+  points: [
+    { zh: '在对话里办完：导入租约、记租金、填申请包、找经纪和师傅、找房、报修', en: 'Finished in the conversation: bringing a lease in, recording rent, filling the applicant pack, finding agents and trades, finding a home, reporting a repair' },
+    { zh: '会影响到别人的事先变成一张卡：你批准才执行，60 秒内可撤销，每一步写进审计记录', en: 'Anything that reaches another person becomes a card first: it runs when you approve, can be undone for 60 seconds, and every step is in the audit record' },
+    { zh: '例行任务按你定的时间运行；记忆跟着你这个人，不跟着某一个身份', en: 'Routines run when you say; its memory follows you, not one of your roles' },
+  ] as Bi[],
+}
+
+/** What runs through every product. */
+const THROUGH: { h: Bi; p: Bi }[] = [
+  { h: { zh: '一条对话', en: 'One conversation' }, p: { zh: '一个 AI 助理跟着你的三种身份：租客、房东、经纪的事都由它办，只对你负责；记忆与画像跨身份延续，各身份的流程与数据分开。', en: 'One AI Agent across your hats — tenant, landlord, agent — answering only to you; memory and profile carry across, while each hat’s workflow and data stay separate.' } },
+  { h: { zh: '一条审批链', en: 'One approval chain' }, p: { zh: '发信、发租约、发续约函先变成卡片：预览正文 → 批准 → 60 秒可撤销 → 执行 → 审计。', en: 'Emails, leases and renewal letters become cards: preview → approve → 60-second undo → execute → audit.' } },
+  { h: { zh: '一套规则', en: 'One rule set' }, p: { zh: '安省 RTA、OHRC 与《消费者报告法》的规则是单一来源，发布检查、租约草稿、通知信和 API 引用同一份。', en: 'Ontario RTA, OHRC and Consumer Reporting Act rules live in one place, cited by publish checks, lease drafts, notices and the API alike.' } },
+]
+
+/** The four role pages, in the header's order, each with its scene from the film. */
+const DOORS: { href: string; who: Who; img: string; label: Bi; alt: Bi }[] = [
+  { href: '/tenant', who: 'tenant', img: '/home/film/mia-sofa.webp', label: { zh: '我是租客', en: 'I’m a tenant' }, alt: { zh: '租客 Mia 在沙发上用电脑', en: 'Mia, a tenant, on the sofa with her laptop' } },
+  { href: '/landlord', who: 'landlord', img: '/home/film/sarah-report.webp', label: { zh: '我是房东', en: 'I’m a landlord' }, alt: { zh: '房东 Sarah 在看文件', en: 'Sarah, a landlord, reading a document' } },
+  { href: '/agent', who: 'agent', img: '/home/film/david-lobby.webp', label: { zh: '我是经纪', en: 'I’m an agent' }, alt: { zh: '经纪 David 在公寓大堂', en: 'David, an agent, in a condo lobby' } },
+  { href: '/services', who: 'provider', img: '/home/film/provider-repair.webp', label: { zh: '我是服务商', en: 'I’m a provider' }, alt: { zh: '服务商在修水槽', en: 'A contractor fixing a sink' } },
+]
+
+// The approval card of the homepage's 「它提议，你决定」 panel — the product's own card, inert and marked 「示例」.
+const ApprovalSample = dynamic(() => import('@/components/home/ApprovalSample'), { ssr: false, loading: () => <div aria-hidden className="h-[300px] rounded-[20px] bg-white" /> })
+
+/** zero-width space: where a Chinese heading may break */
+const Z = '\u200b'
+const H2 = 'sl-type-head text-[28px] leading-[1.18] text-ink sm:text-[44px] sm:leading-[1.12]'
+const LEAD = 'sl-type-text text-[16px] leading-[1.7] text-body-3 sm:text-[18px]'
+/** one product's band: picture and words side by side from lg */
+const BAND = 'mx-auto grid max-w-[1180px] items-center gap-10 px-5 py-14 sm:px-7 sm:py-24 lg:grid-cols-2 lg:gap-20 lg:py-28'
+const NAME = 'sl-type-head mt-3 text-[32px] leading-[1.12] text-ink sm:text-[44px]'
+const TAGLINE = 'sl-type-head mt-3 max-w-[560px] text-[18px] leading-snug text-ink sm:text-[22px]'
+
+/** The line over a product's name: its number, and who it is for. */
+function Kicker({ n, who, lang, note }: { n: number; who: Who[]; lang: Lang; note?: Bi }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <span className="font-mono text-[12px] font-bold tracking-[0.12em] text-brand">0{n}</span>
+      <span aria-hidden className="h-px w-8 bg-line-strong" />
+      <span className="flex flex-wrap gap-1.5" data-testid="platform-module-who">
+        {who.map((w) => (
+          <span key={w} className="inline-flex items-center gap-1.5 rounded-full bg-white px-2.5 py-[3px] text-[12px] font-semibold text-body-2 ring-1 ring-black/5">
+            <span className="h-1.5 w-1.5 rounded-full" style={{ background: WHO[w].color }} />{pick(WHO[w].label, lang)}
+          </span>
+        ))}
+      </span>
+      {note && <span className="rounded-full border border-line-divider bg-white px-2.5 py-[2px] text-[12px] text-body-2">{pick(note, lang)}</span>}
+    </div>
+  )
+}
+
+/** How one work order moves — the module's own steps, as a list (not a picture of a screen). */
+function StepsCard({ steps, color, lang }: { steps: Step[]; color: string; lang: Lang }) {
+  return (
+    <div className="rounded-[20px] bg-white/95 p-4 shadow-[0_30px_60px_-30px_rgba(27,27,60,0.55)] ring-1 ring-black/5 backdrop-blur sm:p-5">
+      <div className="font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-body-3">{lang === 'zh' ? '一张工单怎么走' : 'How one work order moves'}</div>
+      <ol className="mt-3 grid gap-3">
+        {steps.map((s, i) => (
+          <li key={s.h.en} className="flex items-start gap-3">
+            <span className="flex h-6 w-6 flex-none items-center justify-center rounded-full font-mono text-[11px] font-bold text-white" style={{ background: color }}>{i + 1}</span>
+            <span className="min-w-0">
+              <span className="block text-[14px] font-semibold leading-tight text-ink">{pick(s.h, lang)}</span>
+              <span className="mt-0.5 block text-[12.5px] leading-snug text-body-2">{pick(s.p, lang)}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+/** What the keyless guideline endpoint answers for an increase taking effect on 2027-03-01 (fields as returned; the legal boundary text is left out). */
+function ApiAnswer({ lang }: { lang: Lang }) {
+  const zh = lang === 'zh'
+  return (
+    <div className="overflow-hidden rounded-[18px] bg-[#0B1020] shadow-[0_30px_60px_-28px_rgba(0,0,0,0.8)] ring-1 ring-white/15" data-testid="platform-api-answer">
+      <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2.5">
+        <code className="min-w-0 truncate font-mono text-[11.5px] font-bold" style={{ color: '#7DD3FC' }}>GET /api/v1/guideline?effective=2027-03-01</code>
+        <span className="flex-none rounded-full bg-emerald-400/15 px-2 py-0.5 font-mono text-[10.5px] font-bold text-emerald-300">200</span>
+      </div>
+      <pre className="overflow-x-auto px-4 py-3 font-mono text-[12px] leading-[1.65]" style={{ color: '#E2E8F0' }}>{`{
+  "province": "ON",
+  "year": 2027,
+  "pct": 1.9,
+  "cap": 2.5,
+  "n1_deadline": "2026-12-01",
+  "notice_days": 90
+}`}</pre>
+      <div className="border-t border-white/10 px-4 py-2 text-[11.5px]" style={{ color: '#94A3B8' }}>{zh ? '真实返回 · 节选' : 'A real answer · excerpt'}</div>
+    </div>
+  )
+}
+
 const JUMP = 'flex min-h-[40px] items-center rounded-full border border-line-divider bg-white px-4 text-[13.5px] font-semibold text-ink transition hover:border-brand hover:text-brand'
 
 /** The sentences that start a module in the AI conversation: each one a link into that role's AI Agent page, sent on arrival. */
@@ -218,115 +383,200 @@ export default function PlatformPage() {
   const zh = lang === 'zh'
   const cards = PRODUCT_PAGE_MODULES.filter((m) => m.href !== '/stayloop-api')
   const api = MODULE['/stayloop-api']
+  const apiArt = ART['/stayloop-api']
+  // the ring at the top: the AI Agent, then the modules in the list's order
+  const orbit: OrbitItem[] = [
+    { id: AGENT.id, img: AGENT.img, alt: pick(AGENT.alt, lang), name: pick(AGENT.name, lang), line: pick(AGENT.tagline, lang), color: '#00ACE4' },
+    ...PRODUCT_PAGE_MODULES.map((m) => ({ id: MODULE[m.href].id, img: ART[m.href].img, alt: pick(ART[m.href].alt, lang), name: t(m.key), line: m.desc[lang], color: m.href === '/stayloop-api' ? '#93C5FD' : MODULE[m.href].color })),
+  ]
   return (
-    <div style={{ background: FIND_GROUND }} className="text-body">
+    <div style={{ background: '#FFFFFF' }} className="overflow-x-clip text-body">
       <Header variant="transparent" />
 
-      {/* ================= HERO ================= */}
-      <section style={{ background: `linear-gradient(180deg,#E8F1FD 0%,${FIND_GROUND} 100%)` }}>
-        <div className="mx-auto max-w-[1320px] px-6 pb-12 pt-14 sm:px-8 lg:px-12 lg:pt-16">
+      {/* ================= HERO: the headline, the ask bar, the products turning in 3D ================= */}
+      <section style={{ background: 'linear-gradient(180deg,#E9F5FD 0%,#FFFFFF 100%)' }}>
+        <div className="mx-auto max-w-[1320px] px-6 pb-10 pt-12 text-center sm:px-8 sm:pb-16 sm:pt-16 lg:px-12">
           <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg text-brand">{zh ? '产品' : 'Product'}</div>
-          <h1 className="sl-type-head mt-3 max-w-[860px] text-[clamp(28px,3.6vw,46px)] font-semibold leading-[1.1] tracking-[-0.03em] text-ink">
-            {zh ? <>两个产品，一条流程：<br />租前 · 租中 · 租后，加一个可调用的 API。</> : <>Two products, one flow:<br />before, during and after the lease — plus an API you can call.</>}
-          </h1>
-          <p className="mt-4 max-w-[700px] text-[16px] leading-[1.6] text-body-2">
+          <h1 className="sl-type-head mx-auto mt-3 max-w-[980px] text-[clamp(28px,7.4vw,36px)] leading-[1.12] text-ink sm:text-[48px] lg:text-[58px]">
             {zh
-              ? '从租前到续约，Stayloop 把整个租期放进同一条对话和同一条审批链里；同一套事实与规则再以 Stayloop API 开放给合作方。下面是各个模块：点进去用，或者直接跟 AI 助理说。'
-              : 'From before the lease to renewal, Stayloop keeps the whole tenancy in one conversation and one approval chain; the same facts and rules are exposed to partners as the Stayloop API. The modules are below: open one, or just tell the AI Agent.'}
+              ? <>一个 <em className="not-italic" style={{ color: '#00ACE4' }}>AI 助理</em>，{Z}六个产品，{Z}一条流程</>
+              : <>One <em className="not-italic" style={{ color: '#00ACE4' }}>AI Agent</em>, six products, one flow</>}
+          </h1>
+          <p className="sl-type-text mx-auto mt-4 max-w-[720px] text-[16px] leading-[1.6] text-body-3 sm:mt-5 sm:text-[20px]">
+            {zh
+              ? '申请、签约、记租金、报修、续约，每一步都有对应的产品，也都能在对话里开口。要对外发出的事，先等你批准。'
+              : 'Applying, signing, recording rent, repairs, renewal: each step has its product, and each can start with a sentence. Anything that reaches another person waits for your approval.'}
           </p>
           {/* one line into the person's own AI Agent — the page has no conversation of its own */}
-          <div className="mt-7" data-testid="platform-ask">
+          <div id="ask" className="mx-auto mt-7 max-w-[760px] scroll-mt-24 text-left sm:mt-9" data-testid="platform-ask">
             <AskBar zh={zh} testId="platform-ask-bar" />
-            <p className="mt-2.5 max-w-[720px] pl-1 text-[13px] leading-relaxed text-body-3">
+            <p className="mt-2.5 px-1 text-center text-[13px] leading-relaxed text-body-3">
               {zh
-                ? '一句话发到你的 AI 助理，在那里接着办。不用登录就能问；登录后它记得你，要对外发出的事先等你批准。'
-                : 'One sentence goes to your AI Agent, and the work continues there. No account needed to ask; signed in, it remembers you, and anything that reaches another person waits for your approval.'}
+                ? '一句话发到你的 AI 助理，在那里接着办。不用登录就能问；登录后它记得你。'
+                : 'One sentence goes to your AI Agent, and the work continues there. No account needed to ask; signed in, it remembers you.'}
             </p>
-            {/* what that conversation can finish, card by card, is a page of its own (2026-12-11) */}
-            <Link href="/ai" className="mt-2 inline-block pl-1 text-[13.5px] font-semibold text-brand underline-offset-2 hover:underline" data-testid="platform-to-ai">{zh ? 'AI 助理能做什么 →' : 'What the AI Agent does →'}</Link>
+          </div>
+          <div className="mt-10 sm:mt-14">
+            <ProductOrbit items={orbit} zh={zh} />
           </div>
           {/* the page's own map: every block below is one tap away */}
-          <nav className="mt-8 flex flex-wrap gap-2" aria-label={zh ? '本页内容' : 'On this page'} data-testid="platform-jump">
+          <nav className="mt-6 flex flex-wrap justify-center gap-2 sm:mt-8" aria-label={zh ? '本页内容' : 'On this page'} data-testid="platform-jump">
+            <a href={`#${AGENT.id}`} className={JUMP}>{pick(AGENT.name, lang)}</a>
             {PRODUCT_PAGE_MODULES.map((m) => <a key={m.href} href={`#${MODULE[m.href].id}`} className={JUMP}>{t(m.key)}</a>)}
             <a href="#lifecycle" className={JUMP}>{zh ? '整条流程' : 'The whole flow'}</a>
           </nav>
         </div>
       </section>
 
-      {/* ================= THE MODULES ================= */}
-      {/* One block per module of the product list (lib/nav/siteNav.ts) — the same names the footer's 产品 column uses. */}
-      <section className="mx-auto max-w-[1320px] px-6 pb-16 pt-2 sm:px-8 lg:px-12" data-testid="platform-modules">
-        <div className={EYEBROW}>{zh ? '各个模块' : 'The modules'}</div>
-        <div className="mt-4 grid gap-5 lg:grid-cols-2">
-          {cards.map((m) => {
-            const d = MODULE[m.href]
-            return (
-              <article key={m.href} id={d.id} className={`${PANEL} flex scroll-mt-24 flex-col`} data-testid="platform-module-card">
-                <div className="flex items-start gap-4">
-                  <span className="flex h-12 w-12 flex-none items-center justify-center rounded-2xl" style={{ background: d.tint, color: d.color }}>{d.icon}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                      <h2 className="text-[20px] font-semibold tracking-[-0.01em] text-ink">{t(m.key)}</h2>
-                      {d.note && <span className="rounded-full border border-line-divider bg-white px-2.5 py-[2px] text-[12px] text-body-2">{pick(d.note, lang)}</span>}
-                    </div>
-                    <p className="mt-1 text-[14.5px] leading-relaxed text-body-2">{m.desc[lang]}</p>
-                  </div>
-                </div>
-                <ul className="mt-5 grid gap-2.5">
-                  {d.points.map((x) => (
-                    <li key={x.en} className="flex items-start gap-2.5 text-[14px] leading-relaxed text-ink"><Check color={d.color} /><span className="min-w-0">{pick(x, lang)}</span></li>
-                  ))}
-                </ul>
-                {d.more && <Link href={d.more.href} className="mt-4 inline-block text-[13.5px] font-semibold text-brand underline-offset-2 hover:underline">{pick(d.more.t, lang)} →</Link>}
-                {/* what the conversation finishes of this module, named exactly (lib/agent/inChatIndex.ts) */}
-                <InChatLine items={inChatOnPage(m.href)} zh={zh} className="mt-5" testid="platform-module-inchat" />
-                <ModuleAsks asks={moduleInChat(m.href)?.asks ?? []} lang={lang} tight={inChatOnPage(m.href).length > 0} />
-                <div className="mt-auto pt-6">
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-divider pt-4">
-                    <div className="flex flex-wrap gap-1.5" data-testid="platform-module-who">
-                      {d.who.map((w) => (
-                        <span key={w} className="inline-flex items-center gap-1.5 rounded-full bg-[#F1F5F9] px-2.5 py-[3px] text-[12px] text-body-2">
-                          <span className="h-1.5 w-1.5 rounded-full" style={{ background: WHO[w].color }} />{pick(WHO[w].label, lang)}
-                        </span>
-                      ))}
-                    </div>
-                    <Link href={m.href} className="sl-btn-primary min-h-[44px] !px-5 !py-0 !text-[14px] sm:min-h-[40px]" data-testid="platform-module">{pick(d.cta, lang)}<span aria-hidden>→</span></Link>
-                  </div>
-                </div>
-              </article>
-            )
-          })}
+      {/* ================= 01 · THE AI AGENT ================= */}
+      {/* Not a module of the list (it is the thing the modules are reached through) — the first product all the same. */}
+      <section id={AGENT.id} className="scroll-mt-20" style={{ background: '#F3F8FC' }} data-testid="platform-agent">
+        <div className={BAND}>
+          <div className="sl-reveal min-w-0 lg:order-2">
+            <ProductStage img={AGENT.img} alt={pick(AGENT.alt, lang)} chip={pick(AGENT.chip, lang)} zh={zh} front={<div className="max-sm:hidden"><ApprovalSample zh={zh} /></div>} frontWidth="sm:w-[58%]" frontZoom={0.74} testId="platform-stage" />
+          </div>
+          <div className="sl-reveal min-w-0">
+            <Kicker n={1} who={['tenant', 'landlord', 'agent']} lang={lang} />
+            <h2 className={NAME}>{pick(AGENT.name, lang)}</h2>
+            <p className={TAGLINE}>{pick(AGENT.tagline, lang)}</p>
+            <p className={`mt-3 max-w-[560px] ${LEAD}`}>{pick(AGENT.lead, lang)}</p>
+            <ul className="mt-6 grid max-w-[560px] gap-3">
+              {AGENT.points.map((x) => (
+                <li key={x.en} className="flex items-start gap-2.5 text-[15px] leading-relaxed text-ink"><Check color="#00ACE4" /><span className="min-w-0">{pick(x, lang)}</span></li>
+              ))}
+            </ul>
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              {/* what that conversation can finish, card by card, is a page of its own (2026-12-11) */}
+              <Link href="/ai" className="sl-btn-primary min-h-[44px] !px-6 !py-0 !text-[15px]" data-testid="platform-to-ai">{zh ? 'AI 助理能做什么' : 'What the AI Agent does'}<span aria-hidden>→</span></Link>
+              <a href="#ask" className="sl-btn-secondary min-h-[44px] !px-6 !py-0 !text-[15px]">{zh ? '现在问它一句' : 'Ask it something now'}</a>
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* ================= PRODUCT 1: LIFECYCLE ================= */}
-      <section id="lifecycle" className="scroll-mt-20 border-y border-line-divider bg-white">
-        <div className="mx-auto max-w-[1320px] px-6 py-16 sm:px-8 lg:px-12">
-          <div className={EYEBROW}>{zh ? '产品一' : 'Product 1'}</div>
-          <h2 className={H2}>{zh ? 'Stayloop 全流程' : 'Stayloop Lifecycle'}</h2>
-          <p className="mt-2 max-w-[720px] text-[15.5px] leading-relaxed text-body-2">
-            {zh
-              ? '三个阶段不是三个产品：同一个房源、同一位申请人、同一份租约在每个阶段接力，你的 AI 助理在每个节点先动，会对外产生影响的事一律先变成等你批准的卡片。'
-              : 'Three stages, not three products: the same listing, applicant and lease hand off across every stage; your AI Agent moves first at each step, and anything that reaches another person becomes a card waiting for your approval.'}
-          </p>
+      {/* ================= 02–05 · THE MODULES ================= */}
+      {/* One block per module of the product list (lib/nav/siteNav.ts) — the same names the footer's 产品 column uses. */}
+      <div data-testid="platform-modules">
+        {cards.map((m, i) => {
+          const d = MODULE[m.href]
+          const art = ART[m.href]
+          const flip = i % 2 === 1
+          return (
+            <article key={m.href} id={d.id} className="scroll-mt-20" style={{ background: i % 2 === 0 ? '#FFFFFF' : '#F3F8FC' }} data-testid="platform-module-card">
+              <div className={BAND}>
+                <div className={`sl-reveal min-w-0 ${flip ? 'lg:order-2' : ''}`}>
+                  <ProductStage
+                    img={art.img}
+                    alt={pick(art.alt, lang)}
+                    chip={pick(art.chip, lang)}
+                    zh={zh}
+                    scenes={art.scenes}
+                    side={art.side}
+                    glow={d.color}
+                    front={art.steps ? <StepsCard steps={art.steps} color={d.color} lang={lang} /> : undefined}
+                    testId="platform-stage"
+                  />
+                </div>
+                <div className="sl-reveal min-w-0">
+                  <Kicker n={i + 2} who={d.who} lang={lang} note={d.note} />
+                  <h2 className={NAME}>{t(m.key)}</h2>
+                  <p className={TAGLINE}>{m.desc[lang]}</p>
+                  <p className={`mt-3 max-w-[560px] ${LEAD}`}>{pick(art.lead, lang)}</p>
+                  <ul className="mt-6 grid max-w-[560px] gap-3">
+                    {d.points.map((x) => (
+                      <li key={x.en} className="flex items-start gap-2.5 text-[15px] leading-relaxed text-ink"><Check color={d.color} /><span className="min-w-0">{pick(x, lang)}</span></li>
+                    ))}
+                  </ul>
+                  {/* what the conversation finishes of this module, named exactly (lib/agent/inChatIndex.ts) */}
+                  <InChatLine items={inChatOnPage(m.href)} zh={zh} className="mt-6 max-w-[560px]" testid="platform-module-inchat" />
+                  <ModuleAsks asks={moduleInChat(m.href)?.asks ?? []} lang={lang} tight={inChatOnPage(m.href).length > 0} />
+                  <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
+                    <Link href={m.href} className="sl-btn-primary min-h-[44px] !px-6 !py-0 !text-[15px]" data-testid="platform-module">{pick(d.cta, lang)}<span aria-hidden>→</span></Link>
+                    {d.more && <Link href={d.more.href} className="text-[14.5px] font-semibold text-brand underline-offset-2 hover:underline">{pick(d.more.t, lang)} →</Link>}
+                  </div>
+                </div>
+              </div>
+            </article>
+          )
+        })}
+      </div>
+
+      {/* ================= 06 · THE API ================= */}
+      <section id="api" className="scroll-mt-20 text-white" style={{ background: 'linear-gradient(135deg,#0B0B1E 0%,#1B1B3C 55%,#12304A 100%)' }} data-testid="platform-api">
+        <div className={BAND}>
+          <div className="sl-reveal min-w-0 lg:order-2">
+            <ProductStage img={apiArt.img} alt={pick(apiArt.alt, lang)} chip={pick(apiArt.chip, lang)} zh={zh} glow="#38BDF8" front={<ApiAnswer lang={lang} />} testId="platform-stage" />
+          </div>
+          <div className="sl-reveal min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 font-mono text-[12px] font-bold uppercase tracking-[0.12em]" style={{ color: '#93C5FD' }}>
+              <span>06</span><span aria-hidden className="h-px w-8 bg-white/30" /><span>{zh ? '给开发者与合作方' : 'For developers and partners'}</span>
+            </div>
+            <h2 className="sl-type-head mt-3 text-[32px] leading-[1.12] sm:text-[44px]">Stayloop API</h2>
+            <p className="sl-type-head mt-3 text-[18px] leading-snug sm:text-[22px]" style={{ color: '#E2E8F0' }}>{api && PRODUCT_PAGE_MODULES.find((m) => m.href === '/stayloop-api')!.desc[lang]}</p>
+            <p className="mt-3 max-w-[560px] text-[15.5px] leading-[1.7]" style={{ color: '#CBD5E1' }}>
+              {zh
+                ? '全流程里用到的规则与事实，分三档开放给物业系统、租赁平台和 AI 客户端：规则与日期算术可以直接调用；核验结论由申请人主动出示，合作方只拿到结论，每次调用留痕并通知申请人；合作方发起筛查暂不开放。'
+                : 'The rules and facts used across the lifecycle, opened in three tiers to property systems, rental platforms and AI clients: rules and date arithmetic can be called directly; verification is presented by the applicant, the partner receives conclusions only, and every call is audited and the applicant told; partner-initiated screening is not open yet.'}
+            </p>
+            <ModuleAsks asks={moduleInChat('/stayloop-api')?.asks ?? []} lang={lang} dark />
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Link href="/stayloop-api" className="sl-btn-primary min-h-[44px] !px-6 !py-0 !text-[15px]" data-testid="platform-module">{pick(api.cta, lang)}<span aria-hidden>→</span></Link>
+              <Link href="/stayloop-api/docs" className="inline-flex min-h-[44px] items-center justify-center rounded-full border border-white/30 px-6 text-[15px] font-semibold text-white transition hover:border-white">{zh ? '接口文档' : 'API docs'}</Link>
+            </div>
+          </div>
+        </div>
+        <div className="mx-auto max-w-[1180px] px-5 pb-16 sm:px-7 sm:pb-24">
+          <div className="grid gap-4 md:grid-cols-3">
+            {API_POINTS.map((a) => (
+              <div key={a.code} className="rounded-2xl border border-white/15 bg-white/5 p-5 backdrop-blur">
+                <code className="break-words font-mono text-[12.5px] font-bold" style={{ color: '#7DD3FC' }}>{a.code}</code>
+                <p className="mt-2 text-[13.5px] leading-relaxed" style={{ color: '#E2E8F0' }}>{pick(a.t, lang)}</p>
+              </div>
+            ))}
+          </div>
+          {/* the API is how OTHER AI conversations call Stayloop: one MCP address */}
+          <div className="mt-4 rounded-2xl border border-white/15 bg-white/5 p-5 backdrop-blur" data-testid="platform-api-mcp">
+            <div className="text-[14px] font-semibold text-white">{zh ? '在你自己的 AI 对话里调用' : 'Call it from your own AI conversation'}</div>
+            <p className="mt-1.5 max-w-[860px] text-[13.5px] leading-relaxed" style={{ color: '#CBD5E1' }}>
+              {zh
+                ? '第一档的工具同时是一个 MCP 端点。Claude、Claude Code、Cursor 这类支持 MCP 的 AI 客户端填下面这个地址，就能在它们的对话里查规则、算日期、查租金基准，不用密钥。'
+                : 'The tier-1 tools are also an MCP endpoint. Add the address below to an AI client that speaks MCP — Claude, Claude Code, Cursor — and its conversation can look up the rules, do the date arithmetic and read the rent benchmarks, with no key.'}
+            </p>
+            <code className="mt-3 inline-block max-w-full break-all rounded-lg bg-black/30 px-3 py-1.5 font-mono text-[12.5px]" style={{ color: '#7DD3FC' }}>https://www.stayloop.ai/api/mcp</code>
+          </div>
+        </div>
+      </section>
+
+      {/* ================= THE WHOLE FLOW ================= */}
+      <section id="lifecycle" className="scroll-mt-20 bg-white">
+        <div className="mx-auto max-w-[1180px] px-5 py-16 sm:px-7 sm:py-28">
+          <div className="sl-reveal mx-auto max-w-[760px] text-center">
+            <div className="text-[14px] font-semibold text-brand">{zh ? '整条流程' : 'The whole flow'}</div>
+            <h2 className={`mt-2 ${H2}`}>{zh ? `六个产品，${Z}接成一条流程` : 'Six products, joined into one flow'}</h2>
+            <p className={`mx-auto mt-4 max-w-[680px] ${LEAD}`}>
+              {zh
+                ? '三个阶段不是三个产品：同一个房源、同一位申请人、同一份租约在每个阶段接力，你的 AI 助理在每个节点先动，会对外产生影响的事一律先变成等你批准的卡片。'
+                : 'Three stages, not three products: the same listing, applicant and lease hand off across every stage; your AI Agent moves first at each step, and anything that reaches another person becomes a card waiting for your approval.'}
+            </p>
+          </div>
 
           {/* rail */}
-          <div className="relative mt-10">
-            <div className="absolute left-0 right-0 top-[18px] hidden h-px bg-line-strong md:block" aria-hidden />
+          <div className="relative mt-12 sm:mt-16">
+            <div className="absolute left-0 right-0 top-[22px] hidden h-[2px] md:block" style={{ background: 'linear-gradient(90deg,#00ACE4 0%,#7C3AED 50%,#047857 100%)', opacity: 0.35 }} aria-hidden />
             <div className="grid gap-6 md:grid-cols-3">
               {STAGES.map((st, i) => (
-                <div key={st.key} className="relative flex flex-col">
+                <div key={st.key} className="sl-reveal relative flex flex-col">
                   <div className="flex items-center gap-3">
-                    <span className="relative z-10 flex h-9 w-9 flex-none items-center justify-center rounded-full font-mono text-[13px] font-bold text-white" style={{ background: '#00ACE4' }}>{i + 1}</span>
+                    <span className="relative z-10 flex h-11 w-11 flex-none items-center justify-center rounded-full font-mono text-[14px] font-bold text-white shadow-[0_10px_24px_-10px_rgba(0,172,228,0.9)]" style={{ background: '#00ACE4' }}>{i + 1}</span>
                     <span className="bg-white pr-3 font-mono text-[10.5px] font-bold uppercase tracking-eyebrowLg text-body-3">{eyebrowFor(st.eyebrow, lang)}</span>
                   </div>
-                  <div className="mt-4 flex-1 rounded-2xl border border-line-divider p-5 sm:p-6" style={{ background: FIND_GROUND }}>
-                    <div className="text-[20px] font-semibold tracking-[-0.01em] text-ink">{pick(st.title, lang)}</div>
-                    <p className="mt-1 text-[13.5px] leading-relaxed text-body-2">{pick(st.lead, lang)}</p>
-                    <ul className="mt-4 space-y-2 text-[13.5px] [text-wrap:pretty]">
+                  <div className="mt-4 flex-1 rounded-[24px] p-6 shadow-[0_24px_60px_-40px_rgba(27,27,60,0.45)] ring-1 ring-black/5 sm:p-7" style={{ background: 'linear-gradient(170deg,#F3F8FC 0%,#FFFFFF 70%)' }}>
+                    <div className="sl-type-head text-[22px] text-ink">{pick(st.title, lang)}</div>
+                    <p className="mt-1.5 text-[14px] leading-relaxed text-body-2">{pick(st.lead, lang)}</p>
+                    <ul className="mt-4 space-y-2.5 text-[14px] [text-wrap:pretty]">
                       {st.caps.map((c) => (
                         <li key={c.t.en} className="flex items-start gap-2">
-                          <span className="mt-[7px] h-1.5 w-1.5 flex-none rounded-full" style={{ background: c.status ? '#CBD5E1' : '#00ACE4' }} />
+                          <span className="mt-[8px] h-1.5 w-1.5 flex-none rounded-full" style={{ background: c.status ? '#CBD5E1' : '#00ACE4' }} />
                           <span className="min-w-0 break-keep [overflow-wrap:anywhere] [text-wrap:pretty]">
                             {c.status ? <span className="text-body-2">{pick(c.t, lang)}</span> : <Link href={c.href} className="text-ink underline-offset-2 hover:text-brand hover:underline">{pick(c.t, lang)}</Link>}
                             <StatusTag s={c.status} lang={lang} />
@@ -339,92 +589,59 @@ export default function PlatformPage() {
               ))}
             </div>
           </div>
-
-          {/* what runs through all three */}
-          <div className="mt-10 grid gap-4 md:grid-cols-3">
-            {[
-              { h: { zh: '一条对话', en: 'One conversation' }, p: { zh: '一个 AI 助理跟着你的三种身份：租客、房东、经纪的事都由它办，只对你负责；记忆与画像跨身份延续，各身份的流程与数据分开。', en: 'One AI Agent across your hats — tenant, landlord, agent — answering only to you; memory and profile carry across, while each hat’s workflow and data stay separate.' } },
-              { h: { zh: '一条审批链', en: 'One approval chain' }, p: { zh: '发信、发租约、发续约函先变成卡片：预览正文 → 批准 → 60 秒可撤销 → 执行 → 审计。', en: 'Emails, leases and renewal letters become cards: preview → approve → 60-second undo → execute → audit.' } },
-              { h: { zh: '一套规则', en: 'One rule set' }, p: { zh: '安省 RTA、OHRC 与《消费者报告法》的规则是单一来源，发布检查、租约草稿、通知信和 API 引用同一份。', en: 'Ontario RTA, OHRC and Consumer Reporting Act rules live in one place, cited by publish checks, lease drafts, notices and the API alike.' } },
-            ].map((b, i) => (
-              <div key={b.h.en} className="rounded-2xl border border-line-divider bg-white p-5 sm:p-6">
-                <div className="flex items-center gap-3">
-                  <span className="sl-type-num flex h-8 w-8 flex-none items-center justify-center rounded-full bg-[#EEF5FA] text-[14px] font-semibold text-ink">{i + 1}</span>
-                  <div className="text-[16px] font-semibold text-ink">{pick(b.h, lang)}</div>
-                </div>
-                <p className="mt-3 text-[13.5px] leading-relaxed text-body-2">{pick(b.p, lang)}</p>
-              </div>
-            ))}
-          </div>
-          <p className="mt-5 text-[12.5px] text-body-3">
-            {zh ? '标「即将」的项目接口已接、待供应商凭证。规则全文见 ' : '"Soon" means the integration is built and awaits provider credentials. Full rules: '}
-            <Link href="/rules" className="underline">/rules</Link>.
+          <p className="mt-6 text-center text-[13px] text-body-3">
+            {zh ? '规则全文见 ' : 'Full rules: '}
+            <Link href="/rules" className="underline">/rules</Link>
           </p>
         </div>
       </section>
 
-      {/* ================= PRODUCT 2: API ================= */}
-      <section id="api" className="mx-auto max-w-[1320px] scroll-mt-20 px-6 py-16 sm:px-8 lg:px-12">
-        <div className="overflow-hidden rounded-[28px] p-7 text-white sm:p-10" style={{ background: 'linear-gradient(135deg,#0B0B0E 0%,#1E293B 100%)' }} data-testid="platform-api">
-          <div className="flex items-start gap-4">
-            <span className="flex h-12 w-12 flex-none items-center justify-center rounded-2xl" style={{ background: api.tint, color: api.color }}>{api.icon}</span>
-            <div className="min-w-0">
-              <div className="font-mono text-[11px] font-bold uppercase tracking-eyebrowLg" style={{ color: '#93C5FD' }}>{zh ? '产品二 · 给开发者与合作方' : 'Product 2 · for developers and partners'}</div>
-              <h2 className="mt-1 text-[26px] font-semibold leading-tight tracking-[-0.02em] sm:text-[32px]">Stayloop API</h2>
-            </div>
-          </div>
-          <p className="mt-4 max-w-[760px] text-[15px] leading-relaxed" style={{ color: '#CBD5E1' }}>
-            {zh
-              ? '全流程里用到的规则与事实，分三档开放给物业系统、租赁平台和 AI 客户端：规则与日期算术可以直接调用；核验结论由申请人主动出示，合作方只拿到结论，每次调用留痕并通知申请人；合作方发起筛查暂不开放。'
-              : 'The rules and facts used across the lifecycle, opened in three tiers to property systems, rental platforms and AI clients: rules and date arithmetic can be called directly; verification is presented by the applicant, the partner receives conclusions only, and every call is audited and the applicant told; partner-initiated screening is not open yet.'}
-          </p>
-          <div className="mt-8 grid gap-4 md:grid-cols-3">
-            {API_POINTS.map((a) => (
-              <div key={a.code} className="rounded-2xl border border-white/15 bg-white/5 p-5">
-                <code className="break-words font-mono text-[12.5px] font-bold" style={{ color: '#7DD3FC' }}>{a.code}</code>
-                <p className="mt-2 text-[13.5px] leading-relaxed" style={{ color: '#E2E8F0' }}>{pick(a.t, lang)}</p>
+      {/* ================= WHAT RUNS THROUGH ALL OF IT ================= */}
+      <section style={{ background: '#1B1B3C' }} className="text-white">
+        <div className="mx-auto max-w-[1180px] px-5 py-16 sm:px-7 sm:py-24">
+          <h2 className="sl-reveal sl-type-head max-w-[760px] text-[28px] leading-[1.18] sm:text-[40px]">{zh ? `贯穿每个产品的${Z}三件事` : 'Three things that run through every product'}</h2>
+          <div className="mt-10 grid gap-8 md:grid-cols-3 md:gap-10">
+            {THROUGH.map((b, i) => (
+              <div key={b.h.en} className="sl-reveal border-t border-white/20 pt-6">
+                <div className="sl-type-num font-mono text-[13px] font-bold" style={{ color: '#7DD3FC' }}>0{i + 1}</div>
+                <div className="sl-type-head mt-2 text-[22px]">{pick(b.h, lang)}</div>
+                <p className="mt-3 text-[15px] leading-[1.7]" style={{ color: '#CBD5E1' }}>{pick(b.p, lang)}</p>
               </div>
             ))}
           </div>
-          {/* the API is how OTHER AI conversations call Stayloop: one MCP address */}
-          <div className="mt-4 rounded-2xl border border-white/15 bg-white/5 p-5" data-testid="platform-api-mcp">
-            <div className="text-[13.5px] font-semibold text-white">{zh ? '在你自己的 AI 对话里调用' : 'Call it from your own AI conversation'}</div>
-            <p className="mt-1.5 text-[13.5px] leading-relaxed" style={{ color: '#CBD5E1' }}>
-              {zh
-                ? '第一档的工具同时是一个 MCP 端点。Claude、Claude Code、Cursor 这类支持 MCP 的 AI 客户端填下面这个地址，就能在它们的对话里查规则、算日期、查租金基准，不用密钥。'
-                : 'The tier-1 tools are also an MCP endpoint. Add the address below to an AI client that speaks MCP — Claude, Claude Code, Cursor — and its conversation can look up the rules, do the date arithmetic and read the rent benchmarks, with no key.'}
-            </p>
-            <code className="mt-3 inline-block max-w-full break-all rounded-lg bg-black/30 px-3 py-1.5 font-mono text-[12.5px]" style={{ color: '#7DD3FC' }}>https://www.stayloop.ai/api/mcp</code>
-          </div>
-          <ModuleAsks asks={moduleInChat('/stayloop-api')?.asks ?? []} lang={lang} dark />
-          <div className="mt-7 flex flex-wrap gap-3">
-            <Link href="/stayloop-api" className="sl-btn-primary" data-testid="platform-module">{pick(api.cta, lang)}</Link>
-            <Link href="/stayloop-api/docs" className="inline-flex items-center justify-center rounded-full border border-white/30 px-5 py-[11px] text-[14px] font-semibold text-white transition hover:border-white">{zh ? '接口文档' : 'API docs'}</Link>
-          </div>
         </div>
       </section>
 
-      {/* ================= RESOURCES ================= */}
-      <section className="mx-auto max-w-[1320px] px-6 pb-4 sm:px-8 lg:px-12" data-testid="platform-resources">
-        <div className={EYEBROW}>{zh ? '另有' : 'Also'}</div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          {RESOURCE_NAV.map((r) => (
-            <Link key={r.href} href={r.href} className={JUMP}>
-              {t(r.key)}
-              {r.tag === 'demo' && <span className="ml-2 rounded-full border border-amber-300 px-1.5 py-px font-mono text-[9.5px] font-bold uppercase tracking-wider text-amber-700">{zh ? '示范' : 'demo'}</span>}
-            </Link>
-          ))}
-        </div>
-      </section>
-
-      {/* ================= FINAL ================= */}
-      <section className="mx-auto max-w-[1320px] px-6 py-16 text-center sm:px-8 lg:px-12">
-        <h2 className="text-[26px] font-semibold leading-tight tracking-[-0.02em] text-ink sm:text-[32px]">{zh ? '从任何一个阶段进来，都在同一条流程里。' : 'Enter at any stage — it is the same flow.'}</h2>
-        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-          <Link href="/tenant" className="sl-btn-secondary">{zh ? '我是租客' : 'I’m a tenant'}</Link>
-          <Link href="/landlord" className="sl-btn-secondary">{zh ? '我是房东' : 'I’m a landlord'}</Link>
-          <Link href="/agent" className="sl-btn-secondary">{zh ? '我是经纪' : 'I’m an agent'}</Link>
-          <Link href="/services" className="sl-btn-secondary">{zh ? '我是服务商' : 'I’m a provider'}</Link>
+      {/* ================= THE FOUR DOORS ================= */}
+      <section style={{ background: '#F3F8FC' }}>
+        <div className="mx-auto max-w-[1180px] px-5 py-16 sm:px-7 sm:py-28">
+          <div className="sl-reveal mx-auto max-w-[760px] text-center">
+            <h2 className={H2}>{zh ? `从任何一个身份进来，${Z}都在同一条流程里` : 'Come in as anyone — it is the same flow'}</h2>
+          </div>
+          <div className="mt-10 grid grid-cols-2 gap-3 sm:mt-14 sm:gap-5 lg:grid-cols-4">
+            {DOORS.map((r) => (
+              <Link key={r.href} href={r.href} className="sl-reveal group relative block overflow-hidden rounded-[20px] shadow-[0_24px_60px_-36px_rgba(27,27,60,0.6)] ring-1 ring-black/5 sm:rounded-[28px]" data-testid="platform-door">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={r.img} alt={pick(r.alt, lang)} width={960} height={640} loading="lazy" decoding="async" className="block aspect-[4/5] w-full object-cover transition duration-700 group-hover:scale-[1.06]" />
+                <span className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 px-4 pb-4 pt-14 text-white sm:px-5 sm:pb-5" style={{ background: 'linear-gradient(180deg,rgba(11,11,30,0) 0%,rgba(11,11,30,0.8) 100%)' }}>
+                  <span className="flex min-w-0 items-center gap-2 text-[16px] font-semibold sm:text-[19px]">
+                    <span aria-hidden className="h-2.5 w-2.5 flex-none rounded-full ring-2 ring-white/70" style={{ background: WHO[r.who].color }} />
+                    {pick(r.label, lang)}
+                  </span>
+                  <span aria-hidden className="flex-none text-[18px] transition group-hover:translate-x-1">→</span>
+                </span>
+              </Link>
+            ))}
+          </div>
+          {/* not products: what things cost, what is free to use, the rules everything cites */}
+          <div className="mt-10 flex flex-wrap items-center justify-center gap-2 sm:mt-14" data-testid="platform-resources">
+            {RESOURCE_NAV.map((r) => (
+              <Link key={r.href} href={r.href} className={JUMP}>
+                {t(r.key)}
+                {r.tag === 'demo' && <span className="ml-2 rounded-full border border-amber-300 px-1.5 py-px font-mono text-[9.5px] font-bold uppercase tracking-wider text-amber-700">{zh ? '示范' : 'demo'}</span>}
+              </Link>
+            ))}
+          </div>
         </div>
       </section>
       <Footer />

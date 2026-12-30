@@ -354,3 +354,20 @@ html, body {
   .sl-card-foot .sl-card-foot-row { flex-direction: column; align-items: stretch; }
   .sl-card-foot .sl-card-foot-row > .sl-card-foot-actions > * { flex: 1 1 0%; }
 }
+
+/* The product page's pictures (components/platform/ProductStage.tsx): a scene and the product in front of it,
+   in one perspective. --mx / --my are where the mouse is over the stage (-0.5 … 0.5; 0 at rest and on touch),
+   --tilt / --turn the resting angles of the two layers. The drift and the float are off under reduced motion;
+   the resting tilt stays (it is a still picture then). */
+.sl-stage { perspective: 1400px; --mx: 0; --my: 0; }
+.sl-stage-plate { transform: rotateY(calc(var(--tilt, 0deg) + var(--mx) * 7deg)) rotateX(calc(var(--my) * -5deg)); transition: transform .4s cubic-bezier(.2,.7,.2,1); }
+.sl-stage-front { transform: translate3d(calc(var(--mx) * -24px), calc(var(--my) * -14px), 0) rotateY(calc(var(--turn, 0deg) + var(--mx) * -6deg)) rotateX(2deg); transition: transform .4s cubic-bezier(.2,.7,.2,1); }
+.sl-stage-chip { transform: translate3d(calc(var(--mx) * 30px), calc(var(--my) * 18px), 0); transition: transform .4s cubic-bezier(.2,.7,.2,1); }
+@media (max-width: 639px) { .sl-stage-plate, .sl-stage-front { transform: none; } }
+@keyframes sl-float { 0%, 100% { translate: 0 0; } 50% { translate: 0 -8px; } }
+@keyframes sl-kenburns { from { transform: scale(1.02); } to { transform: scale(1.1) translate(-1.5%, -1%); } }
+@media (prefers-reduced-motion: no-preference) {
+  .sl-float { animation: sl-float 7s ease-in-out infinite; }
+  .sl-float-slow { animation: sl-float 9s ease-in-out -3s infinite; }
+  .sl-kenburns { animation: sl-kenburns 18s ease-in-out infinite alternate; }
+}
