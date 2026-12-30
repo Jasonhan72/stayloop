@@ -51,6 +51,8 @@ export default function ProductStage({ img, alt, chip, zh, scenes, front, frontW
   useEffect(() => {
     const el = ref.current
     if (!el || !scenes?.length || !('IntersectionObserver' in window)) return
+    // below sm the phone is not shown (the scene stands alone): do not load the chat for a box nobody sees
+    if (!window.matchMedia?.('(min-width: 640px)').matches) return
     const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { setNear(true); io.disconnect() } }, { rootMargin: '500px 0px' })
     io.observe(el)
     return () => io.disconnect()

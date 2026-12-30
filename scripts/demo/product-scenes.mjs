@@ -5,8 +5,8 @@
 //   node scripts/demo/product-scenes.mjs            every scene that is not on disk yet
 //   node scripts/demo/product-scenes.mjs lease api  only these (overwrites)
 //
-// It reads OPENAI_API_KEY from .env.local in-process and prints nothing of it. Each scene is one image call
-// (about ten cents). Output: 960 × 640 WebP, the film's size. Needs ImageMagick (`magick`).
+// It reads OPENAI_API_KEY from .env.local in-process and prints nothing of it. Each scene is one image call.
+// Output: 960 × 640 WebP, the film's size. Needs ImageMagick (`magick`).
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'

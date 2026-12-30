@@ -104,6 +104,8 @@ describe('what stands in front of a scene is the product, not a drawing of it', 
   it('the phone is mounted only near the viewport — and not at all without IntersectionObserver (jsdom, old browsers) or below sm', () => {
     expect(stage).toContain("!('IntersectionObserver' in window)) return")
     expect(stage).toMatch(/sl-stage-front absolute bottom-0 z-\[3\] hidden sm:block/)
+    // …and the chat is not even loaded there (found in WebKit at 390px: two chats mounted inside boxes that were display:none)
+    expect(stage).toContain("if (!window.matchMedia?.('(min-width: 640px)').matches) return")
     const c = mount()
     expect(c.querySelector('[data-testid="home-inchat-frame"]')).toBeNull()
   })
